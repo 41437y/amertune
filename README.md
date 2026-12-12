@@ -82,6 +82,17 @@ NVIDIA note: driver **616.92** is the most stable version tested so far (**621.x
 - Gamepads work out of the box via `bin\SDL3.dll`. Change button icons in **Settings -> Controls -> Button Prompts**.
 - Click **Edit controls.ini** in **Settings -> Controls** to remap keyboard/mouse. Press **F10** in-game for the overlay menu.
 
+### 6. Windows Pagefile Setup (16 GB RAM)
+Recommended on 16 GB RAM PCs to prevent out-of-commit crashes during shader compilation and dense city streaming:
+1. Press `Win + R`, type `SystemPropertiesPerformance.exe`, and press **Enter**.
+2. Open the **Advanced** tab, then click **Change...** under **Virtual memory**.
+3. Uncheck **Automatically manage paging file size for all drives**.
+4. Select an **SSD** drive with at least **35 GB** free space, choose **Custom size**, and set:
+   - **Initial size (MB):** `16384` (or `24576` if space allows)
+   - **Maximum size (MB):** `32768`
+   *(Alternatively, select **System managed size** on your SSD.)*
+5. Click **Set**, then **OK**, and restart Windows so the new commit limit takes effect.
+
 ## Troubleshooting
 
 - **FPS drops to ~15 FPS on 6 GB GPUs:** VRAM spilled into system RAM over PCIe. Keep **6 GB VRAM Optimization ON**, **Frame Generation OFF**, and **Console Profile** on `series-s`.
@@ -144,6 +155,17 @@ Catatan NVIDIA: driver **616.92** paling stabil sejauh ini (**621.x** masih seri
 ### 5. Stik & Keyboard
 - Stik langsung jalan lewat `bin\SDL3.dll`. Ikon tombol bisa diganti di **Settings -> Controls -> Button Prompts**.
 - Untuk ubah tombol keyboard/mouse, klik **Edit controls.ini** di **Settings -> Controls**. Tekan **F10** di dalam game untuk buka menu overlay.
+
+### 6. Atur Pagefile Windows (RAM 16 GB)
+Sangat disarankan untuk PC/laptop dengan RAM 16 GB supaya tidak crash kehabisan commit memory saat compile shader atau streaming kota padat:
+1. Tekan `Win + R`, ketik `SystemPropertiesPerformance.exe`, lalu tekan **Enter**.
+2. Buka tab **Advanced**, lalu klik **Change...** di bagian **Virtual memory**.
+3. Hilangkan centang **Automatically manage paging file size for all drives**.
+4. Pilih drive **SSD** yang masih punya ruang kosong minimal **35 GB**, pilih **Custom size**, lalu isi:
+   - **Initial size (MB):** `16384` (atau `24576` jika SSD masih lega)
+   - **Maximum size (MB):** `32768`
+   *(Atau pilih **System managed size** pada drive SSD tersebut.)*
+5. Klik **Set**, klik **OK**, lalu restart Windows agar ukuran pagefile baru aktif.
 
 ## Troubleshooting
 
