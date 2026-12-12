@@ -719,6 +719,12 @@ impl Stage {
         translation(&self.shader, self.quad, self.lists, self.fallback)
             .expect("host pipelines are made from translated shaders")
     }
+
+    pub(crate) fn dxil_bytes(&self) -> Arc<[u8]> {
+        self.shader
+            .dxil_bytes(self.translated())
+            .expect("host pipelines have translated DXIL bytes")
+    }
 }
 
 /// Channels physically present in a render-target format (bits 0..4 = RGBA).
@@ -821,12 +827,13 @@ fn live_rt_mask(g: &GraphicsState) -> Option<u32> {
 
 /// Returns a canonical `PruneKey::Ps` if `base_ps` writes at least one `SV_Target`
 /// channel that is dead under `g`'s RTV/blend/write-mask state.
-fn ps_prune_key(base_ps: &Translated, g: &GraphicsState) -> Option<super::PruneKey> {
+fn ps_prune_key(ps_shader: &Shader, base_ps: &Translated, g: &GraphicsState) -> Option<super::PruneKey> {
     if base_ps.replaced {
         return None;
     }
     let live_rt = live_rt_mask(g)?;
-    let sig = larp_shader::emit::parse_sig_usage(&base_ps.host.dxil, false);
+    let dxil = ps_shader.dxil_bytes(base_ps)?;
+    let sig = larp_shader::emit::parse_sig_usage(&dxil, false);
     let mut decl_mask = 0u32;
     let mut written_mask = 0u32;
     for &(row, kind, decl, used) in &sig {
@@ -846,16 +853,21 @@ fn ps_prune_key(base_ps: &Translated, g: &GraphicsState) -> Option<super::PruneK
 /// Returns a canonical `PruneKey::Geo` for MS/VS if at least one `kind == 0`
 /// arbitrary varying output is undeclared or unread by `paired_ps` (or any exists
 /// when `paired_ps` is `None` for depth-only pipelines).
-fn geo_prune_key(base_geo: &Translated, paired_ps: Option<&Translated>) -> Option<super::PruneKey> {
+fn geo_prune_key(
+    geo_shader: &Shader,
+    base_geo: &Translated,
+    paired_ps: Option<(&Shader, &Translated)>,
+) -> Option<super::PruneKey> {
     if base_geo.replaced {
         return None;
     }
-    if let Some(ps) = paired_ps
+    if let Some((_, ps)) = paired_ps
         && ps.replaced
     {
         return None;
     }
-    let geo_out = larp_shader::emit::parse_sig_usage(&base_geo.host.dxil, false);
+    let geo_dxil = geo_shader.dxil_bytes(base_geo)?;
+    let geo_out = larp_shader::emit::parse_sig_usage(&geo_dxil, false);
     let mut geo_rows: Vec<(u32, u8, u8)> = Vec::new();
     for &(row, kind, decl, used) in &geo_out {
         if kind != 0 {
@@ -872,11 +884,12 @@ fn geo_prune_key(base_geo: &Translated, paired_ps: Option<&Translated>) -> Optio
         return None;
     }
     geo_rows.sort_unstable_by_key(|e| e.0);
-    let Some(ps) = paired_ps else {
+    let Some((ps_shader, ps)) = paired_ps else {
         // Depth-only pipeline (`PS == None`): every arbitrary varying is dead!
         return Some(super::PruneKey::Geo { live_rows: Vec::new(), lists: false });
     };
-    let ps_in = larp_shader::emit::parse_sig_usage(&ps.host.dxil, true);
+    let ps_dxil = ps_shader.dxil_bytes(ps)?;
+    let ps_in = larp_shader::emit::parse_sig_usage(&ps_dxil, true);
     let mut ps_rows: Vec<(u32, u8)> = Vec::new();
     for &(row, kind, _decl, used) in &ps_in {
         if kind != 0 {
@@ -1074,7 +1087,7 @@ impl HostPipeline {
             let mut specialized_ps: Option<Arc<Translated>> = None;
             if stages.len() >= 2 && stages[1].1 == D3D12_SHADER_VISIBILITY_PIXEL {
                 if let Some(base_ps) = stages[1].0.translated()
-                    && let Some(key) = ps_prune_key(base_ps, gs)
+                    && let Some(key) = ps_prune_key(stages[1].0, base_ps, gs)
                     && let Some(spec) = stages[1].0.pruned_translated(&key)
                 {
                     specialized_ps = Some(spec);
@@ -1082,14 +1095,14 @@ impl HostPipeline {
                 }
             }
             if let Some(base_geo) = stages[0].0.translated() {
-                let effective_ps: Option<&Translated> = if let Some(ref spec) = specialized_ps {
-                    Some(spec.as_ref())
+                let effective_ps: Option<(&Shader, &Translated)> = if let Some(ref spec) = specialized_ps {
+                    Some((stages[1].0.as_ref(), spec.as_ref()))
                 } else if stages.len() >= 2 && stages[1].1 == D3D12_SHADER_VISIBILITY_PIXEL {
-                    stages[1].0.translated()
+                    stages[1].0.translated().map(|t| (stages[1].0.as_ref(), t))
                 } else {
                     None
                 };
-                if let Some(key) = geo_prune_key(base_geo, effective_ps) {
+                if let Some(key) = geo_prune_key(stages[0].0, base_geo, effective_ps) {
                     prune_keys[0] = Some(key);
                 }
             }
@@ -1101,8 +1114,10 @@ impl HostPipeline {
             .collect();
 
         let (params, _ranges, bound) = bindings_with_prune(&stages_pruned, fallback)?;
-        // The translation each stage runs (matching `bound`, including specialized variants).
+        // The translation each stage runs (matching `bound`, including specialized variants)
+        // and its DXIL bytes kept alive until pipeline creation finishes.
         let picked: Vec<&Translated> = bound.iter().map(Stage::translated).collect();
+        let stage_dxil: Vec<Arc<[u8]>> = bound.iter().map(Stage::dxil_bytes).collect();
         let mut samplers = Vec::new();
         // Where the driver keeps the static samplers (`super::samplers`).
         let mut places = Vec::new();
@@ -1141,11 +1156,11 @@ impl HostPipeline {
             && mesh.is_none()
             && g.is_some_and(|gs| gs.topology.0 == RECTANGLES)
             && stages.first().is_some_and(|&(vs_shader, _, _)| {
-                let Some(vs_t) = picked.first() else {
+                let (Some(vs_t), Some(vs_dxil)) = (picked.first(), stage_dxil.first()) else {
                     return false;
                 };
-                let ps_dxil = picked.get(1).map(|t| t.host.dxil.as_slice());
-                zero_gs_rect_eligible(&vs_shader.hash, vs_t.replaced, &vs_t.host.dxil, ps_dxil)
+                let ps_dxil = stage_dxil.get(1).map(|b| &b[..]);
+                zero_gs_rect_eligible(&vs_shader.hash, vs_t.replaced, vs_dxil, ps_dxil)
             });
         let may_have_gs = mesh.is_none() && !zero_gs_rect && g.is_some_and(|gs| gs.topology.0 == RECTANGLES);
         let (root, mut root_blob) = match root_signature(
@@ -1174,17 +1189,17 @@ impl HostPipeline {
         // Only names the cached blobs from here on.
         root_blob.extend(places);
         let code = |i: usize| {
-            picked.get(i).map_or(
+            stage_dxil.get(i).map_or(
                 D3D12_SHADER_BYTECODE::default(),
-                |t| D3D12_SHADER_BYTECODE {
-                    pShaderBytecode: t.host.dxil.as_ptr().cast(),
-                    BytecodeLength: t.host.dxil.len(),
+                |b| D3D12_SHADER_BYTECODE {
+                    pShaderBytecode: b.as_ptr().cast(),
+                    BytecodeLength: b.len(),
                 },
             )
         };
         // The same code as bytes for the pipeline's name on disk, borrowed
         // (a stage's DXIL runs to hundreds of kilobytes).
-        let dxil = |i: usize| code_slice(picked.get(i).copied());
+        let dxil = |i: usize| code_slice(stage_dxil.get(i));
         if compute.is_some() {
             let desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
                 // SAFETY: a borrowed pointer the description never releases.
@@ -1324,9 +1339,9 @@ impl HostPipeline {
         // vertices), eliminating GS VPC/serializer overhead.
         let mut rect_gs = None;
         if g.topology.0 == RECTANGLES && !zero_gs_rect {
-            let ps = picked.get(1);
-            let vs = &picked[0].host.dxil;
-            match larp_shader::emit::rect_list_gs(vs, ps.map(|t| &t.host.dxil[..])) {
+            let ps = stage_dxil.get(1);
+            let vs = &stage_dxil[0];
+            match larp_shader::emit::rect_list_gs(vs, ps.map(|b| &b[..])) {
                 Ok(gs) => rect_gs = Some(gs),
                 Err(e) => tracing::warn!(error = %e, ?shaders, "rectangle geometry stage: not made, the draws fall back"),
             }
@@ -1731,11 +1746,10 @@ fn mesh_pipeline(
     }
 }
 
-/// The bytes of a stage's shader code, borrowed from its translation (none
-/// for an absent stage): what [`HostPipeline::new`]'s `code` points the
-/// description at.
-fn code_slice(t: Option<&Translated>) -> &[u8] {
-    t.map_or(&[], |t| &t.host.dxil[..])
+/// The bytes of a stage's shader code (none for an absent stage): what
+/// [`HostPipeline::new`]'s blob naming and cache checks borrow from.
+fn code_slice(b: Option<&Arc<[u8]>>) -> &[u8] {
+    b.map_or(&[], |b| &b[..])
 }
 
 /// A stage's translation: its program's quad mask variant, the one that reads
@@ -2359,6 +2373,8 @@ mod direct_tests {
         host.direct_constants = vec![d];
         let t = Translated {
             host,
+            dxil: std::sync::Mutex::new(None),
+            variant: crate::pipeline::DxilVariant::Base,
             used: vec![used(1, 0, ResourceType::Srv), used(1, 16, ResourceType::Cbv), used(2, 16, ResourceType::Cbv)],
             stores: false,
             stores_by_address: false,
@@ -2391,6 +2407,8 @@ mod direct_tests {
             let cell = OnceLock::new();
             let _ = cell.set(Some(Translated {
                 host,
+                dxil: std::sync::Mutex::new(None),
+                variant: crate::pipeline::DxilVariant::Base,
                 used: Vec::new(),
                 stores: false,
                 stores_by_address: false,

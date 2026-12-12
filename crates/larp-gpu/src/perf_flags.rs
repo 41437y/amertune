@@ -80,6 +80,49 @@ pub(crate) fn async_resident() -> bool {
     )
 }
 
+/// Texture events' upload arenas (`crate::texevents`): one thread makes the
+/// next arena while the others wait for it, arenas made and not needed are
+/// kept as spares, and the next is made in the background while the current
+/// one is in use (`LARP_UPLOAD_ARENA_SHARED`, default on).
+#[inline]
+pub(crate) fn upload_arena_shared() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_bool(&ON, "LARP_UPLOAD_ARENA_SHARED", "shared upload arenas with wait")
+}
+
+/// Background refill of the next upload arena at a quarter of the current one
+/// (`LARP_UPLOAD_ARENA_AHEAD`, default on).
+#[inline]
+pub(crate) fn upload_arena_ahead() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_bool(&ON, "LARP_UPLOAD_ARENA_AHEAD", "upload arena background refill")
+}
+
+/// Bounded upload heap burst retention (`LARP_UPLOAD_HEAP_RETAIN`, default on):
+/// retains a bounded set of empty upload heaps across bursts and drops them
+/// immediately under VRAM pressure.
+#[inline]
+pub(crate) fn upload_heap_retain() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_bool(&ON, "LARP_UPLOAD_HEAP_RETAIN", "upload heap burst retention")
+}
+
+/// Speculative background upload heap pre-growth (`LARP_HEAP_GROW_ONE`,
+/// default on) when free upload space drops below threshold without VRAM pressure.
+#[inline]
+pub(crate) fn heap_grow_one() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_bool(&ON, "LARP_HEAP_GROW_ONE", "speculative upload heap pre-growth")
+}
+
+/// Power-of-two read buffer pool for streamed mips (`LARP_MIPS_READ_POOL`,
+/// default on) eliminating repeated OS page zeroing/faulting during bursts.
+#[inline]
+pub(crate) fn mips_read_pool() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_bool(&ON, "LARP_MIPS_READ_POOL", "pooled mip read buffers")
+}
+
 #[cfg(test)]
 mod tests {
     use super::flag_on;

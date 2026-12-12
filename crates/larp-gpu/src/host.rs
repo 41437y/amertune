@@ -811,6 +811,7 @@ impl MipBatch {
     /// conflict-free waves onto `gfx_list`.
     fn record(&mut self, host: &Host, ops: Vec<crate::mips::Op>, mark_gfx: Option<bool>) {
         use crate::mips::Op;
+        crate::mips::prepare_burst(&ops);
         enum GfxOp {
             Upload { op_idx: usize, dst: usize },
             Copy { op_idx: usize, src: usize, dst: usize },

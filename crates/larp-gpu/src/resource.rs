@@ -2543,7 +2543,7 @@ fn host_texture(
     let Some(title) = title else {
         let _zone = larp_tracy::zone!("host texture: placed in a heap");
         let state = D3D12_RESOURCE_STATES(crate::host::legal_for(d.flags, crate::host::texture_state(state)) as i32);
-        let texture = crate::texheap::texture(host, (&raw const d).cast(), state)?;
+        let (texture, _) = crate::texheap::texture(host, (&raw const d).cast(), state)?;
         name(&texture, false);
         crate::host::note_texture(what, &texture);
         return Some((texture, Box::default()));
@@ -3438,12 +3438,27 @@ pub(crate) fn placed_host_desc(desc: &[u32; 14]) -> Option<windows::Win32::Graph
 
 /// A host texture for a texture the title placed in memory, with the
 /// resource description `desc` (words), made in the common state so initial
-/// uploads can run on the async copy queue (`COPY` queue requires `COMMON`).
-pub(crate) fn placed_host_texture(desc: &[u32; 14]) -> Option<windows::Win32::Graphics::Direct3D12::ID3D12Resource> {
+/// uploads can run on the async copy queue (`COPY` queue requires `COMMON`),
+/// together with its allocation byte size from `texheap`.
+pub(crate) fn placed_host_texture(desc: &[u32; 14]) -> Option<(windows::Win32::Graphics::Direct3D12::ID3D12Resource, u64)> {
     const COMMON: u32 = 0;
+    let host = crate::host::host()?;
     // SAFETY: 56 bytes in the description's layout.
     let d = unsafe { desc.as_ptr().cast::<ResourceDesc>().read_unaligned() };
-    host_texture(&d, COMMON, std::ptr::null(), None, 0).map(|(t, _)| t)
+    if d.dimension == BUFFER {
+        return None;
+    }
+    let d = host_desc(&d);
+    let _zone = larp_tracy::zone!("host texture: placed in a heap");
+    let state = windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_STATES(
+        crate::host::legal_for(d.flags, crate::host::texture_state(COMMON)) as i32,
+    );
+    let (texture, bytes) = crate::texheap::texture(host, (&raw const d).cast(), state)?;
+    crate::host::name(&texture, || {
+        format!("texture {}x{} f{} flags {:#x}", d.width, d.height, d.format, d.flags)
+    });
+    crate::host::note_texture("placed texture", &texture);
+    Some((texture, bytes))
 }
 
 /// Textures the title placed in its own memory and views without a

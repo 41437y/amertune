@@ -371,6 +371,71 @@ static POOLS: Mutex<[Pool; KINDS]> = Mutex::new(
 /// duplicate `CreateHeap` calls. Strict lock order: `MAKE_LOCK` -> `POOLS`.
 static MAKE_LOCK: [Mutex<()>; KINDS] = [const { Mutex::new(()) }; KINDS];
 
+static PRESSURE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn needs_upload_room(pool: &Pool) -> bool {
+    !PRESSURE.load(Ordering::Relaxed)
+        && matches!(pool.creation, HeapCreation::Ready(_))
+        && pool.heaps.iter().flatten().map(|h| h.free.bytes / MOST).sum::<u64>() < 2
+}
+
+fn request_upload_growth(device: &ID3D12Device) {
+    use std::sync::{OnceLock, mpsc};
+    static WORKER: OnceLock<Option<mpsc::SyncSender<()>>> = OnceLock::new();
+    let worker = WORKER.get_or_init(|| {
+        let (tx, rx) = mpsc::sync_channel::<()>(1);
+        let device = device.clone();
+        let work = move || {
+            crate::host::background_thread();
+            while rx.recv().is_ok() {
+                let _make_guard = MAKE_LOCK[Kind::Upload as usize].lock().unwrap_or_else(|e| e.into_inner());
+                let needed = needs_upload_room(&pools()[Kind::Upload as usize]);
+                if needed {
+                    let _ = grow_upload_spare(&device);
+                }
+            }
+        };
+        std::thread::Builder::new().name("larp-upload-heaps".into()).spawn(work).ok().map(|_| tx)
+    });
+    if let Some(tx) = worker {
+        let _ = tx.try_send(());
+    }
+}
+
+/// Speculatively installs one empty `Kind::Upload` spare heap under `MAKE_LOCK`.
+/// Failures are silently ignored so speculative growth never disables normal allocations.
+fn grow_upload_spare(device: &ID3D12Device) -> Option<()> {
+    let size = kind_heap_size(Kind::Upload);
+    let desc = D3D12_HEAP_DESC {
+        SizeInBytes: size,
+        Properties: D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_UPLOAD, ..Default::default() },
+        Alignment: 0,
+        Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS | D3D12_HEAP_FLAG_CREATE_NOT_ZEROED,
+    };
+    let mut heap: Option<ID3D12Heap> = None;
+    // SAFETY: plain creation.
+    let heap = unsafe { device.CreateHeap(&desc, &mut heap) }.ok().and(heap)?;
+    crate::made::at("heap of placed buffers", size);
+    crate::hostmem::heap_of_pieces(crate::hostmem::Place::Pc, size);
+    crate::residency::set_heap(device, &heap, crate::residency::Priority::Low);
+    crate::host::name(&heap, || "a heap of placed buffers".into());
+    let mut free = BTreeMap::new();
+    free.insert(0, size);
+    let made = Heap {
+        heap,
+        free: Free { pieces: free, bytes: size },
+        size,
+        empty_since: Some(Instant::now()),
+    };
+    let mut pools = pools();
+    let pool = &mut pools[Kind::Upload as usize];
+    match pool.heaps.iter().position(Option::is_none) {
+        Some(i) => pool.heaps[i] = Some(made),
+        None => pool.heaps.push(Some(made)),
+    }
+    Some(())
+}
+
 fn try_take_locked(pool: &mut Pool, len: u64) -> Option<(ID3D12Heap, usize, u64)> {
     let fullest = pool
         .heaps
@@ -412,10 +477,17 @@ fn pools() -> std::sync::MutexGuard<'static, [Pool; KINDS]> {
 /// Out of memory pauses growth of that kind and admits one retry at a time.
 #[track_caller]
 fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usize, u64)> {
+    let grow_one = kind == Kind::Upload && len >= MOST / 2 && crate::perf_flags::heap_grow_one();
     // Fast path: check existing heaps under `POOLS` without touching `MAKE_LOCK`.
     {
         let mut pools = pools();
-        if let Some(hit) = try_take_locked(&mut pools[kind as usize], len) {
+        let pool = &mut pools[kind as usize];
+        if let Some(hit) = try_take_locked(pool, len) {
+            let ahead = grow_one && needs_upload_room(pool);
+            drop(pools);
+            if ahead {
+                request_upload_growth(device);
+            }
             return Some(hit);
         }
     }
@@ -501,9 +573,13 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
         }
     };
     let recovered = pool.creation.succeeded(attempt);
+    let ahead = grow_one && needs_upload_room(pool);
     drop(pools);
     if recovered {
         tracing::info!(kind = kind as usize, "heap creation for placed buffers resumed");
+    }
+    if ahead {
+        request_upload_growth(device);
     }
     Some((heap, number, 0))
 }
@@ -546,7 +622,9 @@ fn put_back(kind: usize, heap: usize, at: u64, len: u64) {
             } else {
                 let now = Instant::now();
                 h.empty_since = Some(now);
-                reap_expired_pc_locked(pool, now, &mut released);
+                let retain = kind != Kind::Upload as usize || crate::perf_flags::upload_heap_retain();
+                let pressure = kind == Kind::Upload as usize && PRESSURE.load(Ordering::Relaxed);
+                reap_expired_pc_locked(pool, now, !retain || pressure, &mut released);
             }
         }
     }
@@ -559,9 +637,10 @@ fn put_back(kind: usize, heap: usize, at: u64, len: u64) {
     }
 }
 
-/// Collects expired empty PC heaps (older than [`PC_EMPTY_HOLD`]) while always
+/// Collects expired empty PC heaps (older than [`PC_EMPTY_HOLD`], or immediately
+/// when `force_immediate` is true due to VRAM pressure or opt-out) while always
 /// keeping at least 1 empty spare heap in `pool`.
-fn reap_expired_pc_locked(pool: &mut Pool, now: Instant, out: &mut Vec<Heap>) {
+fn reap_expired_pc_locked(pool: &mut Pool, now: Instant, force_immediate: bool, out: &mut Vec<Heap>) {
     let mut empty_count = pool.heaps.iter().filter(|h| h.as_ref().is_some_and(Heap::empty)).count();
     if empty_count <= 1 {
         return;
@@ -570,9 +649,10 @@ fn reap_expired_pc_locked(pool: &mut Pool, now: Instant, out: &mut Vec<Heap>) {
         if empty_count <= 1 {
             break;
         }
-        let expired = slot
-            .as_ref()
-            .is_some_and(|h| h.empty() && h.empty_since.is_some_and(|t| now.saturating_duration_since(t) >= PC_EMPTY_HOLD));
+        let expired = slot.as_ref().is_some_and(|h| {
+            h.empty()
+                && (force_immediate || h.empty_since.is_some_and(|t| now.saturating_duration_since(t) >= PC_EMPTY_HOLD))
+        });
         if expired {
             if let Some(gone) = slot.take() {
                 out.push(gone);
@@ -583,14 +663,21 @@ fn reap_expired_pc_locked(pool: &mut Pool, now: Instant, out: &mut Vec<Heap>) {
 }
 
 /// Reclaims extra empty PC (`Upload`, `ReadBack`, `Shared`) heaps whose 60 s
-/// [`PC_EMPTY_HOLD`] grace period has expired. Called once per second from `host::sweep()`.
+/// [`PC_EMPTY_HOLD`] grace period has expired (or immediately for `Upload` under
+/// >75% VRAM budget pressure). Called once per second from `host::sweep()`.
 pub(crate) fn trim_idle() {
+    let pressure = crate::host::host()
+        .and_then(|h| h.video_memory())
+        .is_some_and(|[_, _, shared_budget, shared_used]| shared_budget > 0 && shared_used > shared_budget / 4 * 3);
+    PRESSURE.store(pressure, Ordering::Relaxed);
+    let retain_upload = crate::perf_flags::upload_heap_retain();
     let now = Instant::now();
     let mut released: Vec<Heap> = Vec::new();
     {
         let mut pools = pools();
         for kind in [Kind::Upload, Kind::ReadBack, Kind::Shared] {
-            reap_expired_pc_locked(&mut pools[kind as usize], now, &mut released);
+            let force = kind == Kind::Upload && (!retain_upload || pressure);
+            reap_expired_pc_locked(&mut pools[kind as usize], now, force, &mut released);
         }
     }
     for h in released {

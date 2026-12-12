@@ -147,9 +147,24 @@ fn shader_hashed(stage: &'static str, bytes: &[u8], full: blake3::Hash) -> Arc<S
         .clone()
 }
 
+/// Which cached variant a [`Translated`] came from so [`shed_dxil`] and
+/// [`Shader::dxil_bytes`] reload the matching DXIL bytes on demand.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum DxilVariant {
+    Base,
+    Lists,
+    Quad,
+    Pruned(PruneKey),
+    Synthetic,
+}
+
 /// A translated shader and the console resources its code reads.
 pub(crate) struct Translated {
     pub(crate) host: larp_shader::emit::HostShader,
+    /// Heap copy of `host.dxil`, moved out at creation so [`shed_dxil`] can
+    /// drop it once pipelines are warm without changing the rest of [`Translated`].
+    dxil: Mutex<Option<Arc<[u8]>>>,
+    pub(crate) variant: DxilVariant,
     pub(crate) used: Vec<larp_shader::UsedResource>,
     /// Whether the shader's code can store to buffer memory ([`stores`]);
     /// true when its code is not known.
@@ -165,6 +180,39 @@ pub(crate) struct Translated {
     pub(crate) threads: Option<[u32; 3]>,
     /// Its code is a replacement's (`crate::shader_replace`), not the translation's.
     pub(crate) replaced: bool,
+}
+
+impl Translated {
+    /// Moves `self.host.dxil` into the sheddable `Mutex<Option<Arc<[u8]>>>` slot.
+    pub(crate) fn store_dxil(&mut self) {
+        let bytes = std::mem::take(&mut self.host.dxil);
+        if !bytes.is_empty() {
+            *self.dxil.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::from(bytes.into_boxed_slice()));
+        }
+    }
+
+    pub(crate) fn held_dxil(&self) -> Option<Arc<[u8]>> {
+        if let Some(bytes) = self.dxil.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            return Some(bytes);
+        }
+        (!self.host.dxil.is_empty()).then(|| Arc::from(self.host.dxil.as_slice()))
+    }
+
+    pub(crate) fn dxil_len(&self) -> usize {
+        self.dxil
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map_or(self.host.dxil.len(), |b| b.len())
+    }
+
+    fn take_dxil(&self) -> usize {
+        self.dxil
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .map_or(0, |b| b.len())
+    }
 }
 
 impl Shader {
@@ -265,8 +313,9 @@ impl Shader {
                     }
                     Err(_) => crate::shader_replace::untranslated(&self.hash, self.stage),
                 }
-                if let Ok(t) = &done {
+                if let Ok(t) = &mut done {
                     crate::halves::translated(&self.hash, self.stage, &t.host);
+                    t.store_dxil();
                     #[cfg(feature = "diagnostics")]
                     if let [made, left] = t.host.lds_meetings
                         && made + left > 0
@@ -284,7 +333,7 @@ impl Shader {
                         );
                     }
                     KEPT[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    KEPT[3].fetch_add(t.host.dxil.len() as u64, std::sync::atomic::Ordering::Relaxed);
+                    KEPT[3].fetch_add(t.dxil_len() as u64, std::sync::atomic::Ordering::Relaxed);
                 }
                 match &done {
                     Ok(t) => tracing::trace!(
@@ -356,7 +405,10 @@ impl Shader {
             let done = translate(&self.container, false, false).or_else(|_| translate(&self.container, false, true));
             drop(zone);
             match done {
-                Ok(t) => Some(t),
+                Ok(mut t) => {
+                    t.store_dxil();
+                    Some(t)
+                }
                 Err(e) => {
                     tracing::warn!(
                         stage = self.stage,
@@ -395,7 +447,7 @@ impl Shader {
                 let done = translate(&self.container, true, false);
                 drop(zone);
                 match done {
-                    Ok(t) => {
+                    Ok(mut t) => {
                         let first = depth_first(&self.container);
                         let stores = t.stores || t.stores_images;
                         tracing::trace!(
@@ -406,6 +458,7 @@ impl Shader {
                         );
                         #[cfg(feature = "diagnostics")]
                         crate::draw::quad_variant_translated(first, stores);
+                        t.store_dxil();
                         Some(t)
                     }
                     Err(e) => {
@@ -430,7 +483,30 @@ impl Shader {
             translate(&self.container, false, true)
                 .inspect_err(|e| tracing::warn!(hash = %self.hash, error = %e, "shader: no translation through the lists"))
                 .ok()
+                .map(|mut t| {
+                    t.store_dxil();
+                    t
+                })
         })
+    }
+
+    /// DXIL bytes for `t` of this shader: returns the held copy while still
+    /// resident, or reloads from `shader_cache` on demand without re-pinning.
+    pub(crate) fn dxil_bytes(&self, t: &Translated) -> Option<Arc<[u8]>> {
+        if let Some(bytes) = t.held_dxil() {
+            return Some(bytes);
+        }
+        reload_dxil(&self.container, &t.variant)
+            .inspect_err(|e| {
+                tracing::warn!(
+                    stage = self.stage,
+                    hash = %self.hash,
+                    error = %e,
+                    "shader: failed to reload DXIL after shedding"
+                )
+            })
+            .ok()
+            .map(|bytes| Arc::from(bytes.into_boxed_slice()))
     }
 
     /// PSO-specialized translation with dead `SV_Target` (PS) or dead `OSG1` (MS/VS)
@@ -503,23 +579,29 @@ fn depth_first(container: &[u8]) -> bool {
 /// its first stage `first` (`larp_shader::emit::quad_mask_ps`): it reads
 /// nothing of the title's and stores nothing.
 pub(crate) fn quad_mask_stage(first: &Shader) -> Option<Arc<Shader>> {
-    let host = match larp_shader::emit::quad_mask_ps(&first.translated()?.host.dxil) {
+    let first_t = first.translated()?;
+    let first_dxil = first.dxil_bytes(first_t)?;
+    let host = match larp_shader::emit::quad_mask_ps(&first_dxil) {
         Ok(host) => host,
         Err(e) => {
             tracing::warn!(first = %first.hash, error = %e, "quad mask variant: no pixel stage made");
             return None;
         }
     };
-    let translated = OnceLock::new();
-    let _ = translated.set(Some(Translated {
+    let mut t = Translated {
         host,
+        dxil: Mutex::new(None),
+        variant: DxilVariant::Synthetic,
         used: Vec::new(),
         stores: false,
         stores_by_address: false,
         stores_images: false,
         threads: None,
         replaced: false,
-    }));
+    };
+    t.store_dxil();
+    let translated = OnceLock::new();
+    let _ = translated.set(Some(t));
     Some(Arc::new(Shader {
         stage: "pixel",
         // (not a program's hash: nothing is found by it)
@@ -543,7 +625,7 @@ fn untranslated(container: &[u8], hash: &str, stage: &str) -> Option<Translated>
     use larp_shader::HwStage;
     let native = programs.iter().find(|p| matches!(p.stage, HwStage::Vs | HwStage::Ps | HwStage::Ms | HwStage::Cs))?;
     let host = crate::shader_replace::without_translation(hash, stage, native)?;
-    Some(native_half(host, programs))
+    Some(native_half(host, programs, DxilVariant::Synthetic))
 }
 
 /// The translation of `container`, or with `quad_masked` its quad mask variant
@@ -559,14 +641,14 @@ fn translate(container: &[u8], quad_masked: bool, lists: bool) -> Result<Transla
         Some(part) => larp_shader::native_programs(part.data).map_err(|e| e.to_string())?,
         None => Vec::new(),
     };
-    let host = if quad_masked {
-        crate::shader_cache::host_shader_quad_masked(container)?
+    let (host, variant) = if quad_masked {
+        (crate::shader_cache::host_shader_quad_masked(container)?, DxilVariant::Quad)
     } else if lists {
-        crate::shader_cache::host_shader_with_lists(container)?
+        (crate::shader_cache::host_shader_with_lists(container)?, DxilVariant::Lists)
     } else {
-        crate::shader_cache::host_shader(container)?
+        (crate::shader_cache::host_shader(container)?, DxilVariant::Base)
     };
-    Ok(native_half(host, programs))
+    Ok(native_half(host, programs, variant))
 }
 
 fn translate_pruned(container: &[u8], key: &PruneKey) -> Result<Translated, String> {
@@ -585,11 +667,17 @@ fn translate_pruned(container: &[u8], key: &PruneKey) -> Result<Translated, Stri
             crate::shader_cache::host_shader_geo_pruned(container, live_rows, *lists)?
         }
     };
-    Ok(native_half(host, programs))
+    let mut out = native_half(host, programs, DxilVariant::Pruned(key.clone()));
+    out.store_dxil();
+    Ok(out)
 }
 
 /// [`Translated`] of `host` and the console programs of its container.
-fn native_half(host: larp_shader::emit::HostShader, programs: Vec<larp_shader::NativeProgram>) -> Translated {
+fn native_half(
+    host: larp_shader::emit::HostShader,
+    programs: Vec<larp_shader::NativeProgram>,
+    variant: DxilVariant,
+) -> Translated {
     use larp_shader::HwStage;
     let stores = programs.is_empty() || programs.iter().any(stores);
     let stores_by_address = programs.is_empty() || programs.iter().any(stores_by_address);
@@ -608,7 +696,157 @@ fn native_half(host: larp_shader::emit::HostShader, programs: Vec<larp_shader::N
         })
         .map(|p| p.used)
         .unwrap_or_default();
-    Translated { host, used, stores, stores_by_address, stores_images, threads, replaced: false }
+    Translated {
+        host,
+        dxil: Mutex::new(None),
+        variant,
+        used,
+        stores,
+        stores_by_address,
+        stores_images,
+        threads,
+        replaced: false,
+    }
+}
+
+fn reload_dxil(container: &[u8], variant: &DxilVariant) -> Result<Vec<u8>, String> {
+    if container.is_empty() {
+        return Err("empty container".to_owned());
+    }
+    let host = match variant {
+        DxilVariant::Base => crate::shader_cache::host_shader(container)?,
+        DxilVariant::Lists => crate::shader_cache::host_shader_with_lists(container)?,
+        DxilVariant::Quad => crate::shader_cache::host_shader_quad_masked(container)?,
+        DxilVariant::Pruned(PruneKey::Ps { live_rt_mask, lists }) => {
+            crate::shader_cache::host_shader_ps_pruned(container, *live_rt_mask, *lists)?
+        }
+        DxilVariant::Pruned(PruneKey::Geo { live_rows, lists }) => {
+            crate::shader_cache::host_shader_geo_pruned(container, live_rows, *lists)?
+        }
+        DxilVariant::Synthetic => return Err("synthetic stage".to_owned()),
+    };
+    Ok(host.dxil)
+}
+
+fn parse_shed_dxil(raw: Option<&str>) -> bool {
+    !matches!(
+        raw.map(str::trim).map(str::to_ascii_lowercase).as_deref(),
+        Some("0" | "false" | "no" | "off")
+    )
+}
+
+pub(crate) fn shed_dxil_enabled() -> bool {
+    parse_shed_dxil(std::env::var("LARP_SHED_DXIL").ok().as_deref())
+}
+
+fn shed_slot_with<F>(container: &[u8], t: &Translated, reload: &F) -> usize
+where
+    F: Fn(&[u8], &DxilVariant) -> Result<Vec<u8>, String>,
+{
+    if t.replaced || container.is_empty() || matches!(t.variant, DxilVariant::Synthetic) {
+        return 0;
+    }
+    let Some(held) = t.held_dxil() else {
+        return 0;
+    };
+    let Ok(reloaded) = reload(container, &t.variant) else {
+        return 0;
+    };
+    if reloaded != &*held {
+        return 0;
+    }
+    t.take_dxil()
+}
+
+static SHEDDING_DXIL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Drops heap-resident translated DXIL bytecodes once warm pipeline creation
+/// settles (`LARP_SHED_DXIL=1` default), only when `shader_cache` is active and
+/// reloads match bit-for-bit. Replacements and synthetic stages remain pinned.
+pub(crate) fn shed_dxil() {
+    if !shed_dxil_enabled() {
+        return;
+    }
+    let (hits, misses) = crate::shader_cache::counts();
+    if hits + misses == 0 {
+        return;
+    }
+    if SHEDDING_DXIL
+        .compare_exchange(
+            false,
+            true,
+            std::sync::atomic::Ordering::AcqRel,
+            std::sync::atomic::Ordering::Relaxed,
+        )
+        .is_err()
+    {
+        return;
+    }
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            SHEDDING_DXIL.store(false, std::sync::atomic::Ordering::Release);
+        }
+    }
+    let _guard = Guard;
+
+    let list: Vec<Arc<Shader>> = {
+        let shaders = SHADERS.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(map) = shaders.as_ref() else { return };
+        map.values().cloned().collect()
+    };
+
+    let mut shed_count = 0usize;
+    let mut shed_bytes = 0usize;
+    let mut kept_subtract = 0u64;
+    for shader in &list {
+        for (is_primary, cell) in [
+            (true, &shader.translated),
+            (false, &shader.unreplaced),
+            (false, &shader.quad),
+            (false, &shader.lists),
+        ] {
+            if let Some(Some(t)) = cell.get() {
+                let bytes = shed_slot_with(&shader.container, t, &reload_dxil);
+                if bytes > 0 {
+                    shed_count += 1;
+                    shed_bytes += bytes;
+                    if is_primary {
+                        kept_subtract += bytes as u64;
+                    }
+                }
+            }
+        }
+        let pruned_list: Vec<Arc<Translated>> = shader
+            .pruned
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .flatten()
+            .cloned()
+            .collect();
+        for t in pruned_list {
+            let bytes = shed_slot_with(&shader.container, &t, &reload_dxil);
+            if bytes > 0 {
+                shed_count += 1;
+                shed_bytes += bytes;
+            }
+        }
+    }
+    if kept_subtract > 0 {
+        let _ = KEPT[3].fetch_update(
+            std::sync::atomic::Ordering::Relaxed,
+            std::sync::atomic::Ordering::Relaxed,
+            |cur| Some(cur.saturating_sub(kept_subtract)),
+        );
+    }
+    if shed_count > 0 {
+        tracing::info!(
+            shaders = shed_count,
+            mb = format_args!("{:.1}", shed_bytes as f64 / (1024.0 * 1024.0)),
+            "shaders: shed translated DXIL kept on disk"
+        );
+    }
 }
 
 /// The console's ray-tracing structure builder (`XboxBvhBuilder.dll`; its programs are the
@@ -1624,5 +1862,128 @@ mod stream_tests {
                 (11, RootType::Other(USER_DIRECT_SHIFTS), 0, 0),
             ]
         );
+    }
+
+    #[test]
+    fn shed_dxil_flag_parser_defaults_on_and_honors_opt_out() {
+        use super::parse_shed_dxil;
+        assert!(parse_shed_dxil(None));
+        assert!(parse_shed_dxil(Some("1")));
+        assert!(parse_shed_dxil(Some("true")));
+        assert!(!parse_shed_dxil(Some("0")));
+        assert!(!parse_shed_dxil(Some("false")));
+        assert!(!parse_shed_dxil(Some("OFF")));
+        assert!(!parse_shed_dxil(Some("no")));
+    }
+
+    #[test]
+    fn store_dxil_moves_host_dxil_and_clears_vec() {
+        use super::{DxilVariant, Translated};
+        use std::sync::Mutex;
+
+        let mut host = larp_shader::emit::host::stub_ps();
+        host.dxil = vec![1, 2, 3, 4];
+        let mut t = Translated {
+            host,
+            dxil: Mutex::new(None),
+            variant: DxilVariant::Base,
+            used: Vec::new(),
+            stores: false,
+            stores_by_address: false,
+            stores_images: false,
+            threads: None,
+            replaced: false,
+        };
+        t.store_dxil();
+        assert!(t.host.dxil.is_empty());
+        assert_eq!(t.dxil_len(), 4);
+        assert_eq!(t.held_dxil().as_deref(), Some(&[1, 2, 3, 4][..]));
+    }
+
+    #[test]
+    fn shed_and_reload_round_trip_without_repinning() {
+        use super::{DxilVariant, Shader, Translated, shed_slot_with};
+        use std::collections::HashMap;
+        use std::sync::{Mutex, OnceLock};
+
+        let expected = vec![0x44, 0x58, 0x42, 0x43, 42, 99];
+        let mut host = larp_shader::emit::host::stub_ps();
+        host.dxil = expected.clone();
+        let mut t = Translated {
+            host,
+            dxil: Mutex::new(None),
+            variant: DxilVariant::Base,
+            used: Vec::new(),
+            stores: false,
+            stores_by_address: false,
+            stores_images: false,
+            threads: None,
+            replaced: false,
+        };
+        t.store_dxil();
+        let cell = OnceLock::new();
+        let _ = cell.set(Some(t));
+        let shader = Shader {
+            stage: "pixel",
+            hash: "0123456789abcdef".to_owned(),
+            container: vec![0xAA, 0xBB],
+            translated: cell,
+            unreplaced: OnceLock::new(),
+            quad: OnceLock::new(),
+            lists: OnceLock::new(),
+            pruned: Mutex::new(HashMap::new()),
+        };
+
+        let t_ref = shader.translated().unwrap();
+        let freed = shed_slot_with(&shader.container, t_ref, &|_, _| Ok(expected.clone()));
+        assert_eq!(freed, expected.len());
+        assert!(t_ref.held_dxil().is_none());
+        assert_eq!(t_ref.dxil_len(), 0);
+        // Repeating shed returns 0 and leaves slot None.
+        assert_eq!(shed_slot_with(&shader.container, t_ref, &|_, _| Ok(expected.clone())), 0);
+    }
+
+    #[test]
+    fn shed_dxil_opt_out_replaced_and_unpersisted_are_not_shed() {
+        use super::{DxilVariant, Translated, shed_slot_with};
+        use std::sync::Mutex;
+
+        let make = |replaced: bool, variant: DxilVariant| {
+            let mut host = larp_shader::emit::host::stub_ps();
+            host.dxil = vec![7, 8, 9];
+            let mut t = Translated {
+                host,
+                dxil: Mutex::new(None),
+                variant,
+                used: Vec::new(),
+                stores: false,
+                stores_by_address: false,
+                stores_images: false,
+                threads: None,
+                replaced,
+            };
+            t.store_dxil();
+            t
+        };
+
+        let replaced_t = make(true, DxilVariant::Base);
+        assert_eq!(shed_slot_with(&[1, 2], &replaced_t, &|_, _| Ok(vec![7, 8, 9])), 0);
+        assert!(replaced_t.held_dxil().is_some());
+
+        let empty_container_t = make(false, DxilVariant::Base);
+        assert_eq!(shed_slot_with(&[], &empty_container_t, &|_, _| Ok(vec![7, 8, 9])), 0);
+        assert!(empty_container_t.held_dxil().is_some());
+
+        let synth_t = make(false, DxilVariant::Synthetic);
+        assert_eq!(shed_slot_with(&[1, 2], &synth_t, &|_, _| Ok(vec![7, 8, 9])), 0);
+        assert!(synth_t.held_dxil().is_some());
+
+        let uncached_t = make(false, DxilVariant::Base);
+        assert_eq!(shed_slot_with(&[1, 2], &uncached_t, &|_, _| Err("missing".to_owned())), 0);
+        assert!(uncached_t.held_dxil().is_some());
+
+        let mismatch_t = make(false, DxilVariant::Base);
+        assert_eq!(shed_slot_with(&[1, 2], &mismatch_t, &|_, _| Ok(vec![7, 8, 0])), 0);
+        assert!(mismatch_t.held_dxil().is_some());
     }
 }
