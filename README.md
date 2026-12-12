@@ -1,0 +1,189 @@
+<div align="center">
+  <img src="assets/amer-icon.png" alt="AMER" width="76" height="76" />
+  <h1>AMER</h1>
+  <p>Custom D3D12 fork of <a href="https://github.com/larpcity/larp">larpcity/larp</a> and native Windows launcher by Moriz Brasco.<br/>Tuned for 6 GB VRAM GPUs, faster on 8 GB+ too.</p>
+  <p>
+    <a href="#english">English</a> &nbsp;|&nbsp;
+    <a href="#bahasa-indonesia">Bahasa Indonesia</a> &nbsp;|&nbsp;
+    <a href="#benchmark">Benchmark</a> &nbsp;|&nbsp;
+    <a href="#building-from-source">Build</a> &nbsp;|&nbsp;
+    <a href="CREDITS.md">Credits</a> &nbsp;|&nbsp;
+    <a href="LICENSE">GPL-3.0</a>
+  </p>
+</div>
+
+<p align="center">
+  <img src="assets/launcher-dark.png" alt="AMER Launcher" width="840" />
+</p>
+
+<details>
+<summary>More screenshots (Settings &amp; Light Theme)</summary>
+<br/>
+<p align="center">
+  <img src="assets/launcher-settings.png" alt="AMER Settings" width="820" />
+  <br/><br/>
+  <img src="assets/launcher-light.png" alt="AMER Light Theme" width="820" />
+</p>
+</details>
+
+---
+
+# English
+
+## Requirements
+
+| | Minimum (6 GB) | Recommended (8 GB+) |
+| :--- | :--- | :--- |
+| OS | Windows 10 / 11 64-bit | Windows 11 64-bit |
+| CPU | x86-64-v3 (AVX2 required) | 6+ cores with AVX2 |
+| GPU | RTX 20-series+ / RX 6000+ (DX12 SM 6.6, Mesh Shaders, DXR 1.1; 6 GB VRAM) | RTX 30/40/50 (8 GB+ VRAM) |
+| RAM | 16 GB dual-channel + SSD pagefile | 16-32 GB |
+| Disk | SSD (~20 GB free for shader cache) | NVMe SSD |
+
+NVIDIA note: driver **616.92** is the most stable version tested so far (**621.x** currently has known DXGI crash and Frame Generation issues). **GTX 1660 / 1660S / 1660Ti (6 GB)** can run with host RT disabled (darker indirect lighting/interiors); **GTX 10-series** is not supported (no Mesh Shaders).
+
+## Setup Guide
+
+### 1. Download & Extract
+1. Download the latest `AMER-*-Win64.zip` from [Releases](https://github.com/MorizBrasco/amer/releases) and verify it against `SHA256SUMS.txt`:
+   ```powershell
+   Get-FileHash -Algorithm SHA256 .\AMER-*-Win64.zip
+   ```
+2. Extract to an SSD folder (e.g. `D:\AMER`).
+3. **DLSS / FSR:** NVIDIA DLSS and AMD FSR DLLs are not bundled. If you use them, copy `bin\dlss\` and `bin\fsr\` from an official Larp install into `bin\`.
+
+### 2. First Launch
+1. Run **`AmerLauncher.exe`** (~145 KB, `.NET 4.8` native, ~24 MB RAM, 0 MB VRAM).
+   Because it is unsigned, Windows SmartScreen may ask first. Click **More info -> Run anyway**, or compile it yourself from `launcher/`.
+2. Click **Select Game Folder** and choose the folder containing `game_scarlett_master.exe`.
+3. Adjust **Quick Settings** on the **Play** tab (everything auto-saves).
+4. **Existing saves:** AMER never overwrites saves. Existing saves in `.\data\` or `%LOCALAPPDATA%\larp\data\` are detected and carried over automatically (original files stay untouched). For saves in another custom folder, use **Settings -> Advanced -> Import Saves...**.
+
+### 3. Recommended Settings
+
+| Setting | 6 GB GPU | 8 GB+ GPU |
+| :--- | :--- | :--- |
+| Resolution | Native (1920x1080) | Native (1080p / 1440p) |
+| Frame Rate Cap | `30` or `60` | `60` |
+| Upscaler & Scale | `dlss` / `fsr` at `0.50` - `0.5333` | `dlss` / `fsr` at `0.58` - `0.667` |
+| Frame Generation | `off` (+400-500 MB VRAM) | `off` or `2x` |
+| Texture Detail | `full` | `full` |
+| 6 GB VRAM Optimization | **ON** (auto on <= 6 GB) | **OFF** |
+| Console Profile (`Advanced`) | `series-s` | `series-x` or `series-s` |
+
+- **`6 GB VRAM Optimization`:** turns on Tier-A heap tuning (`LARP_TIER_A_TUNE=1`), 4K-to-1080p UI target scaling (`LARP_UI_HALF=1`, saves ~420 MB VRAM with 0% visual loss), async residency, `series-s`, and `Auto` stream budget.
+- **`default` in Settings:** leaves the key out of `settings.ini` so the console profile's stock value is used. Any changed option gets a red dot and a `settings.ini.launcher.bak` backup is saved automatically.
+
+### 4. Compile Shaders & Play
+1. On first setup (or after a compiler update), click **`Compile Shaders`** once and wait for it to finish. You do not need to run it again for the same build.
+2. Click **`PLAY`**.
+
+### 5. Controller & Controls
+- Gamepads work out of the box via `bin\SDL3.dll`. Change button icons in **Settings -> Controls -> Button Prompts**.
+- Click **Edit controls.ini** in **Settings -> Controls** to remap keyboard/mouse. Press **F10** in-game for the overlay menu.
+
+## Troubleshooting
+
+- **FPS drops to ~15 FPS on 6 GB GPUs:** VRAM spilled into system RAM over PCIe. Keep **6 GB VRAM Optimization ON**, **Frame Generation OFF**, and **Console Profile** on `series-s`.
+- **Optimus laptop using iGPU:** open **Settings -> Advanced** and click **Set High-Perf GPU** (no admin required).
+- **Crash or bad `settings.ini` tweak:** check the **Logs** tab (`logs\play.log`), or click **Restore Backup** in **Settings -> Advanced**.
+- **Uneven 30/60 FPS pacing on 144 Hz laptops:** enable **Temporary 60 Hz** in **Settings -> Advanced** (auto-restores 144 Hz on exit).
+
+---
+
+# Bahasa Indonesia
+
+## Syarat Sistem
+
+| | Minimal (6 GB) | Rekomendasi (8 GB+) |
+| :--- | :--- | :--- |
+| OS | Windows 10 / 11 64-bit | Windows 11 64-bit |
+| CPU | x86-64-v3 (wajib AVX2) | 6+ core AVX2 |
+| GPU | RTX 20-series+ / RX 6000+ (DX12 SM 6.6, Mesh Shaders, DXR 1.1; 6 GB VRAM) | RTX 30/40/50 (8 GB+ VRAM) |
+| RAM | 16 GB dual-channel + pagefile SSD | 16-32 GB |
+| Disk | SSD (sisa ~20 GB buat cache shader) | NVMe SSD |
+
+Catatan NVIDIA: driver **616.92** paling stabil sejauh ini (**621.x** masih sering kena crash DXGI dan masalah Frame Generation). **GTX 1660 / 1660S / 1660Ti (6 GB)** bisa jalan dengan RT mati (pencahayaan interior lebih gelap); **GTX 10-series** tidak didukung karena tidak punya Mesh Shaders.
+
+## Tutorial Instalasi & Pemakaian
+
+### 1. Download & Ekstrak
+1. Download `AMER-*-Win64.zip` terbaru di [Releases](https://github.com/MorizBrasco/amer/releases) dan cek hash-nya terhadap `SHA256SUMS.txt`:
+   ```powershell
+   Get-FileHash -Algorithm SHA256 .\AMER-*-Win64.zip
+   ```
+2. Ekstrak ke folder di SSD (misal `D:\AMER`).
+3. **DLSS / FSR:** DLL resmi NVIDIA DLSS dan AMD FSR tidak ikut dibundel. Kalau mau pakai DLSS/FSR, salin folder `bin\dlss\` dan `bin\fsr\` dari Larp resmi ke folder `bin\`.
+
+### 2. Jalankan Pertama Kali
+1. Buka **`AmerLauncher.exe`** (~145 KB, native `.NET 4.8`, ~24 MB RAM, 0 MB VRAM).
+   Kalau Windows SmartScreen muncul karena file belum di-sign, klik **More info -> Run anyway**, atau compile sendiri dari `launcher/`.
+2. Klik **Select Game Folder**, lalu pilih folder yang berisi `game_scarlett_master.exe`.
+3. Atur **Quick Settings** di tab **Play** (semua langsung tersimpan otomatis).
+4. **Lanjut save-an lama:** AMER tidak menimpa save game. Save lama di `.\data\` maupun `%LOCALAPPDATA%\larp\data\` otomatis terdeteksi dan dilanjutkan (file asli tetap utuh). Jika save ada di folder lain, gunakan **Settings -> Advanced -> Import Saves...**.
+
+### 3. Rekomendasi Setting
+
+| Setting | GPU 6 GB | GPU 8 GB+ |
+| :--- | :--- | :--- |
+| Resolution | Resolusi asli (1920x1080) | Resolusi asli (1080p / 1440p) |
+| Frame Rate Cap | `30` atau `60` | `60` |
+| Upscaler & Scale | `dlss` / `fsr` di `0.50` - `0.5333` | `dlss` / `fsr` di `0.58` - `0.667` |
+| Frame Generation | `off` (makan +400-500 MB VRAM) | `off` atau `2x` |
+| Texture Detail | `full` | `full` |
+| 6 GB VRAM Optimization | **ON** (otomatis di <= 6 GB) | **OFF** |
+| Console Profile (`Advanced`) | `series-s` | `series-x` atau `series-s` |
+
+- **`6 GB VRAM Optimization`:** mengaktifkan tuning heap Tier-A (`LARP_TIER_A_TUNE=1`), target UI 4K ke 1080p (`LARP_UI_HALF=1`, hemat ~420 MB VRAM tanpa nurunin grafis game), async residency, `series-s`, dan Stream Budget `Auto`.
+- **`default` di Settings:** menghapus baris itu dari `settings.ini` supaya ikut bawaan asli profil konsol (`series-s` / `series-x`). Setting yang diubah ditandai titik merah dan backup `settings.ini.launcher.bak` dibuat otomatis.
+
+### 4. Compile Shaders & Main
+1. Saat pertama kali pasang (atau setelah update compiler), klik **`Compile Shaders`** sekali saja dan tunggu sampai selesai. Tidak perlu diulang lagi di build yang sama.
+2. Setelah beres, klik **`PLAY`**.
+
+### 5. Stik & Keyboard
+- Stik langsung jalan lewat `bin\SDL3.dll`. Ikon tombol bisa diganti di **Settings -> Controls -> Button Prompts**.
+- Untuk ubah tombol keyboard/mouse, klik **Edit controls.ini** di **Settings -> Controls**. Tekan **F10** di dalam game untuk buka menu overlay.
+
+## Troubleshooting
+
+- **FPS anjlok ke ~15 FPS di GPU 6 GB:** VRAM meluber ke RAM lewat PCIe. Pastikan **6 GB VRAM Optimization ON**, **Frame Generation OFF**, dan **Console Profile** di `series-s`.
+- **Laptop Optimus jalan di iGPU Intel/AMD:** buka **Settings -> Advanced** -> klik **Set High-Perf GPU** (tanpa perlu Admin).
+- **Crash atau salah ubah `settings.ini`:** cek tab **Logs** (`logs\play.log`), atau klik **Restore Backup** di **Settings -> Advanced**.
+- **30/60 FPS terasa kurang rata di layar 144 Hz:** aktifkan **Temporary 60 Hz** di **Settings -> Advanced** (otomatis balik ke 144 Hz saat keluar game).
+
+---
+
+## Benchmark
+
+Measured on **RTX 4050 Laptop 6 GB** (`5,152 MB` Windows WDDM budget) + **i7-13620H** + **16 GB DDR4-3200**, **v5.0.9**, native rendered frames (**Frame Generation OFF**), `1920x1080`, `DLSS Preset M`, `texture_detail = full`, `series-s`, `6 GB VRAM Optimization = ON`:
+
+| Scene Density (Draw Calls) | Base FPS (Native, FG OFF) | Notes |
+| :--- | :--- | :--- |
+| 3,500 - 5,000 draws | `32.8 FPS` | Normal outdoor |
+| 5,000 - 7,000 draws | `29.7 FPS` (median `30.3`) | Dense city (`~6,473` draws) |
+| 7,000+ draws | `27.7 FPS` (max `36.0`) | Heavy scene (`~7,988` draws) |
+
+- **VRAM 3D Peak:** `4,896 / 5,152 MB` (`0` over-budget events, `0` errors)
+- **Frame Pacing (`>= 3,500` draws):** `j95 = 14.95 ms`, `P99 = 52.02 ms`, `GPU Busy = 99.2%`
+
+*Results vary by GPU, driver, and scene. 8 GB+ GPUs run with more VRAM headroom and higher render scales.*
+
+## Building From Source
+
+**Runtime (`larp.exe`)** - Rust + MSVC + Windows 11 SDK (`x86-64-v3`):
+```powershell
+$env:RUSTFLAGS = "-C target-cpu=x86-64-v3"
+cargo build --release --bin larp
+```
+
+**Launcher (`AmerLauncher.exe`)** - built-in Windows `.NET Framework 4.8` `csc.exe` (no extra SDK):
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\launcher\build-gui.ps1
+```
+
+## License & Notice
+
+Modified derivative work of [larpcity/larp](https://github.com/larpcity/larp), licensed under **GNU GPL v3.0** ([LICENSE](LICENSE)). Do not report AMER-specific bugs to upstream.
+
+No game files, copyrighted assets, or download links are included. See [CREDITS.md](CREDITS.md) for full upstream and community attributions.

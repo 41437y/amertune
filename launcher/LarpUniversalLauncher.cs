@@ -1,0 +1,2496 @@
+// ============================================================================
+// LarpUniversalLauncher.cs — AMER Lightweight Universal Launcher (by Moriz Brasco)
+// Native C# WinForms (.NET 4.8, 0 WebView2/Electron, ~145 KB single .exe)
+// Clean gamer-first UX: Play, Settings (Auto-Save), Logs
+// ============================================================================
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Text;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace AmerLauncher
+{
+    static class Program
+    {
+        [DllImport("user32.dll")]
+        private static extern bool SetProcessDPIAware();
+
+        [STAThread]
+        static void Main()
+        {
+            try { SetProcessDPIAware(); } catch { }
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.Run(new LauncherForm());
+        }
+    }
+
+    // ========================================================================
+    // Native Win32 / DXGI / DWM Interop
+    // ========================================================================
+    static class NativeApi
+    {
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+        private static extern int SetWindowTheme(IntPtr hWnd, string pszSubAppName, string pszSubIdList);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, string lParam);
+
+        public static void SetTitleBarTheme(IntPtr hwnd, bool dark)
+        {
+            if (hwnd == IntPtr.Zero) return;
+            int val = dark ? 1 : 0;
+            try
+            {
+                if (DwmSetWindowAttribute(hwnd, 20, ref val, sizeof(int)) != 0)
+                    DwmSetWindowAttribute(hwnd, 19, ref val, sizeof(int));
+            }
+            catch { }
+        }
+
+        public static void SetDarkScrollbar(IntPtr hwnd, bool dark)
+        {
+            if (hwnd == IntPtr.Zero) return;
+            try { SetWindowTheme(hwnd, dark ? "DarkMode_Explorer" : "Explorer", null); } catch { }
+        }
+
+        public static void SetCueBanner(TextBox tb, string placeholder)
+        {
+            if (tb == null || !tb.IsHandleCreated) return;
+            try { SendMessage(tb.Handle, 0x1501, (IntPtr)1, placeholder); } catch { }
+        }
+
+        [DllImport("kernel32.dll")]
+        private static extern bool SetProcessWorkingSetSize(IntPtr proc, IntPtr min, IntPtr max);
+
+        public static void TrimWorkingSet()
+        {
+            try
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                SetProcessWorkingSetSize(Process.GetCurrentProcess().Handle, (IntPtr)(-1), (IntPtr)(-1));
+            }
+            catch { }
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
+        public struct MEMORYSTATUSEX
+        {
+            public uint dwLength, dwMemoryLoad;
+            public ulong ullTotalPhys, ullAvailPhys, ullTotalPageFile, ullAvailPageFile, ullTotalVirtual, ullAvailVirtual, ullAvailExtendedVirtual;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+        public static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
+
+        public static MEMORYSTATUSEX GetMemoryStatus()
+        {
+            MEMORYSTATUSEX ms = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf(typeof(MEMORYSTATUSEX)) };
+            GlobalMemoryStatusEx(ref ms);
+            return ms;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        public struct DEVMODEW
+        {
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
+            public ushort dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra;
+            public uint dmFields;
+            public int dmPositionX, dmPositionY;
+            public uint dmDisplayOrientation, dmDisplayFixedOutput;
+            public short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
+            public ushort dmLogPixels;
+            public uint dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFlags, dmDisplayFrequency;
+            public uint dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2, dmPanningWidth, dmPanningHeight;
+        }
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern bool EnumDisplaySettingsW(string lpszDeviceName, int iModeNum, ref DEVMODEW lpDevMode);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int ChangeDisplaySettingsExW(string lpszDeviceName, ref DEVMODEW lpDevMode, IntPtr hwnd, uint dwflags, IntPtr lParam);
+
+        public static int GetCurrentHz()
+        {
+            DEVMODEW dm = new DEVMODEW { dmSize = (ushort)Marshal.SizeOf(typeof(DEVMODEW)) };
+            return EnumDisplaySettingsW(null, -1, ref dm) ? (int)dm.dmDisplayFrequency : 60;
+        }
+
+        public static Size GetCurrentResolution()
+        {
+            DEVMODEW dm = new DEVMODEW { dmSize = (ushort)Marshal.SizeOf(typeof(DEVMODEW)) };
+            if (EnumDisplaySettingsW(null, -1, ref dm) && dm.dmPelsWidth > 0 && dm.dmPelsHeight > 0)
+                return new Size((int)dm.dmPelsWidth, (int)dm.dmPelsHeight);
+            Rectangle b = Screen.PrimaryScreen.Bounds;
+            return new Size(b.Width, b.Height);
+        }
+
+        public static bool SetTempHz(uint targetHz)
+        {
+            DEVMODEW dm = new DEVMODEW { dmSize = (ushort)Marshal.SizeOf(typeof(DEVMODEW)) };
+            if (!EnumDisplaySettingsW(null, -1, ref dm)) return false;
+            dm.dmDisplayFrequency = targetHz;
+            dm.dmFields = 0x00400000;
+            return ChangeDisplaySettingsExW(null, ref dm, IntPtr.Zero, 0x00000004, IntPtr.Zero) == 0;
+        }
+
+        public static void RestoreDefaultHz()
+        {
+            DEVMODEW dm = new DEVMODEW();
+            ChangeDisplaySettingsExW(null, ref dm, IntPtr.Zero, 0, IntPtr.Zero);
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct DXGI_ADAPTER_DESC1
+        {
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Description;
+            public uint VendorId, DeviceId, SubSysId, Revision;
+            public UIntPtr DedicatedVideoMemory, DedicatedSystemMemory, SharedSystemMemory;
+            public ulong AdapterLuid;
+            public uint Flags;
+        }
+
+        [DllImport("dxgi.dll")]
+        private static extern int CreateDXGIFactory1(ref Guid riid, out IntPtr ppFactory);
+
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        private delegate int EnumAdapters1Delegate(IntPtr factory, uint index, out IntPtr adapter);
+
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        private delegate int GetDesc1Delegate(IntPtr adapter, out DXGI_ADAPTER_DESC1 desc);
+
+        public class GpuInfo
+        {
+            public string Name = "Unknown GPU";
+            public uint VendorId = 0;
+            public ulong VramBytes = 0;
+            public double VramGB { get { return VramBytes / (1024.0 * 1024.0 * 1024.0); } }
+            public bool IsNvidia { get { return VendorId == 0x10DE; } }
+            public bool IsLowVram { get { return VramBytes > 0 && VramBytes <= 6800UL * 1024UL * 1024UL; } }
+        }
+
+        public static GpuInfo DetectPrimaryGpu()
+        {
+            GpuInfo best = new GpuInfo();
+            Guid iidFactory1 = new Guid("770aae78-f26f-4dba-a829-253c83d1b387");
+            IntPtr factory = IntPtr.Zero;
+            try
+            {
+                if (CreateDXGIFactory1(ref iidFactory1, out factory) != 0 || factory == IntPtr.Zero) return best;
+                IntPtr vtbl = Marshal.ReadIntPtr(factory);
+                EnumAdapters1Delegate enumAdapters = (EnumAdapters1Delegate)Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(vtbl, 12 * IntPtr.Size), typeof(EnumAdapters1Delegate));
+                for (uint i = 0; i < 16; i++)
+                {
+                    IntPtr adapter = IntPtr.Zero;
+                    if (enumAdapters(factory, i, out adapter) != 0 || adapter == IntPtr.Zero) break;
+                    try
+                    {
+                        IntPtr aVtbl = Marshal.ReadIntPtr(adapter);
+                        GetDesc1Delegate getDesc = (GetDesc1Delegate)Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(aVtbl, 10 * IntPtr.Size), typeof(GetDesc1Delegate));
+                        DXGI_ADAPTER_DESC1 desc;
+                        if (getDesc(adapter, out desc) == 0 && (desc.Flags & 2) == 0)
+                        {
+                            ulong vram = desc.DedicatedVideoMemory.ToUInt64();
+                            if (vram > best.VramBytes || (best.VramBytes == 0 && !string.IsNullOrEmpty(desc.Description)))
+                            {
+                                best.Name = (desc.Description ?? "GPU").Trim();
+                                best.VendorId = desc.VendorId;
+                                best.VramBytes = vram;
+                            }
+                        }
+                    }
+                    finally { Marshal.Release(adapter); }
+                }
+            }
+            catch { }
+            finally { if (factory != IntPtr.Zero) Marshal.Release(factory); }
+            return best;
+        }
+    }
+
+    // ========================================================================
+    // Premium Obsidian & Ruby Wine Palette (Dark & Light)
+    // ========================================================================
+    class Palette
+    {
+        public bool IsDark;
+        public Color Bg, BgElevated, Surface, SurfaceHover, Border, BorderStrong;
+        public Color Fg, FgMuted, FgSubtle, Accent, AccentHover, AccentLight, AccentDark, AccentFg, Ok, Warn, Danger;
+
+        public static Palette Dark()
+        {
+            return new Palette
+            {
+                IsDark = true,
+                Bg = Color.FromArgb(11, 10, 12),
+                BgElevated = Color.FromArgb(20, 18, 22),
+                Surface = Color.FromArgb(29, 25, 32),
+                SurfaceHover = Color.FromArgb(40, 34, 44),
+                Border = Color.FromArgb(43, 35, 42),
+                BorderStrong = Color.FromArgb(106, 42, 58),
+                Fg = Color.FromArgb(248, 246, 248),
+                FgMuted = Color.FromArgb(168, 156, 164),
+                FgSubtle = Color.FromArgb(108, 96, 106),
+                Accent = Color.FromArgb(200, 30, 58),
+                AccentHover = Color.FromArgb(223, 43, 73),
+                AccentLight = Color.FromArgb(244, 92, 118),
+                AccentDark = Color.FromArgb(156, 20, 44),
+                AccentFg = Color.FromArgb(255, 255, 255),
+                Ok = Color.FromArgb(74, 222, 128),
+                Warn = Color.FromArgb(251, 191, 36),
+                Danger = Color.FromArgb(239, 68, 68)
+            };
+        }
+
+        public static Palette Light()
+        {
+            return new Palette
+            {
+                IsDark = false,
+                Bg = Color.FromArgb(247, 245, 245),
+                BgElevated = Color.FromArgb(255, 255, 255),
+                Surface = Color.FromArgb(239, 234, 235),
+                SurfaceHover = Color.FromArgb(230, 222, 224),
+                Border = Color.FromArgb(224, 214, 217),
+                BorderStrong = Color.FromArgb(196, 148, 160),
+                Fg = Color.FromArgb(22, 18, 20),
+                FgMuted = Color.FromArgb(102, 88, 94),
+                FgSubtle = Color.FromArgb(148, 134, 140),
+                Accent = Color.FromArgb(166, 24, 48),
+                AccentHover = Color.FromArgb(142, 18, 40),
+                AccentLight = Color.FromArgb(198, 42, 68),
+                AccentDark = Color.FromArgb(128, 15, 35),
+                AccentFg = Color.FromArgb(255, 255, 255),
+                Ok = Color.FromArgb(22, 163, 74),
+                Warn = Color.FromArgb(180, 118, 8),
+                Danger = Color.FromArgb(220, 38, 38)
+            };
+        }
+    }
+
+    // ========================================================================
+    // Verified settings.ini Definitions (matches crates/larp-game/src/settings.rs)
+    // ========================================================================
+    class SettingDef
+    {
+        public string Key, Label, About, Category;
+        public string[] Choices;
+        public SettingDef(string key, string label, string about, string category, string[] choices)
+        {
+            Key = key; Label = label; About = about; Category = category; Choices = choices;
+        }
+    }
+
+    static class SettingsCatalog
+    {
+        private static readonly string[] QUALITY = { "default", "low", "medium", "high", "ultra" };
+        private static readonly string[] SWITCH = { "default", "off", "on" };
+        private static readonly string[] DIST = { "default", "0.25", "0.5", "0.75", "1", "1.5", "2", "4" };
+        private static readonly string[] Z3 = { "default", "0", "1", "2", "3" };
+
+        public static readonly Dictionary<string, string> RenamedKeys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "lod_scale", "object_detail_distance" }, { "tex_lod_scale_global", "texture_distance_all" },
+            { "tex_lod_scale_mat_high", "texture_distance_high_mat" }, { "tex_lod_scale_mat_med", "texture_distance_medium_mat" },
+            { "tex_lod_scale_mat_low", "texture_distance_low_mat" }, { "tex_lod_scale_buildings", "texture_distance_buildings" },
+            { "tex_lod_scale_objects", "texture_distance_objects" }, { "tex_lod_scale_hd", "texture_distance_hd_models" },
+            { "tex_lod_scale_orphan_hd", "texture_distance_lone_hd" }, { "tex_lod_scale_lod", "texture_distance_distant" },
+            { "tex_lod_scale_slod1", "texture_distance_far_1" }, { "tex_lod_scale_slod2", "texture_distance_far_2" },
+            { "tex_lod_scale_slod3", "texture_distance_far_3" }, { "tex_lod_scale_slod4", "texture_distance_far_4" },
+            { "max_tex_upgrades_per_frame", "texture_upgrades_a_frame" }, { "decoration_resolution_shift", "decoration_texture_shift" },
+            { "manual_mip_bias", "texture_level_bias" }, { "ped_max_texture_quality", "people_texture_limit" },
+            { "ped_prop_max_texture_quality", "people_props_texture_limit" }, { "vehicle_max_texture_quality", "vehicle_texture_limit" },
+            { "weapon_max_texture_quality", "weapon_texture_limit" }
+        };
+
+        // Main Graphics tab: clean everyday player settings
+        public static readonly SettingDef[] MainGraphicsDefs = new SettingDef[]
+        {
+            new SettingDef("texture_detail", "Texture Detail", "Lower steps reduce texture VRAM usage.", "Graphics", new[] { "default", "full", "1 level down", "2 levels down" }),
+            new SettingDef("directional_shadow_quality", "Sun Shadows", "Primary sunlight shadow quality.", "Graphics", QUALITY),
+            new SettingDef("shadow_soft_shadows", "Soft Shadows", "Shadow edge softness.", "Graphics", QUALITY),
+            new SettingDef("local_shadow_quality", "Local Shadows", "Shadows from street and interior lights.", "Graphics", QUALITY),
+            new SettingDef("global_illumination_quality", "Global Illumination", "Indirect bounced lighting quality.", "Graphics", QUALITY),
+            new SettingDef("reflection_quality", "Reflections", "Environment and ray-traced reflections.", "Graphics", QUALITY),
+            new SettingDef("volumetrics_quality", "Volumetrics", "Fog, clouds, and light shafts.", "Graphics", QUALITY),
+            new SettingDef("water_quality", "Water Quality", "Ocean and water surface rendering.", "Graphics", QUALITY),
+            new SettingDef("particle_quality", "Particles", "Smoke, sparks, and weather particles.", "Graphics", QUALITY),
+            new SettingDef("object_detail_distance", "Object Detail Distance", "Draw distance for world detail.", "Graphics", DIST),
+            new SettingDef("grass_lod", "Grass Distance", "Draw distance for grass foliage.", "Graphics", DIST),
+            new SettingDef("motion_blur", "Motion Blur", "Camera and movement motion blur.", "Graphics", SWITCH),
+            new SettingDef("exposure", "Exposure (EV)", "Brightness adjustment in stops.", "Graphics", new[] { "default", "-2.0", "-1.5", "-1.0", "-0.75", "-0.5", "-0.25", "0.0", "+0.25", "+0.5", "+0.75", "+1.0", "+1.5", "+2.0" }),
+            new SettingDef("gamma", "Gamma", "Display gamma (default 15).", "Graphics", new[] { "default", "0","1","2","3","4","5","6","7","8","9","10","11","12","13","14","15","16","17","18","19","20","21","22","23","24","25","26","27","28","29","30" }),
+            new SettingDef("first_person", "First-Person View", "Enable first-person mode (or F7 in-game).", "Graphics", SWITCH),
+            new SettingDef("hud_scale", "HUD Scale", "Radar and HUD scale.", "Graphics", new[] { "default", "50%", "75%", "100%", "125%", "150%" }),
+            new SettingDef("hud_placement", "HUD Placement", "Radar placement on ultrawide screens.", "Graphics", new[] { "default", "centered", "screen edges" }),
+            new SettingDef("language", "In-Game Menu Language", "Language for F10 menu and overlay.", "Graphics", new[] { "default", "en", "de", "fr", "pl", "tr", "zh-CN", "zh-TW", "es", "pt-BR", "ru", "it" })
+        };
+
+        // Full Advanced engine settings (searchable & filterable)
+        public static readonly SettingDef[] AdvancedGraphicsDefs = new SettingDef[]
+        {
+            new SettingDef("directional_screen_space_shadow_quality", "Sun Screen-Space Shadows", "Fine contact shadows for sunlight.", "Shadows", Z3),
+            new SettingDef("world_height_shadow_quality", "Height-Map Shadows", "Distant terrain shadow quality.", "Shadows", Z3),
+            new SettingDef("bvh_quality", "Ray-Tracing BVH Quality", "Ray-tracing acceleration structure detail.", "Shadows", QUALITY),
+            new SettingDef("rt_directional_shadows", "Ray-Traced Sun Shadows", "Ray-traced sunlight shadow quality.", "Shadows", QUALITY),
+            new SettingDef("rt_local_shadows", "Ray-Traced Local Shadows", "Ray-traced local light shadows.", "Shadows", QUALITY),
+            new SettingDef("rt_lod_light_shadows", "Ray-Traced Distant Lights", "Shadows for distant LOD lights.", "Shadows", SWITCH),
+            new SettingDef("rt_dynamic_shadows", "Ray-Traced Moving Shadows", "Shadows for moving objects.", "Shadows", SWITCH),
+            new SettingDef("shadow_alpha_shadow_quality", "Foliage Shadow Quality", "Shadows through leaves and fences.", "Shadows", QUALITY),
+            new SettingDef("shadow_alpha_tinted_shadows", "Tinted Transparent Shadows", "Color-tinted shadows through glass.", "Shadows", SWITCH),
+            new SettingDef("shadow_grass_shadows", "Grass Shadows", "Shadows cast by grass.", "Shadows", QUALITY),
+            new SettingDef("shadow_long_shadows", "Long Shadows", "Extended sunset/sunrise shadows.", "Shadows", SWITCH),
+            new SettingDef("shadow_particle_shadows", "Particle Shadows", "Shadows cast by particles.", "Shadows", SWITCH),
+
+            new SettingDef("lighting_quality", "Lighting Quality", "Overall scene lighting detail.", "Lighting", QUALITY),
+            new SettingDef("mirror_quality", "Mirror Quality", "Mirror reflection resolution.", "Lighting", QUALITY),
+            new SettingDef("ssro_sample_count", "Screen-Space Samples", "SSRO reflection/occlusion samples.", "Lighting", new[] { "default", "1", "2", "4", "8" }),
+            new SettingDef("volumetrics_lighting_quality", "Volumetric Lighting", "Lighting inside fog volumes.", "Lighting", QUALITY),
+            new SettingDef("volumetrics_raymarch_resolution_unclamped", "Volumetric Full Resolution", "Unclamped volumetric raymarching.", "Lighting", SWITCH),
+            new SettingDef("subsurface_scatter_quality", "Subsurface Scattering", "Skin and foliage light scatter.", "Lighting", QUALITY),
+            new SettingDef("alpha_transmission", "Thin Surface Translucency", "Light passing through leaves and cloth.", "Lighting", QUALITY),
+            new SettingDef("lens_flares_screen_res_div_exponent", "Lens Flare Resolution Shift", "Higher values use lighter lens flares.", "Lighting", new[] { "default", "0", "1", "2", "3", "4" }),
+            new SettingDef("timecycle_quality", "Time-of-Day Quality", "Atmospheric timecycle fidelity.", "Lighting", QUALITY),
+            new SettingDef("water_lighting_quality", "Water Lighting", "Lighting and caustics on water.", "Lighting", QUALITY),
+            new SettingDef("water_reflection_ssr", "Water SSR", "Screen-space reflections on water.", "Lighting", SWITCH),
+            new SettingDef("water_reflection_res_x", "Water Reflection Width", "Planar water reflection width.", "Lighting", new[] { "default", "256", "512", "1024", "2048" }),
+            new SettingDef("water_reflection_res_y", "Water Reflection Height", "Planar water reflection height.", "Lighting", new[] { "default", "128", "256", "512", "1024" }),
+            new SettingDef("water_simulation_quality", "Water Simulation", "Fluid physics simulation quality.", "Lighting", QUALITY),
+            new SettingDef("water_surface_wave_sim_quality", "Water Wave Simulation", "Wave surface simulation detail.", "Lighting", QUALITY),
+            new SettingDef("water_tessellation_quality", "Water Tessellation", "Geometric water subdivision.", "Lighting", QUALITY),
+
+            new SettingDef("tree_quality", "Tree Quality", "Tree geometry and shading detail.", "World", QUALITY),
+            new SettingDef("tree_tessellation_enabled", "Tree Tessellation", "Hardware tessellation on trees.", "World", SWITCH),
+            new SettingDef("imposter_quality", "Imposter Quality", "Distant tree/object stand-ins.", "World", QUALITY),
+            new SettingDef("small_cull_threshold", "Small Object Cull Size", "Skip drawing tiny distant objects.", "World", new[] { "default", "0", "0.5", "1", "2", "4" }),
+            new SettingDef("tessellation", "Terrain Tessellation", "Global surface tessellation.", "World", QUALITY),
+            new SettingDef("deepsurface_quality", "Deep Surface Quality", "Deformable mud, sand, and snow.", "World", QUALITY),
+            new SettingDef("decal_quality", "Decal Quality", "Tire marks and bullet impacts.", "World", QUALITY),
+            new SettingDef("pom_quality", "Parallax Occlusion", "Surface depth illusion quality.", "World", QUALITY),
+            new SettingDef("damage_models_enabled", "Damage Models", "Dynamic vehicle/object deformation.", "World", SWITCH),
+            new SettingDef("hair_simulation_quality", "Hair Simulation", "Strand physics quality.", "World", QUALITY),
+            new SettingDef("hair_gpu_memory_budget", "Hair Memory Budget", "VRAM tier for hair strands.", "World", QUALITY),
+            new SettingDef("fur_display_quality", "Fur Quality", "Fur rendering quality.", "World", QUALITY),
+            new SettingDef("vehicle_lod_bias", "Vehicle Detail Bias", "LOD distance bias for vehicles.", "World", new[] { "default", "-1", "-0.5", "0", "0.5", "1" }),
+            new SettingDef("vehicle_hd_count", "High-Detail Vehicles", "Max simultaneous HD vehicles.", "World", new[] { "default", "0", "1", "2", "3", "4", "6", "8" }),
+
+            new SettingDef("texture_streaming_quality", "Texture Streaming", "Texture streamer priority.", "Textures", QUALITY),
+            new SettingDef("texture_upgrades_a_frame", "Texture Upgrades / Frame", "Max mip upgrades per frame.", "Textures", new[] { "default", "1", "2", "5", "10", "20", "40" }),
+            new SettingDef("texture_level_bias", "Texture Mip Bias", "Negative = sharper, positive = softer.", "Textures", new[] { "default", "-2", "-1", "-0.5", "0", "0.5", "1" }),
+            new SettingDef("decoration_texture_shift", "Decoration Texture Shift", "Downshift for minor props.", "Textures", Z3),
+            new SettingDef("people_texture_limit", "Character Texture Limit", "Max texture quality for NPCs.", "Textures", QUALITY),
+            new SettingDef("people_props_texture_limit", "Character Props Limit", "Max texture quality for NPC props.", "Textures", QUALITY),
+            new SettingDef("vehicle_texture_limit", "Vehicle Texture Limit", "Max texture quality for vehicles.", "Textures", QUALITY),
+            new SettingDef("weapon_texture_limit", "Weapon Texture Limit", "Max texture quality for weapons.", "Textures", QUALITY),
+            new SettingDef("texture_distance_all", "Texture Distance: All", "Global texture distance scale.", "Textures", DIST),
+            new SettingDef("texture_distance_high_mat", "Texture Distance: High Mat.", "High-detail materials distance.", "Textures", new[] { "default", "0.0625", "0.125", "0.1875", "0.25", "0.375", "0.5", "1" }),
+            new SettingDef("texture_distance_medium_mat", "Texture Distance: Med Mat.", "Medium-detail materials distance.", "Textures", new[] { "default", "0.125", "0.25", "0.375", "0.5", "0.75", "1", "2" }),
+            new SettingDef("texture_distance_low_mat", "Texture Distance: Low Mat.", "Low-detail materials distance.", "Textures", DIST),
+            new SettingDef("texture_distance_buildings", "Texture Distance: Buildings", "Building facade distance.", "Textures", DIST),
+            new SettingDef("texture_distance_objects", "Texture Distance: Objects", "World object distance.", "Textures", DIST),
+            new SettingDef("texture_distance_hd_models", "Texture Distance: HD Models", "Hero HD model distance.", "Textures", DIST),
+            new SettingDef("texture_distance_lone_hd", "Texture Distance: Lone HD", "Standalone HD model distance.", "Textures", DIST),
+            new SettingDef("texture_distance_distant", "Texture Distance: Distant", "Distant LOD distance.", "Textures", new[] { "default", "0.5", "1", "1.5", "2", "3", "4", "8" }),
+            new SettingDef("texture_distance_far_1", "Texture Distance: Far 1", "Super-LOD tier 1 distance.", "Textures", new[] { "default", "1", "2", "3", "4", "6", "8", "16" }),
+            new SettingDef("texture_distance_far_2", "Texture Distance: Far 2", "Super-LOD tier 2 distance.", "Textures", new[] { "default", "2", "4", "6", "8", "12", "16", "32" }),
+            new SettingDef("texture_distance_far_3", "Texture Distance: Far 3", "Super-LOD tier 3 distance.", "Textures", new[] { "default", "4", "8", "12", "16", "24", "32", "64" }),
+            new SettingDef("texture_distance_far_4", "Texture Distance: Far 4", "Super-LOD tier 4 distance.", "Textures", new[] { "default", "8", "16", "24", "32", "48", "64", "128" }),
+
+            new SettingDef("taa", "Title TAA", "Leave default when using DLSS/FSR.", "Textures", new[] { "default", "0", "1", "2" }),
+            new SettingDef("scaling_mode", "Title Render Scale", "Used only when upscaler is Off.", "Textures", new[] { "default", "1/1", "1/2", "2/3", "3/4", "4/5", "5/6", "7/8", "9/10", "11/12", "14/15", "29/30" }),
+            new SettingDef("motion_blur_limit", "Motion Blur Limit", "Max motion blur length.", "Textures", new[] { "default", "4", "8", "12", "16", "24", "32" }),
+            new SettingDef("motion_blur_scale", "Motion Blur Scale", "Motion blur intensity.", "Textures", new[] { "default", "0.25", "0.5", "0.75", "1", "1.5", "2" }),
+            new SettingDef("nvapi_cvv", "NVAPI CPU-Visible VRAM", "For ReBAR NVIDIA GPUs on older Windows.", "Textures", SWITCH),
+            new SettingDef("sync_interval", "VSync Interval", "Applies only when FPS cap is 0.", "Textures", new[] { "default", "1", "2", "3", "4" }),
+            new SettingDef("async_compute_enabled", "Async Compute", "Title async compute queue.", "Textures", SWITCH),
+            new SettingDef("transfer_queues_enabled", "Transfer Queues", "Title dedicated copy queues.", "Textures", SWITCH),
+            new SettingDef("vrs_enabled", "Variable-Rate Shading", "Title VRS flag.", "Textures", SWITCH),
+            new SettingDef("map_msaa", "Map MSAA", "Pause map anti-aliasing.", "Textures", SWITCH)
+        };
+    }
+
+    // ========================================================================
+    // Clean Launcher Config (launcher-config.ini)
+    // ========================================================================
+    class LauncherConfig
+    {
+        public string Theme = "dark";
+        public string Console = "series-s";
+        public string FpsCap = "30";
+        public string Resolution = "Auto";
+        public string DisplayMode = "borderless";
+        public string Upscaler = "dlss";
+        public string UpscalerScale = "0.5333";
+        public string DlssPreset = "M";
+        public string FrameGen = "off";
+        public string FrameGenerator = "Auto";
+        public string Reflex = "on";
+        public string Sharpening = "off";
+        public string Prompts = "auto";
+        public string ForceAf = "16";
+        public string StreamBudget = "Auto";
+        public string AfterLaunch = "minimize";
+
+        public bool SkipIntro = true;
+        public bool Optimize6GbVram = false;
+        public bool Force60Hz = false;
+        public bool HdrOutput = false;
+        public bool StrictTiledAlias = false;
+        public bool DualSense = false;
+        public bool Trainer = false;
+
+        public static LauncherConfig CreateAutoDefault(NativeApi.GpuInfo gpu, Size nativeRes)
+        {
+            LauncherConfig c = new LauncherConfig();
+            c.Resolution = string.Format("{0}x{1}", nativeRes.Width, nativeRes.Height);
+            if (gpu.IsNvidia)
+            {
+                c.Upscaler = "dlss"; c.DlssPreset = "M"; c.Reflex = "on"; c.FrameGenerator = "mvfg";
+            }
+            else
+            {
+                c.Upscaler = "fsr"; c.DlssPreset = "Default"; c.Reflex = "off"; c.FrameGenerator = "fsr";
+            }
+            c.FpsCap = gpu.IsLowVram ? "30" : "60";
+            c.UpscalerScale = gpu.IsLowVram ? "0.5333" : "0.667";
+            c.Optimize6GbVram = gpu.IsLowVram;
+            return c;
+        }
+
+        public static LauncherConfig Load(string path, NativeApi.GpuInfo gpu, Size nativeRes)
+        {
+            LauncherConfig c = CreateAutoDefault(gpu, nativeRes);
+            if (!File.Exists(path)) return c;
+            try
+            {
+                foreach (string raw in File.ReadAllLines(path, Encoding.UTF8))
+                {
+                    string line = raw.Trim();
+                    if (line.Length == 0 || line.StartsWith(";") || line.StartsWith("#") || line.StartsWith("[")) continue;
+                    int idx = line.IndexOf('=');
+                    if (idx <= 0) continue;
+                    string k = line.Substring(0, idx).Trim().ToLowerInvariant();
+                    string v = line.Substring(idx + 1).Trim();
+                    bool b = v == "1" || v.Equals("true", StringComparison.OrdinalIgnoreCase);
+                    switch (k)
+                    {
+                        case "theme": c.Theme = v; break;
+                        case "console": c.Console = v; break;
+                        case "fps_cap":
+                        case "target_fps": if (v == "30" || v == "40" || v == "60") c.FpsCap = v; break;
+                        case "resolution": c.Resolution = v; break;
+                        case "display_mode": c.DisplayMode = v; break;
+                        case "upscaler": c.Upscaler = v; break;
+                        case "upscaler_scale": c.UpscalerScale = v; break;
+                        case "dlss_preset": c.DlssPreset = v; break;
+                        case "frame_gen": c.FrameGen = v; break;
+                        case "frame_generator": c.FrameGenerator = v; break;
+                        case "reflex": c.Reflex = v; break;
+                        case "sharpening": c.Sharpening = (v == "0" ? "off" : (v == "1" ? "0.5" : v)); break;
+                        case "prompts": c.Prompts = v; break;
+                        case "force_af": c.ForceAf = v; break;
+                        case "stream_budget": c.StreamBudget = v; break;
+                        case "after_launch": c.AfterLaunch = v; break;
+                        case "skip_intro": c.SkipIntro = b; break;
+                        case "optimize_6gb_vram": c.Optimize6GbVram = b; break;
+                        case "force_60hz": c.Force60Hz = b; break;
+                        case "hdr_output": c.HdrOutput = b; break;
+                        case "strict_tiled_alias": c.StrictTiledAlias = b; break;
+                        case "dualsense": c.DualSense = b; break;
+                        case "trainer": c.Trainer = b; break;
+                    }
+                }
+            }
+            catch { }
+            return c;
+        }
+
+        public void Save(string path)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("; AMER Launcher Config");
+            sb.AppendLine("[launcher]");
+            sb.AppendLine("theme = " + Theme);
+            sb.AppendLine("console = " + Console);
+            sb.AppendLine("fps_cap = " + FpsCap);
+            sb.AppendLine("resolution = " + Resolution);
+            sb.AppendLine("display_mode = " + DisplayMode);
+            sb.AppendLine("upscaler = " + Upscaler);
+            sb.AppendLine("upscaler_scale = " + UpscalerScale);
+            sb.AppendLine("dlss_preset = " + DlssPreset);
+            sb.AppendLine("frame_gen = " + FrameGen);
+            sb.AppendLine("frame_generator = " + FrameGenerator);
+            sb.AppendLine("reflex = " + Reflex);
+            sb.AppendLine("sharpening = " + Sharpening);
+            sb.AppendLine("prompts = " + Prompts);
+            sb.AppendLine("force_af = " + ForceAf);
+            sb.AppendLine("stream_budget = " + StreamBudget);
+            sb.AppendLine("after_launch = " + AfterLaunch);
+            sb.AppendLine("skip_intro = " + (SkipIntro ? "1" : "0"));
+            sb.AppendLine("optimize_6gb_vram = " + (Optimize6GbVram ? "1" : "0"));
+            sb.AppendLine("force_60hz = " + (Force60Hz ? "1" : "0"));
+            sb.AppendLine("hdr_output = " + (HdrOutput ? "1" : "0"));
+            sb.AppendLine("strict_tiled_alias = " + (StrictTiledAlias ? "1" : "0"));
+            sb.AppendLine("dualsense = " + (DualSense ? "1" : "0"));
+            sb.AppendLine("trainer = " + (Trainer ? "1" : "0"));
+            File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
+        }
+    }
+
+    // ========================================================================
+    // Auto-Save settings.ini Helper
+    // ========================================================================
+    static class GameSettingsIni
+    {
+        public static string GetPath(string larpRoot) { return Path.Combine(larpRoot, @"data\7952987A\settings.ini"); }
+
+        public static Dictionary<string, string> Load(string iniPath)
+        {
+            Dictionary<string, string> map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (!File.Exists(iniPath)) return map;
+            try
+            {
+                foreach (string raw in File.ReadAllLines(iniPath, Encoding.UTF8))
+                {
+                    string t = raw.Trim();
+                    if (t.Length == 0 || t.StartsWith(";") || t.StartsWith("#") || t.StartsWith("[")) continue;
+                    int eq = t.IndexOf('=');
+                    if (eq <= 0) continue;
+                    string k = t.Substring(0, eq).Trim();
+                    string v = t.Substring(eq + 1);
+                    int cmt = v.IndexOfAny(new[] { ';', '#' });
+                    if (cmt >= 0) v = v.Substring(0, cmt);
+                    v = v.Trim();
+                    string renamed;
+                    if (SettingsCatalog.RenamedKeys.TryGetValue(k, out renamed)) k = renamed;
+                    if (k.Length > 0 && v.Length > 0) map[k] = v;
+                }
+            }
+            catch { }
+            return map;
+        }
+
+        public static void SetSingleKey(string iniPath, string key, string value)
+        {
+            var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { { key, value } };
+            Save(iniPath, dict);
+        }
+
+        public static void Save(string iniPath, Dictionary<string, string> updates)
+        {
+            string dir = Path.GetDirectoryName(iniPath);
+            if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+            string bakPath = iniPath + ".launcher.bak";
+            if (File.Exists(iniPath) && !File.Exists(bakPath))
+                File.Copy(iniPath, bakPath, false);
+
+            HashSet<string> picSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "language", "resolution", "frame_rate", "upscaler", "upscaler_mode", "upscaler_sharpening",
+                "hud_placement", "hud_scale", "exposure", "frame_generation", "frame_generator", "reflex",
+                "texture_detail", "nvapi_cvv", "first_person", "scaling_mode", "taa", "motion_blur",
+                "motion_blur_limit", "motion_blur_scale", "gamma", "sync_interval"
+            };
+
+            Dictionary<string, string> merged = Load(iniPath);
+            foreach (var kv in updates)
+            {
+                if (string.IsNullOrEmpty(kv.Value) || kv.Value.Equals("default", StringComparison.OrdinalIgnoreCase))
+                    merged.Remove(kv.Key);
+                else
+                    merged[kv.Key] = kv.Value;
+            }
+
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("; Managed by AMER Launcher");
+            sb.AppendLine("[picture]");
+            foreach (var kv in merged.Where(p => picSet.Contains(p.Key))) sb.AppendLine(kv.Key + " = " + kv.Value);
+            sb.AppendLine();
+            sb.AppendLine("[untested]");
+            foreach (var kv in merged.Where(p => !picSet.Contains(p.Key))) sb.AppendLine(kv.Key + " = " + kv.Value);
+            File.WriteAllText(iniPath, sb.ToString(), new UTF8Encoding(false));
+        }
+    }
+
+    // ========================================================================
+    // Custom Vector Graphics & Premium Controls
+    // ========================================================================
+    static class Gfx
+    {
+        public static GraphicsPath RoundPath(RectangleF r, float rad)
+        {
+            GraphicsPath p = new GraphicsPath();
+            float d = Math.Max(1f, Math.Min(rad * 2f, Math.Min(r.Width, r.Height)));
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+
+        public static void FillRound(Graphics g, Brush b, RectangleF r, float rad)
+        {
+            using (GraphicsPath p = RoundPath(r, rad)) g.FillPath(b, p);
+        }
+
+        public static void DrawRound(Graphics g, Pen pen, RectangleF r, float rad)
+        {
+            using (GraphicsPath p = RoundPath(r, rad)) g.DrawPath(pen, p);
+        }
+
+        // Premium sculpted ruby wine glass emblem on brushed obsidian squircle
+        public static void DrawAmerEmblem(Graphics g, Rectangle bounds, Palette pal, float cornerRadius)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            float x = bounds.X, y = bounds.Y, w = bounds.Width, h = bounds.Height, s = Math.Min(w, h);
+            float cx = x + w * 0.50f;
+
+            using (GraphicsPath clip = RoundPath(bounds, cornerRadius))
+            {
+                g.SetClip(clip);
+
+                // 1. Brushed carbon-obsidian backdrop + deep ruby studio backlight glow
+                using (LinearGradientBrush bg = new LinearGradientBrush(
+                    new PointF(x, y), new PointF(x, y + h),
+                    Color.FromArgb(32, 26, 31), Color.FromArgb(11, 10, 12)))
+                {
+                    g.FillRectangle(bg, x, y, w, h);
+                }
+                using (GraphicsPath glowPath = new GraphicsPath())
+                {
+                    glowPath.AddEllipse(x - s * 0.08f, y - s * 0.08f, s * 1.16f, s * 1.08f);
+                    using (PathGradientBrush pgb = new PathGradientBrush(glowPath))
+                    {
+                        pgb.CenterPoint = new PointF(cx, y + s * 0.44f);
+                        pgb.CenterColor = Color.FromArgb(82, 212, 28, 60);
+                        pgb.SurroundColors = new[] { Color.FromArgb(0, 11, 10, 12) };
+                        g.FillPath(pgb, glowPath);
+                    }
+                }
+
+                // Subtle metallic ruby inner squircle ring
+                float inset = s * 0.085f;
+                RectangleF innerRect = new RectangleF(x + inset, y + inset, w - inset * 2f, h - inset * 2f);
+                using (Pen innerRing = new Pen(Color.FromArgb(48, 224, 72, 102), Math.Max(0.8f, s * 0.014f)))
+                {
+                    DrawRound(g, innerRing, innerRect, Math.Max(2f, cornerRadius * 0.72f));
+                }
+
+                // 2. Soft floor reflection shadow under wine glass pedestal
+                using (SolidBrush floorSh = new SolidBrush(Color.FromArgb(115, 0, 0, 0)))
+                    g.FillEllipse(floorSh, cx - s * 0.19f, y + s * 0.805f, s * 0.38f, s * 0.065f);
+
+                // 3. Crystal pedestal base & slender stem
+                using (LinearGradientBrush baseGrad = new LinearGradientBrush(
+                    new PointF(cx - s * 0.16f, y + s * 0.78f), new PointF(cx + s * 0.16f, y + s * 0.84f),
+                    Color.FromArgb(220, 216, 222), Color.FromArgb(132, 122, 134)))
+                {
+                    g.FillEllipse(baseGrad, cx - s * 0.165f, y + s * 0.785f, s * 0.33f, s * 0.056f);
+                }
+                using (Pen baseRim = new Pen(Color.FromArgb(150, 255, 245, 248), Math.Max(0.9f, s * 0.014f)))
+                    g.DrawArc(baseRim, cx - s * 0.165f, y + s * 0.785f, s * 0.33f, s * 0.056f, 190, 160);
+
+                float stemW = Math.Max(1.8f, s * 0.044f);
+                using (LinearGradientBrush stemGrad = new LinearGradientBrush(
+                    new PointF(cx - stemW, y + s * 0.56f), new PointF(cx + stemW, y + s * 0.81f),
+                    Color.FromArgb(242, 236, 240), Color.FromArgb(138, 126, 136)))
+                {
+                    g.FillRectangle(stemGrad, cx - stemW * 0.5f, y + s * 0.575f, stemW, s * 0.232f);
+                }
+
+                // 4. Sculpted Bordeaux tulip glass bowl
+                using (GraphicsPath bowl = new GraphicsPath())
+                {
+                    float rimY = y + s * 0.185f;
+                    float rimHalf = s * 0.175f;
+                    float botY = y + s * 0.595f;
+                    bowl.AddLine(cx - rimHalf, rimY, cx + rimHalf, rimY);
+                    bowl.AddBezier(
+                        cx + rimHalf, rimY,
+                        cx + s * 0.245f, y + s * 0.375f,
+                        cx + s * 0.210f, y + s * 0.560f,
+                        cx, botY);
+                    bowl.AddBezier(
+                        cx, botY,
+                        cx - s * 0.210f, y + s * 0.560f,
+                        cx - s * 0.245f, y + s * 0.375f,
+                        cx - rimHalf, rimY);
+                    bowl.CloseFigure();
+
+                    // Translucent crystal body fill
+                    using (LinearGradientBrush crystalBg = new LinearGradientBrush(
+                        new PointF(cx - s * 0.22f, rimY), new PointF(cx + s * 0.22f, botY),
+                        Color.FromArgb(36, 255, 250, 252), Color.FromArgb(14, 190, 175, 185)))
+                    {
+                        g.FillPath(crystalBg, bowl);
+                    }
+
+                    // 5. Rich ruby-garnet red wine liquid clipped inside bowl
+                    GraphicsState bowlClip = g.Save();
+                    g.SetClip(bowl, CombineMode.Intersect);
+                    float liqY = y + s * 0.375f;
+                    using (LinearGradientBrush wineGrad = new LinearGradientBrush(
+                        new PointF(cx, liqY), new PointF(cx, botY + s * 0.02f),
+                        Color.FromArgb(240, 48, 82), Color.FromArgb(88, 6, 22)))
+                    {
+                        ColorBlend cb = new ColorBlend(3);
+                        cb.Positions = new[] { 0.0f, 0.45f, 1.0f };
+                        cb.Colors = new[]
+                        {
+                            Color.FromArgb(236, 44, 78),
+                            Color.FromArgb(182, 18, 46),
+                            Color.FromArgb(84, 6, 22)
+                        };
+                        wineGrad.InterpolationColors = cb;
+                        g.FillRectangle(wineGrad, cx - s * 0.28f, liqY, s * 0.56f, botY - liqY + s * 0.04f);
+                    }
+
+                    // Ruby liquid top meniscus surface (glistening oval)
+                    RectangleF menRect = new RectangleF(cx - s * 0.205f, liqY - s * 0.030f, s * 0.410f, s * 0.062f);
+                    using (LinearGradientBrush menGrad = new LinearGradientBrush(
+                        new PointF(menRect.Left, menRect.Top), new PointF(menRect.Right, menRect.Bottom),
+                        Color.FromArgb(255, 118, 142), Color.FromArgb(172, 18, 46)))
+                    {
+                        g.FillEllipse(menGrad, menRect);
+                    }
+                    using (Pen menRim = new Pen(Color.FromArgb(165, 255, 198, 208), Math.Max(0.8f, s * 0.012f)))
+                        g.DrawArc(menRim, menRect, 15, 150);
+
+                    // Luminous ruby core glow inside lower bowl
+                    using (GraphicsPath coreGlow = new GraphicsPath())
+                    {
+                        coreGlow.AddEllipse(cx - s * 0.13f, y + s * 0.43f, s * 0.22f, s * 0.14f);
+                        using (PathGradientBrush cgb = new PathGradientBrush(coreGlow))
+                        {
+                            cgb.CenterPoint = new PointF(cx - s * 0.03f, y + s * 0.49f);
+                            cgb.CenterColor = Color.FromArgb(110, 255, 92, 120);
+                            cgb.SurroundColors = new[] { Color.FromArgb(0, 180, 16, 44) };
+                            g.FillPath(cgb, coreGlow);
+                        }
+                    }
+
+                    // Left crystal specular reflection curve
+                    using (Pen glintPen = new Pen(Color.FromArgb(155, 255, 248, 250), Math.Max(1.3f, s * 0.026f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                    {
+                        g.DrawBezier(glintPen,
+                            cx - s * 0.140f, y + s * 0.240f,
+                            cx - s * 0.185f, y + s * 0.355f,
+                            cx - s * 0.172f, y + s * 0.465f,
+                            cx - s * 0.105f, y + s * 0.535f);
+                    }
+                    g.Restore(bowlClip);
+
+                    // Crisp crystal bowl outline + subtle top rim ellipse
+                    using (Pen bowlPen = new Pen(Color.FromArgb(185, 242, 232, 238), Math.Max(1.0f, s * 0.020f)))
+                        g.DrawPath(bowlPen, bowl);
+                    using (Pen rimHi = new Pen(Color.FromArgb(200, 255, 246, 250), Math.Max(0.9f, s * 0.015f)))
+                        g.DrawEllipse(rimHi, cx - rimHalf, rimY - s * 0.022f, rimHalf * 2f, s * 0.044f);
+                }
+
+                g.ResetClip();
+            }
+
+            using (Pen border = new Pen(pal.IsDark ? Color.FromArgb(128, 48, 66) : pal.BorderStrong, 1.2f))
+                DrawRound(g, border, bounds, cornerRadius);
+        }
+    }
+
+    class ThemedMenuRenderer : ToolStripProfessionalRenderer
+    {
+        private readonly Palette _pal;
+        public ThemedMenuRenderer(Palette pal) { _pal = pal; }
+        protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
+        {
+            using (SolidBrush b = new SolidBrush(_pal.BgElevated)) e.Graphics.FillRectangle(b, e.AffectedBounds);
+        }
+        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
+        {
+            using (Pen p = new Pen(_pal.BorderStrong, 1f)) e.Graphics.DrawRectangle(p, 0, 0, e.AffectedBounds.Width - 1, e.AffectedBounds.Height - 1);
+        }
+        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+        {
+            Rectangle r = new Rectangle(3, 1, e.Item.Width - 6, e.Item.Height - 2);
+            if (e.Item.Selected) { using (SolidBrush b = new SolidBrush(_pal.Accent)) Gfx.FillRound(e.Graphics, b, r, 4); }
+            else { using (SolidBrush b = new SolidBrush(_pal.BgElevated)) e.Graphics.FillRectangle(b, e.Item.ContentRectangle); }
+        }
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+        {
+            e.TextColor = e.Item.Selected ? _pal.AccentFg : _pal.Fg;
+            base.OnRenderItemText(e);
+        }
+    }
+
+    class NavButton : Control
+    {
+        public bool Active { get; set; }
+        public string Glyph { get; set; }
+        public Palette Pal { get; set; }
+        public float Dpi { get; set; }
+        private bool _hover;
+
+        public NavButton(string glyph, string text, float dpi)
+        {
+            Glyph = glyph; Text = text; Dpi = dpi;
+            Height = (int)Math.Round(40 * dpi);
+            Cursor = Cursors.Hand;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        }
+        protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            if (Pal == null) return;
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            g.Clear(Pal.BgElevated);
+            int padX = (int)Math.Round(10 * Dpi);
+            RectangleF pill = new RectangleF(padX, 2 * Dpi, Width - padX * 2, Height - 4 * Dpi);
+            if (Active)
+            {
+                using (SolidBrush b = new SolidBrush(Pal.Surface)) Gfx.FillRound(g, b, pill, 6 * Dpi);
+                using (SolidBrush acc = new SolidBrush(Pal.Accent))
+                    Gfx.FillRound(g, acc, new RectangleF(padX + 1.5f * Dpi, 8 * Dpi, Math.Max(3f, 3f * Dpi), Height - 16 * Dpi), 1.5f * Dpi);
+            }
+            else if (_hover) { using (SolidBrush b = new SolidBrush(Pal.SurfaceHover)) Gfx.FillRound(g, b, pill, 6 * Dpi); }
+
+            Color tc = Active ? Pal.Fg : (_hover ? Pal.Fg : Pal.FgMuted);
+            Color gc = Active ? Pal.Accent : Pal.FgSubtle;
+            StringFormat sf = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
+            using (Font gf = new Font("Segoe UI Symbol", 9.8f))
+            using (SolidBrush gb = new SolidBrush(gc)) g.DrawString(Glyph, gf, gb, new RectangleF(22 * Dpi, 0, 26 * Dpi, Height), sf);
+            using (Font tf = new Font("Segoe UI", 9.4f, Active ? FontStyle.Bold : FontStyle.Regular))
+            using (SolidBrush tb = new SolidBrush(tc)) g.DrawString(Text, tf, tb, new RectangleF(48 * Dpi, 0, Width - 56 * Dpi, Height), sf);
+        }
+    }
+
+    class AccentButton : Control
+    {
+        public bool Primary { get; set; }
+        public bool DangerStyle { get; set; }
+        public Palette Pal { get; set; }
+        private bool _hover, _down;
+
+        public AccentButton(string text, bool primary = false)
+        {
+            Text = text; Primary = primary; Cursor = Cursors.Hand;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        }
+        protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hover = false; _down = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { _down = true; Invalidate(); base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { _down = false; Invalidate(); base.OnMouseUp(e); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            if (Pal == null) return;
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            g.Clear(Parent != null ? Parent.BackColor : Pal.Bg);
+
+            RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+            Color fill, fg, border;
+            if (!Enabled) { fill = Pal.Surface; fg = Pal.FgSubtle; border = Pal.Border; }
+            else if (Primary) { fill = _down ? Pal.Accent : (_hover ? Pal.AccentHover : Pal.Accent); fg = Pal.AccentFg; border = fill; }
+            else if (DangerStyle) { fill = _hover ? Color.FromArgb(185, 28, 28) : Color.FromArgb(148, 24, 24); fg = Color.White; border = fill; }
+            else { fill = _hover ? Pal.SurfaceHover : Pal.Surface; fg = Pal.Fg; border = _hover ? Pal.BorderStrong : Pal.Border; }
+
+            if (Primary && Enabled)
+            {
+                Color topC = _down ? Pal.AccentDark : (_hover ? Pal.AccentLight : Pal.AccentHover);
+                Color botC = _down ? Pal.Accent : (_hover ? Pal.Accent : Pal.AccentDark);
+                using (LinearGradientBrush grad = new LinearGradientBrush(new PointF(0, r.Top), new PointF(0, r.Bottom), topC, botC))
+                    Gfx.FillRound(g, grad, r, 6);
+                using (Pen pen = new Pen(_hover ? Pal.AccentLight : Pal.Accent, 1f))
+                    Gfx.DrawRound(g, pen, r, 6);
+            }
+            else
+            {
+                using (SolidBrush b = new SolidBrush(fill)) Gfx.FillRound(g, b, r, 6);
+                using (Pen pen = new Pen(border, 1f)) Gfx.DrawRound(g, pen, r, 6);
+            }
+            using (Font f = new Font("Segoe UI", Primary ? 9.6f : 8.8f, Primary ? FontStyle.Bold : FontStyle.Regular))
+            using (SolidBrush tb = new SolidBrush(fg))
+                g.DrawString(Text, f, tb, r, new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
+        }
+    }
+
+    class ToggleSwitch : Control
+    {
+        private bool _checked, _hover;
+        public Palette Pal { get; set; }
+        public event EventHandler CheckedChanged;
+
+        public bool Checked
+        {
+            get { return _checked; }
+            set { if (_checked != value) { _checked = value; Invalidate(); if (CheckedChanged != null) CheckedChanged(this, EventArgs.Empty); } }
+        }
+        public ToggleSwitch(float dpi)
+        {
+            Size = new Size((int)Math.Round(46 * dpi), (int)Math.Round(24 * dpi));
+            Cursor = Cursors.Hand;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        }
+        protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnClick(EventArgs e) { Checked = !Checked; base.OnClick(e); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            if (Pal == null) return;
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Parent != null ? Parent.BackColor : Pal.BgElevated);
+            RectangleF track = new RectangleF(1, 1, Width - 3, Height - 3);
+            float rad = track.Height / 2f;
+            Color bg = _checked ? (_hover ? Pal.AccentHover : Pal.Accent) : (_hover ? Pal.SurfaceHover : Pal.Surface);
+            Color bd = _checked ? bg : (_hover ? Pal.BorderStrong : Pal.Border);
+            using (SolidBrush b = new SolidBrush(bg)) Gfx.FillRound(g, b, track, rad);
+            using (Pen p = new Pen(bd, 1f)) Gfx.DrawRound(g, p, track, rad);
+            float pad = 3.5f, thumbD = track.Height - pad * 2f;
+            float tx = _checked ? (track.Right - thumbD - pad) : (track.Left + pad);
+            using (SolidBrush tb = new SolidBrush(_checked ? Pal.AccentFg : Pal.FgMuted))
+                g.FillEllipse(tb, tx, track.Top + pad, thumbD, thumbD);
+        }
+    }
+
+    class SegmentedControl : Control
+    {
+        public string[] Items { get; private set; }
+        public Palette Pal { get; set; }
+        private int _selected = 0, _hoverIdx = -1;
+        public event EventHandler SelectedChanged;
+
+        public string SelectedValue
+        {
+            get { return (Items != null && _selected >= 0 && _selected < Items.Length) ? Items[_selected] : ""; }
+            set
+            {
+                if (Items == null) return;
+                for (int i = 0; i < Items.Length; i++)
+                {
+                    if (string.Equals(Items[i], value, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (_selected != i) { _selected = i; Invalidate(); }
+                        return;
+                    }
+                }
+            }
+        }
+
+        public SegmentedControl(string[] items, float dpi)
+        {
+            Items = items; Cursor = Cursors.Hand;
+            Height = (int)Math.Round(30 * dpi);
+            int totalW = 0;
+            foreach (string it in items) totalW += Math.Max(46, it.Length * 8 + 20);
+            Width = (int)Math.Round(Math.Min(355, Math.Max(136, totalW)) * dpi);
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        }
+        private int HitIndex(int mx)
+        {
+            if (Items == null || Items.Length == 0) return -1;
+            return Math.Max(0, Math.Min(Items.Length - 1, (int)((mx - 2f) / ((Width - 4f) / Items.Length))));
+        }
+        protected override void OnMouseMove(MouseEventArgs e) { int h = HitIndex(e.X); if (h != _hoverIdx) { _hoverIdx = h; Invalidate(); } base.OnMouseMove(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hoverIdx = -1; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            int idx = HitIndex(e.X);
+            if (idx >= 0 && idx != _selected) { _selected = idx; Invalidate(); if (SelectedChanged != null) SelectedChanged(this, EventArgs.Empty); }
+            base.OnMouseClick(e);
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            if (Pal == null || Items == null || Items.Length == 0) return;
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            g.Clear(Parent != null ? Parent.BackColor : Pal.BgElevated);
+            RectangleF outer = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+            using (SolidBrush bg = new SolidBrush(Pal.Surface)) Gfx.FillRound(g, bg, outer, 6);
+            using (Pen bd = new Pen(Pal.Border, 1f)) Gfx.DrawRound(g, bd, outer, 6);
+            float segW = (Width - 6f) / Items.Length;
+            StringFormat sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter };
+            for (int i = 0; i < Items.Length; i++)
+            {
+                RectangleF sr = new RectangleF(3f + i * segW, 3f, segW, Height - 6f);
+                bool active = (i == _selected);
+                if (active) { using (SolidBrush ab = new SolidBrush(Pal.Accent)) Gfx.FillRound(g, ab, sr, 4.5f); }
+                else if (i == _hoverIdx) { using (SolidBrush hb = new SolidBrush(Pal.SurfaceHover)) Gfx.FillRound(g, hb, sr, 4.5f); }
+                Color fg = active ? Pal.AccentFg : (i == _hoverIdx ? Pal.Fg : Pal.FgMuted);
+                using (Font f = new Font("Segoe UI", 8.2f, active ? FontStyle.Bold : FontStyle.Regular))
+                using (SolidBrush tb = new SolidBrush(fg)) g.DrawString(Items[i], f, tb, sr, sf);
+            }
+        }
+    }
+
+    class ModernDropdown : Control
+    {
+        public List<string> Items { get; private set; }
+        public bool AllowCustom { get; set; }
+        public Palette Pal { get; set; }
+        private string _value = "";
+        private bool _hover;
+        public event EventHandler SelectedChanged;
+
+        public string SelectedValue
+        {
+            get { return _value; }
+            set { if (_value != value) { _value = value ?? ""; Invalidate(); } }
+        }
+        public ModernDropdown(IEnumerable<string> items, float dpi, int logicalW = 175, bool allowCustom = false)
+        {
+            Items = new List<string>(items); AllowCustom = allowCustom;
+            _value = Items.Count > 0 ? Items[0] : "";
+            Size = new Size((int)Math.Round(logicalW * dpi), (int)Math.Round(30 * dpi));
+            Cursor = Cursors.Hand;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        }
+        protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnClick(EventArgs e)
+        {
+            base.OnClick(e);
+            if (Pal == null) return;
+            ContextMenuStrip cms = new ContextMenuStrip { Renderer = new ThemedMenuRenderer(Pal), ShowImageMargin = false, Font = new Font("Segoe UI", 8.8f), MaximumSize = new Size(Math.Max(Width, 210), 340) };
+            foreach (string opt in Items)
+            {
+                string captured = opt;
+                bool isSel = string.Equals(opt, _value, StringComparison.OrdinalIgnoreCase);
+                ToolStripMenuItem mi = new ToolStripMenuItem(isSel ? ("\u25CF  " + opt) : ("    " + opt));
+                mi.Click += (s, ev) => { if (_value != captured) { _value = captured; Invalidate(); if (SelectedChanged != null) SelectedChanged(this, EventArgs.Empty); } };
+                cms.Items.Add(mi);
+            }
+            if (AllowCustom)
+            {
+                cms.Items.Add(new ToolStripSeparator());
+                ToolStripMenuItem ci = new ToolStripMenuItem("    Custom...");
+                ci.Click += (s, ev) =>
+                {
+                    string entered = PromptCustom(FindForm(), _value, Pal);
+                    if (entered != null && entered.Trim().Length > 0) { _value = entered.Trim(); Invalidate(); if (SelectedChanged != null) SelectedChanged(this, EventArgs.Empty); }
+                };
+                cms.Items.Add(ci);
+            }
+            cms.Show(this, new Point(0, Height + 2));
+        }
+
+        private static string PromptCustom(Form owner, string current, Palette pal)
+        {
+            using (Form dlg = new Form { Text = "Custom Value", FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent, MaximizeBox = false, MinimizeBox = false, ClientSize = new Size(300, 114), BackColor = pal.BgElevated, ForeColor = pal.Fg, Font = new Font("Segoe UI", 9.2f) })
+            {
+                dlg.HandleCreated += (s, e) => NativeApi.SetTitleBarTheme(dlg.Handle, pal.IsDark);
+                TextBox tb = new TextBox { Text = current, Location = new Point(16, 16), Size = new Size(268, 28), BackColor = pal.Surface, ForeColor = pal.Fg, BorderStyle = BorderStyle.FixedSingle };
+                Button ok = new Button { Text = "Apply", DialogResult = DialogResult.OK, Location = new Point(124, 62), Size = new Size(76, 32), FlatStyle = FlatStyle.Flat, BackColor = pal.Accent, ForeColor = pal.AccentFg };
+                ok.FlatAppearance.BorderSize = 0;
+                Button cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Location = new Point(208, 62), Size = new Size(76, 32), FlatStyle = FlatStyle.Flat, BackColor = pal.Surface, ForeColor = pal.Fg };
+                cancel.FlatAppearance.BorderColor = pal.Border;
+                dlg.Controls.AddRange(new Control[] { tb, ok, cancel });
+                dlg.AcceptButton = ok; dlg.CancelButton = cancel;
+                return dlg.ShowDialog(owner) == DialogResult.OK ? tb.Text : null;
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            if (Pal == null) return;
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            g.Clear(Parent != null ? Parent.BackColor : Pal.BgElevated);
+            RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+            using (SolidBrush b = new SolidBrush(_hover ? Pal.SurfaceHover : Pal.Surface)) Gfx.FillRound(g, b, r, 6);
+            using (Pen p = new Pen(_hover ? Pal.BorderStrong : Pal.Border, 1f)) Gfx.DrawRound(g, p, r, 6);
+            using (Font f = new Font("Segoe UI", 8.8f))
+            using (SolidBrush tb = new SolidBrush(Pal.Fg))
+                g.DrawString(_value, f, tb, new RectangleF(10, 0, Width - 30, Height), new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter });
+            float cx = Width - 14f, cy = Height / 2f;
+            using (Pen cp = new Pen(_hover ? Pal.Accent : Pal.FgMuted, 1.6f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            { g.DrawLine(cp, cx - 4f, cy - 2f, cx, cy + 2.5f); g.DrawLine(cp, cx, cy + 2.5f, cx + 4f, cy - 2f); }
+        }
+    }
+
+    class CardPanel : Panel
+    {
+        public Palette Pal { get; set; }
+        public bool TopAccentBar { get; set; }
+        public CardPanel() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            if (Pal == null) { base.OnPaint(e); return; }
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Parent != null ? Parent.BackColor : Pal.Bg);
+            RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+            using (GraphicsPath clip = Gfx.RoundPath(r, 8))
+            {
+                using (SolidBrush b = new SolidBrush(Pal.BgElevated)) g.FillPath(b, clip);
+                if (TopAccentBar && Width > 10)
+                {
+                    g.SetClip(clip);
+                    using (LinearGradientBrush sheen = new LinearGradientBrush(
+                        new PointF(0, 0), new PointF(Width, 0),
+                        Color.FromArgb(0, Pal.Accent), Color.FromArgb(0, Pal.Accent)))
+                    {
+                        ColorBlend cb = new ColorBlend(5);
+                        cb.Positions = new[] { 0.0f, 0.14f, 0.50f, 0.86f, 1.0f };
+                        cb.Colors = new[]
+                        {
+                            Color.FromArgb(20, Pal.Accent),
+                            Color.FromArgb(190, Pal.Accent),
+                            Pal.AccentLight,
+                            Color.FromArgb(190, Pal.Accent),
+                            Color.FromArgb(20, Pal.Accent)
+                        };
+                        sheen.InterpolationColors = cb;
+                        g.FillRectangle(sheen, 0, 0, Width, 2.5f);
+                    }
+                    g.ResetClip();
+                }
+                using (Pen p = new Pen(Pal.Border, 1f)) g.DrawPath(p, clip);
+            }
+        }
+    }
+
+    class SettingRowPanel : Panel
+    {
+        public string SettingKey, Category, TitleText, DescText;
+        public bool IsModified;
+        public Palette Pal;
+        public Control RightControl;
+        public Func<string> GetValue;
+        public Action<string> SetValue;
+        private readonly float _dpi;
+
+        public SettingRowPanel(string key, string category, string title, string desc, float dpi, bool compact = false)
+        {
+            SettingKey = key; Category = category; TitleText = title; DescText = desc; _dpi = dpi;
+            Height = (int)Math.Round((compact ? 48 : 54) * dpi);
+            Margin = new Padding(0);
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            Resize += (s, e) => PositionRightControl();
+        }
+        public void AttachControl(Control ctrl) { RightControl = ctrl; Controls.Add(ctrl); PositionRightControl(); }
+        public void PositionRightControl()
+        {
+            if (RightControl == null) return;
+            RightControl.Left = Math.Max((int)Math.Round(210 * _dpi), Width - RightControl.Width - (int)Math.Round(16 * _dpi));
+            RightControl.Top = (Height - RightControl.Height) / 2;
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            if (Pal == null) return;
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            g.Clear(Pal.BgElevated);
+            int padL = (int)Math.Round(16 * _dpi);
+            int rightLimit = RightControl != null ? (RightControl.Left - (int)Math.Round(14 * _dpi)) : (Width - padL);
+            int textW = Math.Max(100, rightLimit - padL);
+            int titleX = padL;
+            bool hasDesc = !string.IsNullOrEmpty(DescText);
+            float titleY = hasDesc ? (7f * _dpi) : ((Height - 20f * _dpi) / 2f);
+            if (IsModified)
+            {
+                float d = 7f * _dpi;
+                using (SolidBrush dot = new SolidBrush(Pal.Accent)) g.FillEllipse(dot, padL, titleY + 5f * _dpi, d, d);
+                titleX += (int)Math.Round(13 * _dpi);
+                textW -= (int)Math.Round(13 * _dpi);
+            }
+            StringFormat sf = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+            using (Font tf = new Font("Segoe UI", 9.1f, FontStyle.Bold))
+            using (SolidBrush tb = new SolidBrush(Pal.Fg))
+                g.DrawString(TitleText, tf, tb, new RectangleF(titleX, titleY, textW, 20f * _dpi), sf);
+            if (hasDesc)
+            {
+                using (Font df = new Font("Segoe UI", 8.0f))
+                using (SolidBrush db = new SolidBrush(Pal.FgMuted))
+                    g.DrawString(DescText, df, db, new RectangleF(padL, 28f * _dpi, Math.Max(100, rightLimit - padL), 18f * _dpi), sf);
+            }
+            using (Pen div = new Pen(Pal.Border, 1f)) g.DrawLine(div, padL, Height - 1, Width - padL, Height - 1);
+        }
+    }
+
+    // ========================================================================
+    // Main AMER Launcher Form (Clean, Minimal, Gamer-First)
+    // ========================================================================
+    class LauncherForm : Form
+    {
+        private readonly string _larpRoot, _configPath;
+        private readonly NativeApi.GpuInfo _gpu;
+        private readonly Size _nativeRes;
+        private readonly int _nativeHz, _logicalCores;
+        private readonly float _dpi;
+
+        private LauncherConfig _cfg;
+        private Palette _pal;
+        private string _gameDir = "";
+        private bool _loadingUi = false;
+        private bool _advancedBuilt = false;
+        private string _advFilter = "All";
+
+        private int S(int px) { return (int)Math.Round(px * _dpi); }
+        private Point P(int x, int y) { return new Point(S(x), S(y)); }
+        private Size Z(int w, int h) { return new Size(S(w), S(h)); }
+
+        private Process _activeProc;
+        private string _activeKind = "";
+        private bool _switchedTo60 = false;
+        private int _origHz = 0;
+        private StreamWriter _logWriter;
+        private string _activeLogPath, _activeArchivePath;
+        private readonly object _logLock = new object();
+
+        // Sidebar (3 clean items: Play, Settings, Logs)
+        private Panel _sidebar, _contentHost, _brandLogoPanel, _heroEmblemPanel;
+        private Label _lblBrandMain, _lblRootCaption;
+        private NavButton _navPlay, _navSettings, _navLogs;
+        private AccentButton _btnThemeToggle;
+
+        // Pages
+        private Panel _pagePlay, _pageSettings, _pageLogs;
+
+        // Play Page
+        private CardPanel _cardHero, _cardQuick;
+        private Label _lblHeroStatus, _lblPreloadStat, _lblFactsBar;
+        private AccentButton _btnPlay, _btnStop, _btnPreload, _btnMissingFix;
+        private ProgressBar _progPreload;
+
+        // Quick Settings on Play (synced live with Settings)
+        private ModernDropdown _qRes, _qScale;
+        private SegmentedControl _qFps, _qUpscaler, _qFg, _qTex;
+        private ToggleSwitch _qOpt6Gb;
+
+        // Settings Sub-tabs (4 clean tabs: Graphics, Upscaling, Controls, Advanced)
+        private AccentButton _subBtnGfx, _subBtnUp, _subBtnCtrl, _subBtnAdv;
+        private Panel _subGfx, _subUp, _subCtrl, _subAdv;
+        private Label _lblAutoSaved;
+
+        // Upscaling Controls
+        private SegmentedControl _segUpscaler, _segReflex;
+        private ModernDropdown _ddScale, _ddDlssPreset, _ddFgGen, _ddFgBackend, _ddSharpening;
+
+        // Controls
+        private SegmentedControl _segPrompts;
+        private ToggleSwitch _tgDualSense;
+
+        // Advanced (Game essentials + all engine graphics settings)
+        private FlowLayoutPanel _gfxListHost, _advListHost;
+        private TextBox _txtAdvSearch;
+        private readonly List<SettingRowPanel> _iniRows = new List<SettingRowPanel>();
+        private readonly List<SettingRowPanel> _gameAdvRows = new List<SettingRowPanel>();
+        private readonly Dictionary<string, AccentButton> _advCatButtons = new Dictionary<string, AccentButton>();
+        private SegmentedControl _segConsole, _segDisplayMode, _segForceAf, _segAfterLaunch;
+        private ModernDropdown _ddStreamBudget;
+        private ToggleSwitch _tgOpt6Gb, _tgSkipIntro, _tgHdr, _tgForce60, _tgTrainer, _tgStrictAlias;
+        private Label _lblGameDirVal;
+
+        // Logs
+        private TextBox _txtConsole;
+
+        private readonly List<Label> _mutedLabels = new List<Label>();
+        private readonly List<Label> _titleLabels = new List<Label>();
+        private string _importedSaveNotice = "";
+
+        public LauncherForm()
+        {
+            _larpRoot = ResolveLarpRoot();
+            _configPath = Path.Combine(_larpRoot, "launcher-config.ini");
+            _gpu = NativeApi.DetectPrimaryGpu();
+            _nativeRes = NativeApi.GetCurrentResolution();
+            _nativeHz = NativeApi.GetCurrentHz();
+            _logicalCores = Environment.ProcessorCount;
+            using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) { _dpi = Math.Max(1.0f, g.DpiX / 96.0f); }
+
+            _cfg = LauncherConfig.Load(_configPath, _gpu, _nativeRes);
+            _pal = _cfg.Theme == "light" ? Palette.Light() : Palette.Dark();
+            _gameDir = LoadGameDir();
+            TryAutoImportAppDataSaves();
+
+            AutoScaleMode = AutoScaleMode.None;
+            Text = "AMER";
+            Size = Z(940, 610);
+            MinimumSize = Z(860, 560);
+            StartPosition = FormStartPosition.CenterScreen;
+            Font = new Font("Segoe UI", 9.1f);
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+
+            BuildLayout();
+            PopulateControls();
+            LoadIniRows();
+            RefreshReadiness();
+            ApplyTheme();
+            SwitchPage("Play");
+
+            Shown += (s, e) => { _btnPlay.Focus(); };
+            FormClosing += (s, e) => { RestoreDisplayIfSwitched(); CloseLogWriter(); };
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            NativeApi.SetTitleBarTheme(Handle, _pal.IsDark);
+        }
+
+        private static string ResolveLarpRoot()
+        {
+            string exeDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
+            if (File.Exists(Path.Combine(exeDir, @"bin\larp.exe"))) return exeDir;
+            string parent = Directory.GetParent(exeDir) != null ? Directory.GetParent(exeDir).FullName : exeDir;
+            if (File.Exists(Path.Combine(parent, @"bin\larp.exe"))) return parent;
+            return exeDir;
+        }
+
+        private string LoadGameDir()
+        {
+            string f = Path.Combine(_larpRoot, "game-dir.txt");
+            if (!File.Exists(f)) return "";
+            try
+            {
+                foreach (string line in File.ReadAllLines(f, Encoding.UTF8))
+                {
+                    string t = line.Trim().Trim('"').TrimEnd('\\');
+                    if (t.Length > 0) return t;
+                }
+            }
+            catch { }
+            return "";
+        }
+
+        // ====================================================================
+        // Main Shell (3 Clean Tabs)
+        // ====================================================================
+        private void BuildLayout()
+        {
+            _sidebar = new Panel { Dock = DockStyle.Left, Width = S(204) };
+            _sidebar.Paint += (s, e) =>
+            {
+                using (Pen p = new Pen(_pal.Border, 1)) e.Graphics.DrawLine(p, _sidebar.Width - 1, 0, _sidebar.Width - 1, _sidebar.Height);
+                if (_sidebar.Width > 8)
+                {
+                    using (LinearGradientBrush topLine = new LinearGradientBrush(
+                        new PointF(0, 0), new PointF(_sidebar.Width - 1, 0),
+                        _pal.Accent, Color.FromArgb(24, _pal.Accent)))
+                    {
+                        e.Graphics.FillRectangle(topLine, 0, 0, _sidebar.Width - 1, Math.Max(2, S(2)));
+                    }
+                }
+            };
+
+            _brandLogoPanel = new Panel { Location = P(16, 18), Size = Z(44, 44) };
+            _brandLogoPanel.Paint += (s, e) => Gfx.DrawAmerEmblem(e.Graphics, new Rectangle(1, 1, _brandLogoPanel.Width - 3, _brandLogoPanel.Height - 3), _pal, S(10));
+
+            _lblBrandMain = new Label { Text = "AMER", Location = P(68, 17), AutoSize = true, Font = new Font("Segoe UI", 13.5f, FontStyle.Bold) };
+            _titleLabels.Add(_lblBrandMain);
+
+            Label lblBrandBy = new Label { Text = "by Moriz Brasco", Location = P(69, 43), Size = Z(126, 18), AutoEllipsis = true, Font = new Font("Segoe UI", 8.0f) };
+            _mutedLabels.Add(lblBrandBy);
+
+            _navPlay = new NavButton("\u25B6", "Play", _dpi) { Location = P(0, 82), Width = S(203) };
+            _navSettings = new NavButton("\u2699", "Settings", _dpi) { Location = P(0, 126), Width = S(203) };
+            _navLogs = new NavButton(">_", "Logs", _dpi) { Location = P(0, 170), Width = S(203) };
+
+            _navPlay.Click += (s, e) => SwitchPage("Play");
+            _navSettings.Click += (s, e) => SwitchPage("Settings");
+            _navLogs.Click += (s, e) => SwitchPage("Logs");
+
+            Panel sideFooter = new Panel { Dock = DockStyle.Bottom, Height = S(78), BackColor = Color.Transparent };
+            _btnThemeToggle = new AccentButton("Dark") { Location = P(16, 10), Size = Z(172, 32) };
+            _btnThemeToggle.Click += (s, e) =>
+            {
+                _cfg.Theme = _pal.IsDark ? "light" : "dark";
+                _pal = _cfg.Theme == "light" ? Palette.Light() : Palette.Dark();
+                SaveConfigSilent();
+                ApplyTheme();
+            };
+            _lblRootCaption = new Label { Text = _larpRoot, Location = P(16, 48), Size = Z(172, 20), AutoEllipsis = true, Font = new Font("Segoe UI", 7.8f) };
+            _mutedLabels.Add(_lblRootCaption);
+            sideFooter.Controls.AddRange(new Control[] { _btnThemeToggle, _lblRootCaption });
+
+            _sidebar.Controls.AddRange(new Control[] { _brandLogoPanel, _lblBrandMain, lblBrandBy, _navPlay, _navSettings, _navLogs, sideFooter });
+
+            _contentHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(S(20), S(16), S(20), S(14)) };
+            BuildPlayPage();
+            BuildSettingsPage();
+            BuildLogsPage();
+
+            _contentHost.Controls.AddRange(new Control[] { _pagePlay, _pageSettings, _pageLogs });
+            Controls.Add(_contentHost);
+            Controls.Add(_sidebar);
+        }
+
+        // ====================================================================
+        // Page 1: PLAY (Clean Hero + 5 Quick Settings + 1-Line Hardware Footer)
+        // ====================================================================
+        private void BuildPlayPage()
+        {
+            _pagePlay = new Panel { Dock = DockStyle.Fill };
+
+            // 1. Clean Hero Card
+            _cardHero = MakeCard(true, S(136));
+            _cardHero.Dock = DockStyle.Top;
+
+            _heroEmblemPanel = new Panel { Location = P(590, 26), Size = Z(84, 84) };
+            _heroEmblemPanel.Paint += (s, e) => Gfx.DrawAmerEmblem(e.Graphics, new Rectangle(1, 1, _heroEmblemPanel.Width - 3, _heroEmblemPanel.Height - 3), _pal, S(16));
+
+            Label lblHero = new Label { Text = "Grand Theft Auto VI", Location = P(20, 18), AutoSize = true, Font = new Font("Segoe UI", 13.5f, FontStyle.Bold) };
+            _titleLabels.Add(lblHero);
+
+            _btnPlay = new AccentButton("\u25B6   PLAY", true) { Location = P(20, 56), Size = Z(176, 44) };
+            _btnPlay.Click += (s, e) => LaunchGame(false);
+
+            _btnPreload = new AccentButton("Compile Shaders") { Location = P(206, 61), Size = Z(140, 34) };
+            _btnPreload.Click += (s, e) => LaunchGame(true);
+
+            _btnStop = new AccentButton("\u25A0  STOP") { Location = P(356, 61), Size = Z(88, 34), DangerStyle = true, Visible = false };
+            _btnStop.Click += (s, e) => StopActiveProcess();
+
+            _btnMissingFix = new AccentButton("Select Game Folder") { Location = P(356, 61), Size = Z(154, 34), Visible = false };
+            _btnMissingFix.Click += (s, e) => BrowseGameFolder();
+
+            _progPreload = new ProgressBar { Location = P(20, 112), Size = Z(380, 7), Style = ProgressBarStyle.Continuous, Visible = false };
+            _lblHeroStatus = new Label { Text = "", Location = P(20, 108), Size = Z(520, 18), Font = new Font("Segoe UI", 8.3f) };
+            _lblPreloadStat = new Label { Text = "", Location = P(410, 107), Size = Z(160, 18), Font = new Font("Segoe UI", 8.2f), Visible = false };
+            _mutedLabels.Add(_lblHeroStatus);
+            _mutedLabels.Add(_lblPreloadStat);
+
+            _cardHero.Controls.AddRange(new Control[] { _heroEmblemPanel, lblHero, _btnPlay, _btnPreload, _btnStop, _btnMissingFix, _progPreload, _lblHeroStatus, _lblPreloadStat });
+            _cardHero.Resize += (s, e) => { _heroEmblemPanel.Left = Math.Max(S(500), _cardHero.ClientSize.Width - _heroEmblemPanel.Width - S(20)); };
+
+            // 2. Quick Settings Card (5 real gamer controls)
+            _cardQuick = MakeCard(false, S(310));
+            _cardQuick.Dock = DockStyle.Fill;
+            _cardQuick.Padding = new Padding(S(4), S(40), S(4), S(4));
+
+            Label lblQHead = new Label { Text = "Quick Settings", Location = P(18, 13), AutoSize = true, Font = new Font("Segoe UI", 9.6f, FontStyle.Bold) };
+            _titleLabels.Add(lblQHead);
+
+            AccentButton btnAllSet = new AccentButton("All Settings  \u2192") { Location = P(550, 8), Size = Z(122, 28) };
+            btnAllSet.Click += (s, e) => SwitchPage("Settings");
+            _cardQuick.Controls.AddRange(new Control[] { lblQHead, btnAllSet });
+            _cardQuick.Resize += (s, e) => { btnAllSet.Left = Math.Max(S(240), _cardQuick.ClientSize.Width - btnAllSet.Width - S(16)); };
+
+            FlowLayoutPanel qFlp = MakeRowsHost(_cardQuick);
+
+            List<string> resItems = new List<string> { string.Format("{0}x{1}", _nativeRes.Width, _nativeRes.Height), "1920x1080", "2560x1440", "3440x1440", "3840x2160", "1664x936", "1280x720" }
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            _qRes = new ModernDropdown(resItems, _dpi, 165, true);
+            _qFps = new SegmentedControl(new[] { "30", "40", "60" }, _dpi);
+            _qUpscaler = new SegmentedControl(new[] { "dlss", "fsr", "off" }, _dpi);
+            _qScale = new ModernDropdown(new[] { "0.50", "0.5333", "0.58", "0.667", "0.77", "1.00" }, _dpi, 130, true);
+            _qFg = new SegmentedControl(new[] { "off", "2x", "3x" }, _dpi);
+            _qTex = new SegmentedControl(new[] { "full", "1 level down", "2 levels down" }, _dpi);
+            _qOpt6Gb = new ToggleSwitch(_dpi);
+
+            // Upscaler + Scale side-by-side compact container
+            Panel upBox = new Panel { Size = new Size(_qUpscaler.Width + _qScale.Width + S(8), _qUpscaler.Height), BackColor = Color.Transparent };
+            _qUpscaler.Location = new Point(0, 0);
+            _qScale.Location = new Point(_qUpscaler.Width + S(8), 0);
+            upBox.Controls.AddRange(new Control[] { _qUpscaler, _qScale });
+
+            AddRow(qFlp, "Resolution", "", _qRes, true);
+            AddRow(qFlp, "Frame Rate Cap", "", _qFps, true);
+            AddRow(qFlp, "Upscaler & Scale", "", upBox, true);
+            AddRow(qFlp, "Frame Generation", "", _qFg, true);
+            AddRow(qFlp, "Texture Detail", "", _qTex, true);
+            AddRow(qFlp, "6 GB VRAM Optimization", "Saves ~420 MB VRAM on 6 GB GPUs (0% quality loss).", _qOpt6Gb, true);
+
+            _qRes.SelectedChanged += (s, e) => { if (!_loadingUi) { _cfg.Resolution = _qRes.SelectedValue; SaveConfigSilent(); } };
+            _qFps.SelectedChanged += (s, e) => { if (!_loadingUi) { _cfg.FpsCap = _qFps.SelectedValue; SaveConfigSilent(); } };
+            _qUpscaler.SelectedChanged += (s, e) => { if (!_loadingUi) { _cfg.Upscaler = _qUpscaler.SelectedValue; _segUpscaler.SelectedValue = _cfg.Upscaler; SaveConfigSilent(); } };
+            _qScale.SelectedChanged += (s, e) => { if (!_loadingUi) { _cfg.UpscalerScale = _qScale.SelectedValue; _ddScale.SelectedValue = _cfg.UpscalerScale; SaveConfigSilent(); } };
+            _qFg.SelectedChanged += (s, e) => { if (!_loadingUi) { _cfg.FrameGen = _qFg.SelectedValue; _ddFgGen.SelectedValue = _cfg.FrameGen; SaveConfigSilent(); } };
+            _qTex.SelectedChanged += (s, e) =>
+            {
+                if (_loadingUi) return;
+                GameSettingsIni.SetSingleKey(GameSettingsIni.GetPath(_larpRoot), "texture_detail", _qTex.SelectedValue);
+                LoadIniRows();
+            };
+            _qOpt6Gb.CheckedChanged += (s, e) => { if (!_loadingUi) ApplyOptimize6GbToggle(_qOpt6Gb.Checked); };
+
+            // 3. Quiet 1-line Hardware Footer (VODKA facts-bar style)
+            Panel factsPanel = new Panel { Dock = DockStyle.Bottom, Height = S(28) };
+            _lblFactsBar = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.BottomLeft, AutoEllipsis = true, Font = new Font("Segoe UI", 8.2f) };
+            _mutedLabels.Add(_lblFactsBar);
+            factsPanel.Controls.Add(_lblFactsBar);
+
+            _pagePlay.Controls.Add(_cardQuick);
+            _pagePlay.Controls.Add(MakeSpacer(S(14)));
+            _pagePlay.Controls.Add(_cardHero);
+            _pagePlay.Controls.Add(factsPanel);
+        }
+
+        // ====================================================================
+        // Page 2: SETTINGS (4 Clean Tabs + Instant Auto-Save)
+        // ====================================================================
+        private void BuildSettingsPage()
+        {
+            _pageSettings = new Panel { Dock = DockStyle.Fill, Visible = false };
+
+            Panel subBar = new Panel { Dock = DockStyle.Top, Height = S(42) };
+            _subBtnGfx = new AccentButton("Graphics") { Location = P(0, 4), Size = Z(102, 32) };
+            _subBtnUp = new AccentButton("Upscaling") { Location = P(110, 4), Size = Z(106, 32) };
+            _subBtnCtrl = new AccentButton("Controls") { Location = P(224, 4), Size = Z(98, 32) };
+            _subBtnAdv = new AccentButton("Advanced") { Location = P(330, 4), Size = Z(102, 32) };
+
+            _lblAutoSaved = new Label { Text = "\u25CF  Auto-saved", Tag = "status_ok", Location = P(560, 11), Size = Z(110, 20), TextAlign = ContentAlignment.MiddleRight, Font = new Font("Segoe UI", 8.2f) };
+            subBar.Resize += (s, e) => { _lblAutoSaved.Left = Math.Max(S(440), subBar.ClientSize.Width - _lblAutoSaved.Width); };
+
+            _subBtnGfx.Click += (s, e) => { LoadIniRows(); SwitchSettingsSub("gfx"); };
+            _subBtnUp.Click += (s, e) => SwitchSettingsSub("up");
+            _subBtnCtrl.Click += (s, e) => SwitchSettingsSub("ctrl");
+            _subBtnAdv.Click += (s, e) => { EnsureAdvancedBuilt(); LoadIniRows(); SwitchSettingsSub("adv"); };
+
+            subBar.Controls.AddRange(new Control[] { _subBtnGfx, _subBtnUp, _subBtnCtrl, _subBtnAdv, _lblAutoSaved });
+
+            Panel host = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, S(8), 0, 0) };
+            BuildSubGraphics();
+            BuildSubUpscaling();
+            BuildSubControls();
+            BuildSubAdvanced();
+
+            host.Controls.AddRange(new Control[] { _subGfx, _subUp, _subCtrl, _subAdv });
+            _pageSettings.Controls.Add(host);
+            _pageSettings.Controls.Add(subBar);
+        }
+
+        private void BuildSubGraphics()
+        {
+            _subGfx = new Panel { Dock = DockStyle.Fill };
+            CardPanel card = MakeCard(false, S(440));
+            card.Dock = DockStyle.Fill;
+            card.Padding = new Padding(S(4));
+            _gfxListHost = MakeRowsHost(card);
+            foreach (SettingDef def in SettingsCatalog.MainGraphicsDefs)
+            {
+                SettingRowPanel row = CreateAutoSaveIniRow(def);
+                _iniRows.Add(row);
+                _gfxListHost.Controls.Add(row);
+            }
+            _subGfx.Controls.Add(card);
+        }
+
+        private void BuildSubUpscaling()
+        {
+            _subUp = new Panel { Dock = DockStyle.Fill, Visible = false };
+            CardPanel card = MakeCard(false, S(440));
+            card.Dock = DockStyle.Fill;
+            card.Padding = new Padding(S(4));
+            FlowLayoutPanel flp = MakeRowsHost(card);
+
+            _segUpscaler = new SegmentedControl(new[] { "dlss", "fsr", "dittosr", "off" }, _dpi);
+            _ddScale = new ModernDropdown(new[] { "0.333", "0.50", "0.5333", "0.58", "0.667", "0.77", "1.00" }, _dpi, 155, true);
+            _ddDlssPreset = new ModernDropdown(new[] { "M", "K", "L", "J", "E", "Default" }, _dpi, 140);
+            _ddFgGen = new ModernDropdown(new[] { "off", "2x", "3x", "4x", "5x", "6x" }, _dpi, 140);
+            _ddFgBackend = new ModernDropdown(new[] { "Auto", "mvfg", "dlss", "fsr", "ditto" }, _dpi, 155);
+            _segReflex = new SegmentedControl(new[] { "off", "on", "boost" }, _dpi);
+            _ddSharpening = new ModernDropdown(new[] { "off", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1.0" }, _dpi, 140);
+
+            AddRow(flp, "Upscaler", "NVIDIA DLSS, AMD/Universal FSR, DittoSR, or Off.", _segUpscaler);
+            AddRow(flp, "Render Scale", "0.50 Performance, 0.58 Balanced, 0.667 Quality, 1.00 Native.", _ddScale);
+            AddRow(flp, "DLSS Preset", "DLSS model preset (NVIDIA RTX only).", _ddDlssPreset);
+            AddRow(flp, "Frame Generation", "Generate interpolated frames between rendered frames.", _ddFgGen);
+            AddRow(flp, "Frame Generator", "Auto picks the best backend for your GPU.", _ddFgBackend);
+            AddRow(flp, "NVIDIA Reflex", "Low-latency input pacing on NVIDIA GPUs.", _segReflex);
+            AddRow(flp, "Sharpening", "Post-upscale sharpening strength.", _ddSharpening);
+
+            EventHandler sync = (s, e) =>
+            {
+                if (_loadingUi) return;
+                _cfg.Upscaler = _segUpscaler.SelectedValue;
+                _cfg.UpscalerScale = _ddScale.SelectedValue;
+                _cfg.DlssPreset = _ddDlssPreset.SelectedValue;
+                _cfg.FrameGen = _ddFgGen.SelectedValue;
+                _cfg.FrameGenerator = _ddFgBackend.SelectedValue;
+                _cfg.Reflex = _segReflex.SelectedValue;
+                _cfg.Sharpening = _ddSharpening.SelectedValue;
+                _qUpscaler.SelectedValue = _cfg.Upscaler;
+                _qScale.SelectedValue = _cfg.UpscalerScale;
+                _qFg.SelectedValue = _cfg.FrameGen;
+                SaveConfigSilent();
+            };
+            _segUpscaler.SelectedChanged += sync;
+            _ddScale.SelectedChanged += sync;
+            _ddDlssPreset.SelectedChanged += sync;
+            _ddFgGen.SelectedChanged += sync;
+            _ddFgBackend.SelectedChanged += sync;
+            _segReflex.SelectedChanged += sync;
+            _ddSharpening.SelectedChanged += sync;
+
+            _subUp.Controls.Add(card);
+        }
+
+        private void BuildSubControls()
+        {
+            _subCtrl = new Panel { Dock = DockStyle.Fill, Visible = false };
+            CardPanel card = MakeCard(false, S(340));
+            card.Dock = DockStyle.Fill;
+            card.Padding = new Padding(S(4));
+            FlowLayoutPanel flp = MakeRowsHost(card);
+
+            _segPrompts = new SegmentedControl(new[] { "auto", "playstation", "xbox", "keys" }, _dpi);
+            _tgDualSense = new ToggleSwitch(_dpi);
+            AccentButton btnIni = new AccentButton("Edit controls.ini") { Size = Z(142, 30) };
+            btnIni.Click += (s, e) => OpenControlsIni();
+
+            AddRow(flp, "Button Prompts", "Controller or keyboard button icons shown in-game.", _segPrompts);
+            AddRow(flp, "DualSense Triggers & Haptics", "PS5 DualSense adaptive triggers and vibration.", _tgDualSense);
+            AddRow(flp, "Keybindings & Sensitivity", "Open controls.ini to customize mouse & keyboard keys.", btnIni);
+
+            _segPrompts.SelectedChanged += (s, e) => { if (!_loadingUi) { _cfg.Prompts = _segPrompts.SelectedValue; SaveConfigSilent(); } };
+            _tgDualSense.CheckedChanged += (s, e) => { if (!_loadingUi) { _cfg.DualSense = _tgDualSense.Checked; SaveConfigSilent(); } };
+
+            _subCtrl.Controls.Add(card);
+        }
+
+        private void BuildSubAdvanced()
+        {
+            _subAdv = new Panel { Dock = DockStyle.Fill, Visible = false };
+
+            Panel bar = new Panel { Dock = DockStyle.Top, Height = S(78) };
+            _txtAdvSearch = new TextBox { Location = P(0, 4), Size = Z(310, 28), BorderStyle = BorderStyle.FixedSingle, Font = new Font("Segoe UI", 9f) };
+            _txtAdvSearch.HandleCreated += (s, e) => NativeApi.SetCueBanner(_txtAdvSearch, "Search advanced settings...");
+            _txtAdvSearch.TextChanged += (s, e) => FilterAdvanced();
+
+            AccentButton bReset = new AccentButton("Reset Graphics") { Location = P(320, 2), Size = Z(116, 32) };
+            AccentButton bRestore = new AccentButton("Restore Backup") { Location = P(444, 2), Size = Z(120, 32) };
+            bReset.Click += (s, e) => ResetAllIniDefaults();
+            bRestore.Click += (s, e) => RestoreIniBackup();
+
+            string[] cats = { "All", "Game", "Shadows", "Lighting", "World", "Textures", "Modified" };
+            int cx = 0;
+            foreach (string cat in cats)
+            {
+                string cap = cat;
+                int bw = Math.Max(64, cat.Length * 7 + 22);
+                AccentButton b = new AccentButton(cat) { Location = P(cx, 42), Size = Z(bw, 28), Primary = (cat == "All") };
+                b.Click += (s, e) =>
+                {
+                    _advFilter = cap;
+                    foreach (var kv in _advCatButtons) { kv.Value.Primary = (kv.Key == cap); kv.Value.Invalidate(); }
+                    FilterAdvanced();
+                };
+                _advCatButtons[cat] = b;
+                bar.Controls.Add(b);
+                cx += bw + 6;
+            }
+            bar.Controls.AddRange(new Control[] { _txtAdvSearch, bReset, bRestore });
+
+            CardPanel card = MakeCard(false, S(380));
+            card.Dock = DockStyle.Fill;
+            card.Padding = new Padding(S(4));
+            _advListHost = MakeRowsHost(card);
+
+            _subAdv.Controls.Add(card);
+            _subAdv.Controls.Add(bar);
+        }
+
+        private void EnsureAdvancedBuilt()
+        {
+            if (_advancedBuilt) return;
+            _advancedBuilt = true;
+            _advListHost.SuspendLayout();
+
+            // Clean Game & System Settings first (no dev jargon!)
+            _segConsole = new SegmentedControl(new[] { "series-s", "series-x" }, _dpi);
+            _segDisplayMode = new SegmentedControl(new[] { "borderless", "fullscreen", "windowed" }, _dpi);
+            _segForceAf = new SegmentedControl(new[] { "16", "8", "4", "0" }, _dpi);
+            _segAfterLaunch = new SegmentedControl(new[] { "minimize", "close", "keep" }, _dpi);
+            _ddStreamBudget = new ModernDropdown(new[] { "Auto", "2048", "2560", "3072", "3584", "4096" }, _dpi, 140, true);
+            _tgOpt6Gb = new ToggleSwitch(_dpi);
+            _tgSkipIntro = new ToggleSwitch(_dpi);
+            _tgHdr = new ToggleSwitch(_dpi);
+            _tgForce60 = new ToggleSwitch(_dpi);
+            _tgTrainer = new ToggleSwitch(_dpi);
+            _tgStrictAlias = new ToggleSwitch(_dpi);
+
+            Panel folderBox = new Panel { Size = Z(290, 30), BackColor = Color.Transparent };
+            _lblGameDirVal = new Label { Text = _gameDir, Location = P(0, 6), Size = Z(194, 20), AutoEllipsis = true, TextAlign = ContentAlignment.MiddleRight, Font = new Font("Segoe UI", 8.2f) };
+            _mutedLabels.Add(_lblGameDirVal);
+            AccentButton bBrowse = new AccentButton("Browse...") { Location = P(202, 0), Size = Z(88, 30) };
+            bBrowse.Click += (s, e) => BrowseGameFolder();
+            folderBox.Controls.AddRange(new Control[] { _lblGameDirVal, bBrowse });
+
+            AccentButton bGpuPref = new AccentButton("Set High-Perf GPU") { Size = Z(146, 30) };
+            bGpuPref.Click += (s, e) => ApplyWindowsHighPerfGpuPref();
+
+            AccentButton bImportSaves = new AccentButton("Import Saves...") { Size = Z(146, 30) };
+            bImportSaves.Click += (s, e) => ImportSavesFromFolder();
+
+            AddAdvGameRow("6 GB VRAM Optimization", "Tier-A heap tuning + 1080p UI target + Series S (~420 MB VRAM saved).", _tgOpt6Gb);
+            AddAdvGameRow("Console Profile", "Emulated console target (Series S recommended on <= 6 GB VRAM).", _segConsole);
+            AddAdvGameRow("Display Mode", "Borderless, fullscreen, or windowed.", _segDisplayMode);
+            AddAdvGameRow("Game Directory", "Folder containing game_scarlett_master.exe.", folderBox);
+            AddAdvGameRow("Import Saves", "Copy saves from another Larp / VODKA folder (auto-backups current saves).", bImportSaves);
+            AddAdvGameRow("Skip Intro Video", "Boot straight to the title screen.", _tgSkipIntro);
+            AddAdvGameRow("Anisotropic Filtering", "Texture sharpness at oblique angles (0 = default).", _segForceAf);
+            AddAdvGameRow("HDR Output", "Enable HDR10 on HDR displays.", _tgHdr);
+            AddAdvGameRow("Temporary 60 Hz", "Switch high-Hz display to 60 Hz while playing, auto-restore on exit.", _tgForce60);
+            AddAdvGameRow("On Launch", "What AMER does after launching the game.", _segAfterLaunch);
+            AddAdvGameRow("In-Game Trainer", "Enable trainer menu in F10 overlay.", _tgTrainer);
+            AddAdvGameRow("Stream Budget (MB)", "Streaming memory limit (Auto adapts dynamically).", _ddStreamBudget);
+            AddAdvGameRow("Water Halo Alias Fix", "Strict tiled memory aliasing for beach/water artifacts (uses more VRAM).", _tgStrictAlias);
+            AddAdvGameRow("Windows GPU Preference", "Force Windows to use your discrete GPU for larp.exe.", bGpuPref);
+
+            EventHandler sync = (s, e) =>
+            {
+                if (_loadingUi) return;
+                _cfg.Console = _segConsole.SelectedValue;
+                _cfg.DisplayMode = _segDisplayMode.SelectedValue;
+                _cfg.ForceAf = _segForceAf.SelectedValue;
+                _cfg.AfterLaunch = _segAfterLaunch.SelectedValue;
+                _cfg.StreamBudget = _ddStreamBudget.SelectedValue;
+                _cfg.SkipIntro = _tgSkipIntro.Checked;
+                _cfg.HdrOutput = _tgHdr.Checked;
+                _cfg.Force60Hz = _tgForce60.Checked;
+                _cfg.Trainer = _tgTrainer.Checked;
+                _cfg.StrictTiledAlias = _tgStrictAlias.Checked;
+                SaveConfigSilent();
+            };
+            _tgOpt6Gb.CheckedChanged += (s, e) => { if (!_loadingUi) ApplyOptimize6GbToggle(_tgOpt6Gb.Checked); };
+            _segConsole.SelectedChanged += sync;
+            _segDisplayMode.SelectedChanged += sync;
+            _segForceAf.SelectedChanged += sync;
+            _segAfterLaunch.SelectedChanged += sync;
+            _ddStreamBudget.SelectedChanged += sync;
+            _tgSkipIntro.CheckedChanged += sync;
+            _tgHdr.CheckedChanged += sync;
+            _tgForce60.CheckedChanged += sync;
+            _tgTrainer.CheckedChanged += sync;
+            _tgStrictAlias.CheckedChanged += sync;
+
+            // Populate Game rows from _cfg
+            _loadingUi = true;
+            _tgOpt6Gb.Checked = _cfg.Optimize6GbVram;
+            _segConsole.SelectedValue = _cfg.Console;
+            _segDisplayMode.SelectedValue = _cfg.DisplayMode;
+            _segForceAf.SelectedValue = _cfg.ForceAf;
+            _segAfterLaunch.SelectedValue = _cfg.AfterLaunch;
+            _ddStreamBudget.SelectedValue = _cfg.StreamBudget;
+            _tgSkipIntro.Checked = _cfg.SkipIntro;
+            _tgHdr.Checked = _cfg.HdrOutput;
+            _tgForce60.Checked = _cfg.Force60Hz;
+            _tgTrainer.Checked = _cfg.Trainer;
+            _tgStrictAlias.Checked = _cfg.StrictTiledAlias;
+            _loadingUi = false;
+
+            // All Advanced Engine Graphics Settings (Auto-Save)
+            foreach (SettingDef def in SettingsCatalog.AdvancedGraphicsDefs)
+            {
+                SettingRowPanel row = CreateAutoSaveIniRow(def);
+                _iniRows.Add(row);
+                _advListHost.Controls.Add(row);
+            }
+
+            _advListHost.ResumeLayout(true);
+            ResizeFlowChildren(_advListHost);
+            ApplyThemeRecursive(_advListHost);
+        }
+
+        private void AddAdvGameRow(string title, string desc, Control ctrl)
+        {
+            SettingRowPanel row = new SettingRowPanel("", "Game", title, desc, _dpi) { Width = S(680), Pal = _pal };
+            row.AttachControl(ctrl);
+            _gameAdvRows.Add(row);
+            _advListHost.Controls.Add(row);
+        }
+
+        private SettingRowPanel CreateAutoSaveIniRow(SettingDef def)
+        {
+            SettingRowPanel row = new SettingRowPanel(def.Key, def.Category, def.Label, def.About, _dpi) { Width = S(680), Pal = _pal };
+            bool useSeg = def.Choices.Length <= 5 && def.Choices.Sum(c => c.Length) <= 34;
+
+            Action<string> persist = (val) =>
+            {
+                if (_loadingUi) return;
+                GameSettingsIni.SetSingleKey(GameSettingsIni.GetPath(_larpRoot), def.Key, val);
+                if (def.Key.Equals("texture_detail", StringComparison.OrdinalIgnoreCase))
+                    _qTex.SelectedValue = val == "default" ? "full" : val;
+            };
+
+            if (useSeg)
+            {
+                SegmentedControl seg = new SegmentedControl(def.Choices, _dpi) { Pal = _pal };
+                seg.SelectedChanged += (s, e) =>
+                {
+                    row.IsModified = !string.Equals(seg.SelectedValue, "default", StringComparison.OrdinalIgnoreCase);
+                    row.Invalidate();
+                    persist(seg.SelectedValue);
+                };
+                row.GetValue = () => seg.SelectedValue;
+                row.SetValue = (v) => { seg.SelectedValue = string.IsNullOrEmpty(v) ? "default" : v; row.IsModified = !string.Equals(seg.SelectedValue, "default", StringComparison.OrdinalIgnoreCase); row.Invalidate(); };
+                row.AttachControl(seg);
+            }
+            else
+            {
+                ModernDropdown dd = new ModernDropdown(def.Choices, _dpi, 165) { Pal = _pal };
+                dd.SelectedChanged += (s, e) =>
+                {
+                    row.IsModified = !string.Equals(dd.SelectedValue, "default", StringComparison.OrdinalIgnoreCase);
+                    row.Invalidate();
+                    persist(dd.SelectedValue);
+                };
+                row.GetValue = () => dd.SelectedValue;
+                row.SetValue = (v) => { dd.SelectedValue = string.IsNullOrEmpty(v) ? "default" : v; row.IsModified = !string.Equals(dd.SelectedValue, "default", StringComparison.OrdinalIgnoreCase); row.Invalidate(); };
+                row.AttachControl(dd);
+            }
+            return row;
+        }
+
+        private void FilterAdvanced()
+        {
+            if (!_advancedBuilt) return;
+            string q = (_txtAdvSearch.Text ?? "").Trim().ToLowerInvariant();
+            _advListHost.SuspendLayout();
+            foreach (Control c in _advListHost.Controls)
+            {
+                SettingRowPanel row = c as SettingRowPanel;
+                if (row == null) continue;
+                bool catOk = _advFilter == "All"
+                    || (_advFilter == "Modified" && row.IsModified)
+                    || string.Equals(row.Category, _advFilter, StringComparison.OrdinalIgnoreCase);
+                bool txtOk = q.Length == 0
+                    || row.TitleText.ToLowerInvariant().Contains(q)
+                    || row.SettingKey.ToLowerInvariant().Contains(q)
+                    || row.DescText.ToLowerInvariant().Contains(q);
+                row.Visible = catOk && txtOk;
+            }
+            _advListHost.ResumeLayout(true);
+        }
+
+        // ====================================================================
+        // Page 3: LOGS
+        // ====================================================================
+        private void BuildLogsPage()
+        {
+            _pageLogs = new Panel { Dock = DockStyle.Fill, Visible = false };
+            Panel bar = new Panel { Dock = DockStyle.Top, Height = S(42) };
+            AccentButton bClr = new AccentButton("Clear") { Location = P(0, 4), Size = Z(82, 32) };
+            AccentButton bCpy = new AccentButton("Copy") { Location = P(90, 4), Size = Z(82, 32) };
+            AccentButton bDir = new AccentButton("Open Logs Folder") { Location = P(180, 4), Size = Z(140, 32) };
+            bClr.Click += (s, e) => _txtConsole.Clear();
+            bCpy.Click += (s, e) => { if (_txtConsole.TextLength > 0) Clipboard.SetText(_txtConsole.Text); };
+            bDir.Click += (s, e) => OpenFolder(Path.Combine(_larpRoot, "logs"));
+            bar.Controls.AddRange(new Control[] { bClr, bCpy, bDir });
+
+            _txtConsole = new TextBox
+            {
+                Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical,
+                WordWrap = false, BorderStyle = BorderStyle.FixedSingle, Font = new Font("Consolas", 8.8f)
+            };
+            _pageLogs.Controls.Add(_txtConsole);
+            _pageLogs.Controls.Add(bar);
+        }
+
+        // ====================================================================
+        // Helpers, Theme & Sync
+        // ====================================================================
+        private CardPanel MakeCard(bool topAccentBar, int height) { return new CardPanel { Width = S(700), Height = height, TopAccentBar = topAccentBar, Pal = _pal }; }
+        private Panel MakeSpacer(int h) { return new Panel { Dock = DockStyle.Top, Height = h, BackColor = Color.Transparent }; }
+
+        private FlowLayoutPanel MakeRowsHost(Control parent)
+        {
+            FlowLayoutPanel flp = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = new Padding(0, 0, S(6), S(8)) };
+            flp.HandleCreated += (s, e) => NativeApi.SetDarkScrollbar(flp.Handle, _pal.IsDark);
+            flp.Resize += (s, e) => ResizeFlowChildren(flp);
+            parent.Controls.Add(flp);
+            return flp;
+        }
+
+        private void ResizeFlowChildren(FlowLayoutPanel flp)
+        {
+            int w = Math.Max(S(460), flp.ClientSize.Width - S(18));
+            flp.SuspendLayout();
+            foreach (Control c in flp.Controls) if (c.Width != w) c.Width = w;
+            flp.ResumeLayout(false);
+        }
+
+        private void AddRow(FlowLayoutPanel host, string title, string desc, Control rightCtrl, bool compact = false)
+        {
+            SettingRowPanel row = new SettingRowPanel("", "", title, desc, _dpi, compact) { Width = S(680), Pal = _pal };
+            row.AttachControl(rightCtrl);
+            host.Controls.Add(row);
+        }
+
+        private void SwitchPage(string name)
+        {
+            _pagePlay.Visible = name == "Play";
+            _pageSettings.Visible = name == "Settings";
+            _pageLogs.Visible = name == "Logs";
+            _navPlay.Active = name == "Play";
+            _navSettings.Active = name == "Settings";
+            _navLogs.Active = name == "Logs";
+            _navPlay.Invalidate(); _navSettings.Invalidate(); _navLogs.Invalidate();
+            if (name == "Settings") SwitchSettingsSub("gfx");
+        }
+
+        private void SwitchSettingsSub(string sub)
+        {
+            _subGfx.Visible = sub == "gfx";
+            _subUp.Visible = sub == "up";
+            _subCtrl.Visible = sub == "ctrl";
+            _subAdv.Visible = sub == "adv";
+            _subBtnGfx.Primary = sub == "gfx";
+            _subBtnUp.Primary = sub == "up";
+            _subBtnCtrl.Primary = sub == "ctrl";
+            _subBtnAdv.Primary = sub == "adv";
+            _subBtnGfx.Invalidate(); _subBtnUp.Invalidate(); _subBtnCtrl.Invalidate(); _subBtnAdv.Invalidate();
+        }
+
+        private void ApplyTheme()
+        {
+            BackColor = _pal.Bg; ForeColor = _pal.Fg;
+            _sidebar.BackColor = _pal.BgElevated;
+            _contentHost.BackColor = _pal.Bg;
+            _pagePlay.BackColor = _pal.Bg; _pageSettings.BackColor = _pal.Bg; _pageLogs.BackColor = _pal.Bg;
+            _btnThemeToggle.Text = _pal.IsDark ? "Theme: Dark" : "Theme: Light";
+            NativeApi.SetTitleBarTheme(Handle, _pal.IsDark);
+            ApplyThemeRecursive(this);
+            _sidebar.Invalidate();
+            _brandLogoPanel.Invalidate();
+            if (_heroEmblemPanel != null) _heroEmblemPanel.Invalidate();
+        }
+
+        private void ApplyThemeRecursive(Control root)
+        {
+            foreach (Control c in root.Controls)
+            {
+                if (c is NavButton) { ((NavButton)c).Pal = _pal; c.Invalidate(); }
+                else if (c is AccentButton) { ((AccentButton)c).Pal = _pal; c.Invalidate(); }
+                else if (c is ToggleSwitch) { ((ToggleSwitch)c).Pal = _pal; c.Invalidate(); }
+                else if (c is SegmentedControl) { ((SegmentedControl)c).Pal = _pal; c.Invalidate(); }
+                else if (c is ModernDropdown) { ((ModernDropdown)c).Pal = _pal; c.Invalidate(); }
+                else if (c is CardPanel) { ((CardPanel)c).Pal = _pal; c.BackColor = _pal.BgElevated; c.Invalidate(); }
+                else if (c is SettingRowPanel) { ((SettingRowPanel)c).Pal = _pal; c.BackColor = _pal.BgElevated; c.Invalidate(); }
+                else if (c is TextBox) { c.BackColor = _pal.Surface; c.ForeColor = _pal.Fg; if (c.IsHandleCreated) NativeApi.SetDarkScrollbar(c.Handle, _pal.IsDark); }
+                else if (c is FlowLayoutPanel) { c.BackColor = (c.Parent is CardPanel) ? _pal.BgElevated : _pal.Bg; if (c.IsHandleCreated) NativeApi.SetDarkScrollbar(c.Handle, _pal.IsDark); }
+                else if (c is Label)
+                {
+                    if (c.Tag as string == "status_ok") c.ForeColor = _pal.Ok;
+                    else if (_mutedLabels.Contains((Label)c)) c.ForeColor = _pal.FgMuted;
+                    else c.ForeColor = _pal.Fg;
+                }
+                else if (c is Panel && c != _sidebar && c != _brandLogoPanel && c != _heroEmblemPanel)
+                {
+                    c.BackColor = (c.Parent == _sidebar || c.Parent is CardPanel || c.Parent is SettingRowPanel) ? _pal.BgElevated : _pal.Bg;
+                }
+                ApplyThemeRecursive(c);
+            }
+        }
+
+        private void PopulateControls()
+        {
+            _loadingUi = true;
+            try
+            {
+                string res = (_cfg.Resolution == "Auto" || string.IsNullOrEmpty(_cfg.Resolution))
+                    ? string.Format("{0}x{1}", _nativeRes.Width, _nativeRes.Height) : _cfg.Resolution;
+                _qRes.SelectedValue = res;
+                _qFps.SelectedValue = _cfg.FpsCap;
+                _qUpscaler.SelectedValue = _cfg.Upscaler == "dittosr" ? "dlss" : _cfg.Upscaler;
+                _qScale.SelectedValue = _cfg.UpscalerScale;
+                _qFg.SelectedValue = (_cfg.FrameGen == "2x" || _cfg.FrameGen == "3x") ? _cfg.FrameGen : "off";
+                _qOpt6Gb.Checked = _cfg.Optimize6GbVram;
+
+                _segUpscaler.SelectedValue = _cfg.Upscaler;
+                _ddScale.SelectedValue = _cfg.UpscalerScale;
+                _ddDlssPreset.SelectedValue = _cfg.DlssPreset;
+                _ddFgGen.SelectedValue = _cfg.FrameGen;
+                _ddFgBackend.SelectedValue = _cfg.FrameGenerator;
+                _segReflex.SelectedValue = _cfg.Reflex;
+                _ddSharpening.SelectedValue = _cfg.Sharpening;
+
+                _segPrompts.SelectedValue = _cfg.Prompts;
+                _tgDualSense.Checked = _cfg.DualSense;
+            }
+            finally { _loadingUi = false; }
+        }
+
+        private void LoadIniRows()
+        {
+            _loadingUi = true;
+            try
+            {
+                Dictionary<string, string> map = GameSettingsIni.Load(GameSettingsIni.GetPath(_larpRoot));
+                foreach (SettingRowPanel row in _iniRows)
+                {
+                    string v;
+                    row.SetValue(map.TryGetValue(row.SettingKey, out v) ? v : "default");
+                }
+                string texVal;
+                _qTex.SelectedValue = map.TryGetValue("texture_detail", out texVal) ? texVal : "full";
+            }
+            finally { _loadingUi = false; }
+        }
+
+        private void ResetAllIniDefaults()
+        {
+            var updates = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (SettingDef d in SettingsCatalog.MainGraphicsDefs.Concat(SettingsCatalog.AdvancedGraphicsDefs))
+                updates[d.Key] = "default";
+            GameSettingsIni.Save(GameSettingsIni.GetPath(_larpRoot), updates);
+            LoadIniRows();
+        }
+
+        private void RestoreIniBackup()
+        {
+            string ini = GameSettingsIni.GetPath(_larpRoot), bak = ini + ".launcher.bak";
+            if (!File.Exists(bak)) { MessageBox.Show("No backup exists yet.", "AMER", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+            File.Copy(bak, ini, true);
+            LoadIniRows();
+        }
+
+        private void RefreshReadiness()
+        {
+            var ms = NativeApi.GetMemoryStatus();
+            double freeRamGb = ms.ullAvailPhys / (1024.0 * 1024.0 * 1024.0);
+            _lblFactsBar.Text = string.Format("{0} ({1:F1} GB)  \u00B7  {2} Threads  \u00B7  {3}x{4} {5}Hz  \u00B7  {6:F1} GB RAM free",
+                _gpu.Name.Replace("NVIDIA GeForce ", ""), _gpu.VramGB, _logicalCores, _nativeRes.Width, _nativeRes.Height, _nativeHz, freeRamGb);
+
+            bool hasExe = File.Exists(Path.Combine(_larpRoot, @"bin\larp.exe"));
+            bool hasGame = !string.IsNullOrEmpty(_gameDir) && File.Exists(Path.Combine(_gameDir, "game_scarlett_master.exe"));
+            _btnMissingFix.Visible = !hasGame;
+            if (!hasExe) _lblHeroStatus.Text = "Missing bin\\larp.exe in " + _larpRoot;
+            else if (!hasGame) _lblHeroStatus.Text = "Select your GTA VI game folder to get started.";
+            else _lblHeroStatus.Text = _importedSaveNotice;
+        }
+
+        private void ApplyOptimize6GbToggle(bool enabled)
+        {
+            _loadingUi = true;
+            try
+            {
+                _cfg.Optimize6GbVram = enabled;
+                if (enabled)
+                {
+                    _cfg.Console = "series-s";
+                    _cfg.StreamBudget = "Auto";
+                }
+                if (_qOpt6Gb != null) _qOpt6Gb.Checked = enabled;
+                if (_tgOpt6Gb != null) _tgOpt6Gb.Checked = enabled;
+                if (enabled && _segConsole != null) _segConsole.SelectedValue = _cfg.Console;
+                if (enabled && _ddStreamBudget != null) _ddStreamBudget.SelectedValue = _cfg.StreamBudget;
+            }
+            finally { _loadingUi = false; }
+            SaveConfigSilent();
+        }
+
+        private void SaveConfigSilent() { try { _cfg.Save(_configPath); } catch { } }
+
+        // ====================================================================
+        // Launch Engine (Silent Universal Best Practices Under the Hood)
+        // ====================================================================
+        private void LaunchGame(bool precompile)
+        {
+            if (_activeProc != null && !_activeProc.HasExited) return;
+
+            string larpExe = Path.Combine(_larpRoot, @"bin\larp.exe");
+            if (!File.Exists(larpExe)) { MessageBox.Show("bin\\larp.exe not found in " + _larpRoot, "AMER", MessageBoxButtons.OK, MessageBoxIcon.Error); return; }
+            string gameExe = string.IsNullOrEmpty(_gameDir) ? "" : Path.Combine(_gameDir, "game_scarlett_master.exe");
+            if (!File.Exists(gameExe)) { BrowseGameFolder(); return; }
+
+            foreach (string sub in new[] { "cache", @"cache\pipelines", "data", "logs", "mods" })
+                Directory.CreateDirectory(Path.Combine(_larpRoot, sub));
+
+            // Ensure High-Perf GPU preference silently for larp.exe (no Admin needed)
+            EnsureHighPerfGpuSilent(larpExe);
+            TrimDrawnPipelines();
+
+            Dictionary<string, string> env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            List<string> args = new List<string>();
+            string res = (_cfg.Resolution == "Auto" || string.IsNullOrEmpty(_cfg.Resolution))
+                ? string.Format("{0}x{1}", _nativeRes.Width, _nativeRes.Height) : _cfg.Resolution;
+
+            env["LARP_GAME_DIR"] = _gameDir;
+            env["LARP_CACHE_DIR"] = Path.Combine(_larpRoot, "cache");
+            env["LARP_DATA_DIR"] = Path.Combine(_larpRoot, "data");
+            env["LARP_DLSS_PATH"] = Path.Combine(_larpRoot, @"bin\dlss");
+            env["LARP_FSR_PATH"] = Path.Combine(_larpRoot, @"bin\fsr");
+            string srDir = Path.Combine(_larpRoot, @"bin\shader-replace");
+            if (Directory.Exists(srDir)) env["LARP_SHADER_REPLACE"] = srDir;
+            env["LARP_RESOLUTION"] = res;
+
+            long freeGb = GetFreeDiskGb(_larpRoot);
+            int dstorageCap = freeGb >= 18 ? 12 : (freeGb >= 12 ? 4 : (freeGb >= 9 ? 3 : 0));
+            env["MIMALLOC_PURGE_DELAY"] = "10";
+            env["LARP_DSTORAGE_CACHE_GB"] = dstorageCap.ToString(CultureInfo.InvariantCulture);
+            env["LARP_DSTORAGE_WORKERS"] = Math.Max(2, Math.Min(4, _logicalCores / 3)).ToString(CultureInfo.InvariantCulture);
+            env["LARP_DSTORAGE_STAGING_MB"] = "32";
+            env["LARP_KEEP_WORLD_LOAD"] = "1";
+            env["LARP_XMA_PRIORITY"] = "0";
+            env["LARP_TITLE_WATCHDOG"] = "0";
+            env["LARP_SEND_AS_PREPARED"] = "0";
+            env["LARP_HOST_FLOAT"] = "1";
+            env["LARP_DRIVER_CACHE_QUIET"] = "1";
+            env["LARP_ASYNC_RESIDENT"] = "1";
+            if (_cfg.Optimize6GbVram)
+            {
+                env["LARP_TIER_A_TUNE"] = "1";
+                env["LARP_UI_HALF"] = "1";
+            }
+            else
+            {
+                env["LARP_UI_HALF"] = "0";
+            }
+            if (_cfg.StrictTiledAlias) env["LARP_TILED_STRICT_ALIAS"] = "1";
+            if (_cfg.HdrOutput) env["LARP_HDR"] = "1";
+            if (_cfg.Trainer) env["LARP_TRAINER"] = "1";
+
+            int af;
+            if (int.TryParse(_cfg.ForceAf, out af) && af > 0) env["LARP_FORCE_AF"] = af.ToString(CultureInfo.InvariantCulture);
+
+            env["LARP_PROMPTS"] = _cfg.Prompts;
+            if (!_cfg.DualSense) { env["LARP_DUALSENSE"] = "0"; env["LARP_DS_TRIGGERS"] = "0"; env["LARP_DS_HAPTICS"] = "0"; }
+            else { env["LARP_DS_TRIGGERS"] = "1"; env["LARP_DS_HAPTICS"] = "1"; }
+
+            env["LARP_DISPLAY_MODE"] = _cfg.DisplayMode;
+            if (_cfg.DisplayMode == "borderless") env["LARP_BORDERLESS_EXACT"] = "1";
+            env["LARP_UPSCALER"] = _cfg.Upscaler;
+            env["LARP_SHARPENING"] = _cfg.Sharpening == "off" ? "0" : _cfg.Sharpening;
+            env["LARP_REFLEX"] = _gpu.IsNvidia ? _cfg.Reflex : "off";
+            if (_cfg.Upscaler == "dlss" && _cfg.DlssPreset != "Default") env["LARP_DLSS_PRESET"] = _cfg.DlssPreset;
+            if (_cfg.Upscaler != "off") env["LARP_UPSCALER_SCALE"] = _cfg.UpscalerScale;
+
+            env["LARP_FRAME_RATE"] = _cfg.FpsCap;
+            env["LARP_FRAME_GENERATION"] = _cfg.FrameGen;
+            if (_cfg.FrameGen != "off")
+            {
+                string fgBack = _cfg.FrameGenerator != "Auto" ? _cfg.FrameGenerator : (_gpu.IsNvidia ? "mvfg" : "fsr");
+                env["LARP_FRAME_GENERATOR"] = fgBack;
+                env["LARP_PRESENT_QUEUE"] = "1";
+                if (_cfg.FrameGen != "2x") env["LARP_MFG_UNLOCKER"] = "1";
+            }
+            else { env["LARP_PRESENT_QUEUE"] = "0"; }
+
+            args.Add("run");
+            args.Add("\"" + gameExe + "\"");
+            args.Add("--console");
+            args.Add(_cfg.Console);
+            args.Add("--execute");
+
+            int streamMb;
+            if (_cfg.StreamBudget != "Auto" && int.TryParse(_cfg.StreamBudget, out streamMb) && streamMb > 0)
+            { args.Add("--stream-budget"); args.Add(streamMb.ToString(CultureInfo.InvariantCulture)); }
+
+            if (_cfg.SkipIntro) { args.Add("--"); args.Add("-skipToIIS"); }
+
+            if (precompile)
+            {
+                env["LARP_PRELOAD"] = "1";
+                env["LARP_CORES"] = "free";
+                env["LARP_PRELOAD_THREADS"] = Math.Max(4, Math.Min(16, _logicalCores - 2)).ToString(CultureInfo.InvariantCulture);
+            }
+
+            string argLine = string.Join(" ", args);
+            string logDir = Path.Combine(_larpRoot, "logs");
+            _activeLogPath = Path.Combine(logDir, "play.log");
+            _activeArchivePath = Path.Combine(logDir, string.Format("play-{0}.log", DateTime.Now.ToString("yyyyMMdd-HHmmss")));
+
+            bool useTemp60 = _cfg.Force60Hz && !precompile;
+            if (_cfg.AfterLaunch == "close" && !precompile && !useTemp60)
+            {
+                ProcessStartInfo dpsi = new ProcessStartInfo { FileName = "cmd.exe", Arguments = string.Format("/c \"\"{0}\" {1} > \"{2}\" 2>&1\"", larpExe, argLine, _activeLogPath), WorkingDirectory = _larpRoot, UseShellExecute = false, CreateNoWindow = true };
+                ScrubAndSetEnv(dpsi, env);
+                Process.Start(dpsi);
+                Application.Exit();
+                return;
+            }
+
+            _switchedTo60 = false;
+            if (useTemp60)
+            {
+                _origHz = NativeApi.GetCurrentHz();
+                if (_origHz > 65 && NativeApi.SetTempHz(60)) _switchedTo60 = true;
+            }
+
+            try
+            {
+                _txtConsole.Clear();
+                _logWriter = new StreamWriter(_activeLogPath, false, new UTF8Encoding(false)) { AutoFlush = true };
+                ProcessStartInfo psi = new ProcessStartInfo { FileName = larpExe, Arguments = argLine, WorkingDirectory = _larpRoot, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+                ScrubAndSetEnv(psi, env);
+
+                _activeKind = precompile ? "preload" : "play";
+                _activeProc = new Process { StartInfo = psi, EnableRaisingEvents = true };
+                _activeProc.OutputDataReceived += OnProcessOutput;
+                _activeProc.ErrorDataReceived += OnProcessOutput;
+                _activeProc.Exited += OnProcessExited;
+                _activeProc.Start();
+                _activeProc.BeginOutputReadLine();
+                _activeProc.BeginErrorReadLine();
+
+                SetRunningUiState(true, precompile);
+                if (_cfg.AfterLaunch == "minimize" && !precompile) { WindowState = FormWindowState.Minimized; NativeApi.TrimWorkingSet(); }
+            }
+            catch (Exception ex)
+            {
+                RestoreDisplayIfSwitched(); CloseLogWriter();
+                MessageBox.Show("Failed to launch:\n" + ex.Message, "AMER", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private static void ScrubAndSetEnv(ProcessStartInfo psi, Dictionary<string, string> env)
+        {
+            List<string> rm = new List<string>();
+            foreach (string k in psi.EnvironmentVariables.Keys)
+                if (k.StartsWith("LARP_", StringComparison.OrdinalIgnoreCase) || k.Equals("MIMALLOC_PURGE_DELAY", StringComparison.OrdinalIgnoreCase)) rm.Add(k);
+            foreach (string k in rm) psi.EnvironmentVariables.Remove(k);
+            foreach (var kv in env) psi.EnvironmentVariables[kv.Key] = kv.Value;
+        }
+
+        private static readonly Regex RxPreload = new Regex(@"(\d+)\s*/\s*(\d+)", RegexOptions.Compiled);
+
+        private void OnProcessOutput(object sender, DataReceivedEventArgs e)
+        {
+            if (e.Data == null) return;
+            string line = e.Data;
+            lock (_logLock) { if (_logWriter != null) { try { _logWriter.WriteLine(line); } catch { } } }
+            if (IsHandleCreated && !IsDisposed)
+            {
+                try
+                {
+                    BeginInvoke(new Action(() =>
+                    {
+                        if (_txtConsole.TextLength > 180000) _txtConsole.Text = _txtConsole.Text.Substring(_txtConsole.TextLength - 90000);
+                        _txtConsole.AppendText(line + Environment.NewLine);
+                        if (_activeKind == "preload")
+                        {
+                            Match m = RxPreload.Match(line);
+                            if (m.Success)
+                            {
+                                int done, total;
+                                if (int.TryParse(m.Groups[1].Value, out done) && int.TryParse(m.Groups[2].Value, out total) && total > 0)
+                                {
+                                    int pct = Math.Max(0, Math.Min(100, (int)((done * 100L) / total)));
+                                    _progPreload.Value = pct;
+                                    _lblPreloadStat.Text = string.Format("{0:N0} / {1:N0} ({2}%)", done, total, pct);
+                                }
+                            }
+                        }
+                    }));
+                }
+                catch { }
+            }
+        }
+
+        private void OnProcessExited(object sender, EventArgs e)
+        {
+            int code = -1;
+            try { if (_activeProc != null) code = _activeProc.ExitCode; } catch { }
+            CloseLogWriter();
+            try { if (File.Exists(_activeLogPath) && !string.IsNullOrEmpty(_activeArchivePath)) File.Copy(_activeLogPath, _activeArchivePath, true); } catch { }
+            RestoreDisplayIfSwitched();
+            if (IsHandleCreated && !IsDisposed)
+            {
+                try
+                {
+                    BeginInvoke(new Action(() =>
+                    {
+                        SetRunningUiState(false, false);
+                        _lblHeroStatus.Text = code == 0 ? "" : string.Format("Exited with code {0} (see Logs)", code);
+                        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+                        RefreshReadiness();
+                    }));
+                }
+                catch { }
+            }
+        }
+
+        private void SetRunningUiState(bool running, bool precompile)
+        {
+            _btnPlay.Enabled = !running;
+            _btnPreload.Enabled = !running;
+            _btnStop.Visible = running;
+            _progPreload.Visible = running && precompile;
+            _lblPreloadStat.Visible = running && precompile;
+            if (running) { _progPreload.Value = 0; _lblHeroStatus.Text = precompile ? "Compiling shaders..." : "Running..."; }
+        }
+
+        private void StopActiveProcess() { try { if (_activeProc != null && !_activeProc.HasExited) _activeProc.Kill(); } catch { } }
+        private void CloseLogWriter() { lock (_logLock) { if (_logWriter != null) { try { _logWriter.Flush(); _logWriter.Dispose(); } catch { } _logWriter = null; } } }
+        private void RestoreDisplayIfSwitched() { if (!_switchedTo60) return; _switchedTo60 = false; try { if (_origHz > 0) NativeApi.SetTempHz((uint)_origHz); else NativeApi.RestoreDefaultHz(); } catch { } }
+
+        private static void EnsureHighPerfGpuSilent(string larpExe)
+        {
+            try
+            {
+                using (RegistryKey k = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\DirectX\UserGpuPreferences"))
+                    k.SetValue(Path.GetFullPath(larpExe), "GpuPreference=2;SwapEffectUpgradeEnable=1;", RegistryValueKind.String);
+            }
+            catch { }
+        }
+
+        private void ApplyWindowsHighPerfGpuPref()
+        {
+            EnsureHighPerfGpuSilent(Path.Combine(_larpRoot, @"bin\larp.exe"));
+            MessageBox.Show("Windows High-Performance GPU preference applied for larp.exe.", "AMER", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        private void TrimDrawnPipelines()
+        {
+            string f = Path.Combine(_larpRoot, @"cache\pipelines\drawn-pipelines.txt");
+            if (!File.Exists(f)) return;
+            try
+            {
+                string[] raw = File.ReadAllLines(f, Encoding.UTF8).Select(l => l.Trim()).Where(l => l.Length > 0).ToArray();
+                if (raw.Length <= 8192) return;
+                HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+                List<string> kept = new List<string>(8192);
+                int head = Math.Min(2048, raw.Length);
+                for (int i = 0; i < head; i++) if (seen.Add(raw[i])) kept.Add(raw[i]);
+                List<string> tail = new List<string>();
+                for (int i = raw.Length - 1; i >= head && (kept.Count + tail.Count) < 8192; i--) if (seen.Add(raw[i])) tail.Add(raw[i]);
+                tail.Reverse(); kept.AddRange(tail);
+                File.WriteAllLines(f, kept, new UTF8Encoding(false));
+            }
+            catch { }
+        }
+
+        private static long GetFreeDiskGb(string path)
+        {
+            try { return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(path))).AvailableFreeSpace / (1024L * 1024L * 1024L); }
+            catch { return 0; }
+        }
+
+        private void BrowseGameFolder()
+        {
+            using (FolderBrowserDialog fbd = new FolderBrowserDialog { Description = "Select folder containing game_scarlett_master.exe" })
+            {
+                if (!string.IsNullOrEmpty(_gameDir) && Directory.Exists(_gameDir)) fbd.SelectedPath = _gameDir;
+                if (fbd.ShowDialog() == DialogResult.OK)
+                {
+                    string picked = fbd.SelectedPath.TrimEnd('\\');
+                    if (!File.Exists(Path.Combine(picked, "game_scarlett_master.exe")))
+                    { MessageBox.Show("game_scarlett_master.exe was not found in that folder.", "AMER", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+                    _gameDir = picked;
+                    if (_lblGameDirVal != null) _lblGameDirVal.Text = _gameDir;
+                    try { File.WriteAllText(Path.Combine(_larpRoot, "game-dir.txt"), _gameDir + Environment.NewLine, new UTF8Encoding(false)); } catch { }
+                    RefreshReadiness();
+                }
+            }
+        }
+
+        private static bool HasAnyFile(string dir)
+        {
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return false;
+            try { return Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories).Any(); }
+            catch { return false; }
+        }
+
+        private static void CopyDirectory(string srcDir, string dstDir)
+        {
+            Directory.CreateDirectory(dstDir);
+            foreach (string file in Directory.GetFiles(srcDir))
+                File.Copy(file, Path.Combine(dstDir, Path.GetFileName(file)), true);
+            foreach (string sub in Directory.GetDirectories(srcDir))
+                CopyDirectory(sub, Path.Combine(dstDir, Path.GetFileName(sub)));
+        }
+
+        private static string ResolveSavesFolder(string picked)
+        {
+            string[] candidates = new[]
+            {
+                Path.Combine(picked, @"data\7952987A\saves"),
+                Path.Combine(picked, @"7952987A\saves"),
+                Path.Combine(picked, "saves"),
+                picked
+            };
+            foreach (string c in candidates)
+            {
+                if (HasAnyFile(c))
+                {
+                    // Guard against accidentally picking an unrelated root folder: must look like saves folder
+                    if (c.Equals(picked, StringComparison.OrdinalIgnoreCase))
+                    {
+                        string leaf = Path.GetFileName(c.TrimEnd('\\')) ?? "";
+                        if (!leaf.Equals("saves", StringComparison.OrdinalIgnoreCase) && !Directory.Exists(Path.Combine(c, "0009000000000001")))
+                            continue;
+                    }
+                    return c;
+                }
+            }
+            return null;
+        }
+
+        private void TryAutoImportAppDataSaves()
+        {
+            try
+            {
+                string localSaves = Path.Combine(_larpRoot, @"data\7952987A\saves");
+                if (HasAnyFile(localSaves)) return;
+                string appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                if (string.IsNullOrEmpty(appData)) return;
+                string srcSaves = Path.Combine(appData, @"larp\data\7952987A\saves");
+                if (!HasAnyFile(srcSaves)) return;
+                if (string.Equals(Path.GetFullPath(srcSaves).TrimEnd('\\'), Path.GetFullPath(localSaves).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return;
+                CopyDirectory(srcSaves, localSaves);
+                _importedSaveNotice = "Existing saves imported automatically from %LOCALAPPDATA%\\larp\\data.";
+            }
+            catch { }
+        }
+
+        private void ImportSavesFromFolder()
+        {
+            using (FolderBrowserDialog fbd = new FolderBrowserDialog { Description = "Select an existing Larp, VODKA, data, or saves folder" })
+            {
+                if (fbd.ShowDialog() != DialogResult.OK) return;
+                string picked = fbd.SelectedPath.TrimEnd('\\');
+                string srcSaves = ResolveSavesFolder(picked);
+                if (string.IsNullOrEmpty(srcSaves))
+                {
+                    MessageBox.Show("No valid save files (7952987A\\saves) were found in that folder.", "AMER", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                string localSaves = Path.Combine(_larpRoot, @"data\7952987A\saves");
+                if (string.Equals(Path.GetFullPath(srcSaves).TrimEnd('\\'), Path.GetFullPath(localSaves).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                {
+                    MessageBox.Show("That is already AMER's active saves folder.", "AMER", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+                try
+                {
+                    string backupNote = "";
+                    if (HasAnyFile(localSaves))
+                    {
+                        string bak = Path.Combine(_larpRoot, @"data\7952987A\saves.before-import-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".bak");
+                        CopyDirectory(localSaves, bak);
+                        backupNote = "\nPrevious saves backed up to:\n" + bak;
+                    }
+                    CopyDirectory(srcSaves, localSaves);
+                    MessageBox.Show("Saves imported successfully from:\n" + srcSaves + backupNote, "AMER", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show("Failed to import saves:\n" + ex.Message, "AMER", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
+        }
+
+        private void OpenControlsIni()
+        {
+            string p = Path.Combine(_larpRoot, "controls.ini");
+            if (!File.Exists(p)) { string ex = Path.Combine(_larpRoot, "controls.example.ini"); if (File.Exists(ex)) File.Copy(ex, p); }
+            if (File.Exists(p)) Process.Start("notepad.exe", "\"" + p + "\"");
+        }
+
+        private static void OpenFolder(string dir) { if (!Directory.Exists(dir)) Directory.CreateDirectory(dir); Process.Start("explorer.exe", "\"" + dir + "\""); }
+    }
+}
