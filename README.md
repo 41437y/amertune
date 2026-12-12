@@ -44,7 +44,18 @@ NVIDIA note: driver **616.92** is the most stable version tested so far (**621.x
 
 ## Setup Guide
 
-### 1. Download & Extract
+### 1. Windows Pagefile Setup (16 GB RAM - Do First)
+Recommended on 16 GB RAM PCs before compiling shaders or playing, to prevent out-of-commit crashes:
+1. Press `Win + R`, type `SystemPropertiesPerformance.exe`, and press **Enter**.
+2. Open the **Advanced** tab, then click **Change...** under **Virtual memory**.
+3. Uncheck **Automatically manage paging file size for all drives**.
+4. Select an **SSD** drive with at least **35 GB** free space, choose **Custom size**, and set:
+   - **Initial size (MB):** `16384` (or `24576` if space allows)
+   - **Maximum size (MB):** `32768`
+   *(Alternatively, select **System managed size** on your SSD.)*
+5. Click **Set**, then **OK**, and restart Windows so the new commit limit takes effect.
+
+### 2. Download & Extract
 1. Download the latest `AMER-*-Win64.zip` from [Releases](https://github.com/MorizBrasco/amer/releases) and verify it against `SHA256SUMS.txt`:
    ```powershell
    Get-FileHash -Algorithm SHA256 .\AMER-*-Win64.zip
@@ -52,14 +63,14 @@ NVIDIA note: driver **616.92** is the most stable version tested so far (**621.x
 2. Extract to an SSD folder (e.g. `D:\AMER`).
 3. **DLSS / FSR:** NVIDIA DLSS and AMD FSR DLLs are not bundled. If you use them, copy `bin\dlss\` and `bin\fsr\` from an official Larp install into `bin\`.
 
-### 2. First Launch
+### 3. First Launch
 1. Run **`AmerLauncher.exe`** (~145 KB, `.NET 4.8` native, ~24 MB RAM, 0 MB VRAM).
    Because it is unsigned, Windows SmartScreen may ask first. Click **More info -> Run anyway**, or compile it yourself from `launcher/`.
 2. Click **Select Game Folder** and choose the folder containing `game_scarlett_master.exe`.
 3. Adjust **Quick Settings** on the **Play** tab (everything auto-saves).
 4. **Existing saves:** AMER never overwrites saves. Existing saves in `.\data\` or `%LOCALAPPDATA%\larp\data\` are detected and carried over automatically (original files stay untouched). For saves in another custom folder, use **Settings -> Advanced -> Import Saves...**.
 
-### 3. Recommended Settings
+### 4. Recommended Settings
 
 | Setting | 6 GB GPU | 8 GB+ GPU |
 | :--- | :--- | :--- |
@@ -74,24 +85,13 @@ NVIDIA note: driver **616.92** is the most stable version tested so far (**621.x
 - **`6 GB VRAM Optimization`:** turns on Tier-A heap tuning (`LARP_TIER_A_TUNE=1`), 4K-to-1080p UI target scaling (`LARP_UI_HALF=1`, saves ~420 MB VRAM with 0% visual loss), async residency, `series-s`, and `Auto` stream budget.
 - **`default` in Settings:** leaves the key out of `settings.ini` so the console profile's stock value is used. Any changed option gets a red dot and a `settings.ini.launcher.bak` backup is saved automatically.
 
-### 4. Compile Shaders & Play
+### 5. Compile Shaders & Play
 1. On first setup (or after a compiler update), click **`Compile Shaders`** once and wait for it to finish. You do not need to run it again for the same build.
 2. Click **`PLAY`**.
 
-### 5. Controller & Controls
+### 6. Controller & Controls
 - Gamepads work out of the box via `bin\SDL3.dll`. Change button icons in **Settings -> Controls -> Button Prompts**.
 - Click **Edit controls.ini** in **Settings -> Controls** to remap keyboard/mouse. Press **F10** in-game for the overlay menu.
-
-### 6. Windows Pagefile Setup (16 GB RAM)
-Recommended on 16 GB RAM PCs to prevent out-of-commit crashes during shader compilation and dense city streaming:
-1. Press `Win + R`, type `SystemPropertiesPerformance.exe`, and press **Enter**.
-2. Open the **Advanced** tab, then click **Change...** under **Virtual memory**.
-3. Uncheck **Automatically manage paging file size for all drives**.
-4. Select an **SSD** drive with at least **35 GB** free space, choose **Custom size**, and set:
-   - **Initial size (MB):** `16384` (or `24576` if space allows)
-   - **Maximum size (MB):** `32768`
-   *(Alternatively, select **System managed size** on your SSD.)*
-5. Click **Set**, then **OK**, and restart Windows so the new commit limit takes effect.
 
 ## Troubleshooting
 
@@ -118,7 +118,18 @@ Catatan NVIDIA: driver **616.92** paling stabil sejauh ini (**621.x** masih seri
 
 ## Tutorial Instalasi & Pemakaian
 
-### 1. Download & Ekstrak
+### 1. Atur Pagefile Windows (RAM 16 GB - Lakukan Pertama)
+Sangat disarankan untuk PC/laptop RAM 16 GB sebelum compile shader atau main, supaya tidak crash kehabisan commit memory:
+1. Tekan `Win + R`, ketik `SystemPropertiesPerformance.exe`, lalu tekan **Enter**.
+2. Buka tab **Advanced**, lalu klik **Change...** di bagian **Virtual memory**.
+3. Hilangkan centang **Automatically manage paging file size for all drives**.
+4. Pilih drive **SSD** yang masih punya ruang kosong minimal **35 GB**, pilih **Custom size**, lalu isi:
+   - **Initial size (MB):** `16384` (atau `24576` jika SSD masih lega)
+   - **Maximum size (MB):** `32768`
+   *(Atau pilih **System managed size** pada drive SSD tersebut.)*
+5. Klik **Set**, klik **OK**, lalu restart Windows agar ukuran pagefile baru aktif.
+
+### 2. Download & Ekstrak
 1. Download `AMER-*-Win64.zip` terbaru di [Releases](https://github.com/MorizBrasco/amer/releases) dan cek hash-nya terhadap `SHA256SUMS.txt`:
    ```powershell
    Get-FileHash -Algorithm SHA256 .\AMER-*-Win64.zip
@@ -126,14 +137,14 @@ Catatan NVIDIA: driver **616.92** paling stabil sejauh ini (**621.x** masih seri
 2. Ekstrak ke folder di SSD (misal `D:\AMER`).
 3. **DLSS / FSR:** DLL resmi NVIDIA DLSS dan AMD FSR tidak ikut dibundel. Kalau mau pakai DLSS/FSR, salin folder `bin\dlss\` dan `bin\fsr\` dari Larp resmi ke folder `bin\`.
 
-### 2. Jalankan Pertama Kali
+### 3. Jalankan Pertama Kali
 1. Buka **`AmerLauncher.exe`** (~145 KB, native `.NET 4.8`, ~24 MB RAM, 0 MB VRAM).
    Kalau Windows SmartScreen muncul karena file belum di-sign, klik **More info -> Run anyway**, atau compile sendiri dari `launcher/`.
 2. Klik **Select Game Folder**, lalu pilih folder yang berisi `game_scarlett_master.exe`.
 3. Atur **Quick Settings** di tab **Play** (semua langsung tersimpan otomatis).
 4. **Lanjut save-an lama:** AMER tidak menimpa save game. Save lama di `.\data\` maupun `%LOCALAPPDATA%\larp\data\` otomatis terdeteksi dan dilanjutkan (file asli tetap utuh). Jika save ada di folder lain, gunakan **Settings -> Advanced -> Import Saves...**.
 
-### 3. Rekomendasi Setting
+### 4. Rekomendasi Setting
 
 | Setting | GPU 6 GB | GPU 8 GB+ |
 | :--- | :--- | :--- |
@@ -148,24 +159,13 @@ Catatan NVIDIA: driver **616.92** paling stabil sejauh ini (**621.x** masih seri
 - **`6 GB VRAM Optimization`:** mengaktifkan tuning heap Tier-A (`LARP_TIER_A_TUNE=1`), target UI 4K ke 1080p (`LARP_UI_HALF=1`, hemat ~420 MB VRAM tanpa nurunin grafis game), async residency, `series-s`, dan Stream Budget `Auto`.
 - **`default` di Settings:** menghapus baris itu dari `settings.ini` supaya ikut bawaan asli profil konsol (`series-s` / `series-x`). Setting yang diubah ditandai titik merah dan backup `settings.ini.launcher.bak` dibuat otomatis.
 
-### 4. Compile Shaders & Main
+### 5. Compile Shaders & Main
 1. Saat pertama kali pasang (atau setelah update compiler), klik **`Compile Shaders`** sekali saja dan tunggu sampai selesai. Tidak perlu diulang lagi di build yang sama.
 2. Setelah beres, klik **`PLAY`**.
 
-### 5. Stik & Keyboard
+### 6. Stik & Keyboard
 - Stik langsung jalan lewat `bin\SDL3.dll`. Ikon tombol bisa diganti di **Settings -> Controls -> Button Prompts**.
 - Untuk ubah tombol keyboard/mouse, klik **Edit controls.ini** di **Settings -> Controls**. Tekan **F10** di dalam game untuk buka menu overlay.
-
-### 6. Atur Pagefile Windows (RAM 16 GB)
-Sangat disarankan untuk PC/laptop dengan RAM 16 GB supaya tidak crash kehabisan commit memory saat compile shader atau streaming kota padat:
-1. Tekan `Win + R`, ketik `SystemPropertiesPerformance.exe`, lalu tekan **Enter**.
-2. Buka tab **Advanced**, lalu klik **Change...** di bagian **Virtual memory**.
-3. Hilangkan centang **Automatically manage paging file size for all drives**.
-4. Pilih drive **SSD** yang masih punya ruang kosong minimal **35 GB**, pilih **Custom size**, lalu isi:
-   - **Initial size (MB):** `16384` (atau `24576` jika SSD masih lega)
-   - **Maximum size (MB):** `32768`
-   *(Atau pilih **System managed size** pada drive SSD tersebut.)*
-5. Klik **Set**, klik **OK**, lalu restart Windows agar ukuran pagefile baru aktif.
 
 ## Troubleshooting
 
