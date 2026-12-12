@@ -191,6 +191,14 @@ namespace AmerLauncher
             public ulong VramBytes = 0;
             public double VramGB { get { return VramBytes / (1024.0 * 1024.0 * 1024.0); } }
             public bool IsNvidia { get { return VendorId == 0x10DE; } }
+            public bool IsNvidiaAdaOrNewer
+            {
+                get
+                {
+                    if (!IsNvidia || string.IsNullOrEmpty(Name)) return false;
+                    return Regex.IsMatch(Name, @"\bRTX\s*(?:40|50|60)\d{2}\b|\bAda\b|\bBlackwell\b", RegexOptions.IgnoreCase);
+                }
+            }
             public bool IsLowVram { get { return VramBytes > 0 && VramBytes <= 6800UL * 1024UL * 1024UL; } }
         }
 
@@ -470,7 +478,10 @@ namespace AmerLauncher
             c.Resolution = string.Format("{0}x{1}", nativeRes.Width, nativeRes.Height);
             if (gpu.IsNvidia)
             {
-                c.Upscaler = "dlss"; c.DlssPreset = "M"; c.Reflex = "Auto"; c.FrameGenerator = "Auto";
+                c.Upscaler = "dlss";
+                c.DlssPreset = gpu.IsNvidiaAdaOrNewer ? "M" : "E";
+                c.Reflex = "Auto";
+                c.FrameGenerator = "Auto";
             }
             else
             {
@@ -1649,9 +1660,9 @@ namespace AmerLauncher
 
             AddRow(flp, "Upscaler", "NVIDIA DLSS, AMD/Universal FSR, DittoSR, or Off.", _segUpscaler);
             AddRow(flp, "Render Scale", "0.50 Performance, 0.58 Balanced, 0.667 Quality, 1.00 Native.", _ddScale);
-            AddRow(flp, "DLSS Preset", "DLSS model preset (NVIDIA RTX only).", _ddDlssPreset);
+            AddRow(flp, "DLSS Preset", "DLSS model preset (M for RTX 40/50, E recommended on RTX 20/30).", _ddDlssPreset);
             AddRow(flp, "Frame Generation", "Generate interpolated frames between rendered frames.", _ddFgGen);
-            AddRow(flp, "Frame Generator", "Auto picks the best backend for your GPU.", _ddFgBackend);
+            AddRow(flp, "Frame Generator", "Auto uses DLSS on RTX 40/50, FSR on RTX 20/30 & AMD/Intel.", _ddFgBackend);
             AddRow(flp, "NVIDIA Reflex", "Auto = ON with Frame Gen, OFF in Native (avoids frametime jitter).", _segReflex);
             AddRow(flp, "Sharpening", "Post-upscale sharpening strength.", _ddSharpening);
             AddRow(flp, "Upscaler DLLs", "Download official SHA-256 verified NVIDIA DLSS & AMD FSR DLLs.", rtBox);
@@ -1788,6 +1799,9 @@ namespace AmerLauncher
             AccentButton bImportSaves = new AccentButton("Import Saves...") { Size = Z(146, 30) };
             bImportSaves.Click += (s, e) => ImportSavesFromFolder();
 
+            AccentButton bClearCache = new AccentButton("Clear Shader Cache") { Size = Z(146, 30) };
+            bClearCache.Click += (s, e) => ClearCompiledShaderCache();
+
             Panel updateBox = new Panel { Size = Z(290, 30), BackColor = Color.Transparent };
             _lblAdvUpdateVal = new Label { Text = _pendingUpdate != null ? ("New: " + _pendingUpdate.TagName) : ("v" + AppVersion), Location = P(0, 6), Size = Z(134, 20), AutoEllipsis = true, TextAlign = ContentAlignment.MiddleRight, Font = new Font("Segoe UI", 8.2f) };
             _mutedLabels.Add(_lblAdvUpdateVal);
@@ -1801,6 +1815,7 @@ namespace AmerLauncher
             AddAdvGameRow("Display Mode", "Borderless, fullscreen, or windowed.", _segDisplayMode);
             AddAdvGameRow("Game Directory", "Folder containing game_scarlett_master.exe.", folderBox);
             AddAdvGameRow("Import Saves", "Copy saves from another Larp / VODKA folder (auto-backups current saves).", bImportSaves);
+            AddAdvGameRow("Shader Cache", "Delete old compiled shaders & driver PSO blobs (keeps saves, settings & DirectStorage).", bClearCache);
             AddAdvGameRow("Skip Intro Video", "Boot straight to the title screen.", _tgSkipIntro);
             AddAdvGameRow("Anisotropic Filtering", "Texture sharpness at oblique angles (0 = default).", _segForceAf);
             AddAdvGameRow("HDR Output", "Enable HDR10 on HDR displays.", _tgHdr);
@@ -2135,7 +2150,12 @@ namespace AmerLauncher
         {
             if (_cfg.FrameGen == "off") return "off";
             if (!string.Equals(_cfg.FrameGenerator, "Auto", StringComparison.OrdinalIgnoreCase)) return _cfg.FrameGenerator;
-            return _gpu.IsNvidia ? (_cfg.FrameGen == "2x" ? "dlss" : "mvfg") : "fsr";
+            if (_gpu.IsNvidia)
+            {
+                if (_cfg.FrameGen == "2x") return _gpu.IsNvidiaAdaOrNewer ? "dlss" : "fsr";
+                return "mvfg";
+            }
+            return "fsr";
         }
 
         private void RefreshReadiness()
@@ -2284,6 +2304,7 @@ namespace AmerLauncher
             // Ensure High-Perf GPU preference silently for larp.exe (no Admin needed)
             EnsureHighPerfGpuSilent(larpExe);
             TrimDrawnPipelines();
+            InvalidateWarmManifestIfShaderReplaceChanged();
 
             Dictionary<string, string> env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             List<string> args = new List<string>();
@@ -2351,9 +2372,7 @@ namespace AmerLauncher
             env["LARP_FRAME_GENERATION"] = _cfg.FrameGen;
             if (_cfg.FrameGen != "off")
             {
-                string fgBack = _cfg.FrameGenerator != "Auto"
-                    ? _cfg.FrameGenerator
-                    : (_gpu.IsNvidia ? (_cfg.FrameGen == "2x" ? "dlss" : "mvfg") : "fsr");
+                string fgBack = EffectiveFgBackend();
                 env["LARP_FRAME_GENERATOR"] = fgBack;
                 env["LARP_PRESENT_QUEUE"] = "1";
                 if (_cfg.FrameGen != "2x") env["LARP_MFG_UNLOCKER"] = "1";
@@ -2639,6 +2658,116 @@ namespace AmerLauncher
                 File.WriteAllLines(f, kept, new UTF8Encoding(false));
             }
             catch { }
+        }
+
+        private string ComputeShaderReplaceStamp()
+        {
+            string srDir = Path.Combine(_larpRoot, @"bin\shader-replace");
+            if (!Directory.Exists(srDir)) return "none";
+            try
+            {
+                string[] files = Directory.GetFiles(srDir, "*.dxil");
+                Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+                StringBuilder sb = new StringBuilder();
+                foreach (string f in files)
+                {
+                    FileInfo fi = new FileInfo(f);
+                    sb.Append(fi.Name).Append('|').Append(fi.Length).Append('|').Append(fi.LastWriteTimeUtc.Ticks).Append(';');
+                }
+                using (SHA256 sha = SHA256.Create())
+                {
+                    byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(sb.ToString()));
+                    return files.Length.ToString(CultureInfo.InvariantCulture) + ":" + BitConverter.ToString(hash).Replace("-", "");
+                }
+            }
+            catch { return "err"; }
+        }
+
+        private void InvalidateWarmManifestIfShaderReplaceChanged()
+        {
+            string cacheDir = Path.Combine(_larpRoot, "cache");
+            string stampPath = Path.Combine(cacheDir, "shader-replace.stamp");
+            string current = ComputeShaderReplaceStamp();
+            try
+            {
+                if (!File.Exists(stampPath))
+                {
+                    File.WriteAllText(stampPath, current, new UTF8Encoding(false));
+                    return;
+                }
+                string prev = File.ReadAllText(stampPath, Encoding.UTF8).Trim();
+                if (!string.Equals(prev, current, StringComparison.Ordinal))
+                {
+                    AppUpdater.DeleteWarmManifests(_larpRoot);
+                    File.WriteAllText(stampPath, current, new UTF8Encoding(false));
+                }
+            }
+            catch { }
+        }
+
+        private static long DeleteDirSafe(string dir)
+        {
+            if (!Directory.Exists(dir)) return 0;
+            long freed = 0;
+            try
+            {
+                foreach (string f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories))
+                {
+                    try { freed += new FileInfo(f).Length; } catch { }
+                }
+                Directory.Delete(dir, true);
+            }
+            catch { }
+            return freed;
+        }
+
+        private void ClearCompiledShaderCache()
+        {
+            if ((_activeProc != null && !_activeProc.HasExited) || Process.GetProcessesByName("larp").Length > 0)
+            {
+                MessageBox.Show("Please close the game before clearing the shader cache.", "AMER", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            DialogResult dr = MessageBox.Show(
+                "Clear compiled shader cache & driver pipeline blobs?\n\n" +
+                "Deletes: cache\\shaders\\ and blobs-windows-* (warm-manifest).\n" +
+                "Preserves: saves (data\\), settings.ini, DirectStorage cache, and pipeline list.\n\n" +
+                "Run 'Compile Shaders' once after clearing for smooth gameplay.",
+                "AMER — Clear Shader Cache",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question);
+            if (dr != DialogResult.Yes) return;
+
+            long freedBytes = 0;
+            string cacheDir = Path.Combine(_larpRoot, "cache");
+            string shadersDir = Path.Combine(cacheDir, "shaders");
+            freedBytes += DeleteDirSafe(shadersDir);
+            Directory.CreateDirectory(shadersDir);
+
+            foreach (string parent in new[] { cacheDir, Path.Combine(cacheDir, "pipelines") })
+            {
+                if (!Directory.Exists(parent)) continue;
+                try
+                {
+                    foreach (string blobDir in Directory.GetDirectories(parent, "blobs-windows-*"))
+                        freedBytes += DeleteDirSafe(blobDir);
+                }
+                catch { }
+            }
+            try
+            {
+                string stampPath = Path.Combine(cacheDir, "shader-replace.stamp");
+                if (File.Exists(stampPath)) File.Delete(stampPath);
+            }
+            catch { }
+
+            double mb = freedBytes / (1024.0 * 1024.0);
+            string sizeStr = mb >= 1024.0 ? string.Format("{0:F2} GB", mb / 1024.0) : string.Format("{0:F1} MB", mb);
+            MessageBox.Show(
+                string.Format("Cleared {0} of compiled shader & pipeline cache.\nClick 'Compile Shaders' before pressing PLAY.", sizeStr),
+                "AMER",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
         }
 
         private static long GetFreeDiskGb(string path)
@@ -3547,6 +3676,31 @@ namespace AmerLauncher
             }
 
             CopyFilteredFiles(bundleRoot, bundleRoot, larpRoot);
+            DeleteWarmManifests(larpRoot);
+            try
+            {
+                string stampPath = Path.Combine(larpRoot, @"cache\shader-replace.stamp");
+                if (File.Exists(stampPath)) File.Delete(stampPath);
+            }
+            catch { }
+        }
+
+        public static void DeleteWarmManifests(string larpRoot)
+        {
+            string cacheDir = Path.Combine(larpRoot, "cache");
+            foreach (string parent in new[] { cacheDir, Path.Combine(cacheDir, "pipelines") })
+            {
+                if (!Directory.Exists(parent)) continue;
+                try
+                {
+                    foreach (string blobDir in Directory.GetDirectories(parent, "blobs-windows-*"))
+                    {
+                        string mf = Path.Combine(blobDir, "warm-manifest-v1.bin");
+                        if (File.Exists(mf)) { try { File.Delete(mf); } catch { } }
+                    }
+                }
+                catch { }
+            }
         }
 
         private static void CopyFilteredFiles(string root, string currentDir, string larpRoot)
