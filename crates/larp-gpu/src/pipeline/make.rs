@@ -2028,8 +2028,21 @@ fn start(p: &Arc<Pending>, priority: u8) {
 }
 
 fn next(worker: usize) -> Arc<Pending> {
-    let mut queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
     loop {
+        if worker >= THROTTLED_WORKERS && commit_headroom_throttled() {
+            // Wake unthrottled workers (`0..THROTTLED_WORKERS`) before sleeping
+            // so a draw-requested pipeline is never stranded in `QUEUE`.
+            AVAILABLE.notify_all();
+            wait_for_commit_headroom(worker);
+            continue;
+        }
+        let mut queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+        if worker >= THROTTLED_WORKERS && commit_headroom_throttled() {
+            drop(queue);
+            AVAILABLE.notify_all();
+            wait_for_commit_headroom(worker);
+            continue;
+        }
         if let Some(p) = queue.pop(worker) {
             return p;
         }
@@ -2109,8 +2122,9 @@ fn default_workers_for(logical: usize, ram_gib: Option<u64>) -> usize {
 
 /// The most workers a PC's memory lets compile at once.
 fn memory_cap(ram_gib: Option<u64>) -> usize {
-    // (A PC sold with n GiB reports a little under it: 31 for 32.)
+    // (A PC sold with n GiB reports a little under it: 11 for 12, 15 for 16, 31 for 32.)
     match ram_gib {
+        Some(gb) if gb <= 12 => 3,
         Some(gb) if gb <= 16 => 4,
         Some(gb) if gb <= 24 => 6,
         Some(gb) if gb <= 32 => 12,
@@ -2166,26 +2180,26 @@ fn effective_compile_slots(max_threads: usize, commit_headroom: Option<u64>) -> 
     }
 }
 
-fn wait_for_commit_headroom(worker: usize) {
+static COMMIT_THROTTLED: AtomicBool = AtomicBool::new(false);
+
+fn commit_headroom_throttled() -> bool {
     const SAMPLE_STRIDE: u64 = 16;
     static CALLS: AtomicU64 = AtomicU64::new(0);
-    static THROTTLED: AtomicBool = AtomicBool::new(false);
     static WARNED: AtomicBool = AtomicBool::new(false);
 
-    if worker < THROTTLED_WORKERS {
-        return;
+    if COMMIT_THROTTLED.load(Ordering::Relaxed) {
+        return true;
     }
-    let already = THROTTLED.load(Ordering::Relaxed);
-    if !already && !CALLS.fetch_add(1, Ordering::Relaxed).is_multiple_of(SAMPLE_STRIDE) {
-        return;
+    if !CALLS.fetch_add(1, Ordering::Relaxed).is_multiple_of(SAMPLE_STRIDE) {
+        return false;
     }
-    let Some(mut avail) = crate::host::available_commit_headroom() else {
-        return;
+    let Some(avail) = crate::host::available_commit_headroom() else {
+        return false;
     };
-    if !already && avail >= COMMIT_LOW_BYTES {
-        return;
+    if avail >= COMMIT_LOW_BYTES {
+        return false;
     }
-    THROTTLED.store(true, Ordering::Relaxed);
+    COMMIT_THROTTLED.store(true, Ordering::Relaxed);
     if !WARNED.swap(true, Ordering::Relaxed) {
         tracing::warn!(
             avail_mb = avail >> 20,
@@ -2194,14 +2208,20 @@ fn wait_for_commit_headroom(worker: usize) {
             "pipelines: Windows commit headroom low during compile, throttling extra workers until recovery"
         );
     }
-    while avail < COMMIT_RESUME_BYTES {
-        std::thread::sleep(Duration::from_millis(250));
-        let Some(now) = crate::host::available_commit_headroom() else {
-            break;
-        };
-        avail = now;
+    true
+}
+
+fn wait_for_commit_headroom(worker: usize) {
+    if worker < THROTTLED_WORKERS || !commit_headroom_throttled() {
+        return;
     }
-    THROTTLED.store(false, Ordering::Relaxed);
+    while let Some(avail) = crate::host::available_commit_headroom() {
+        if avail >= COMMIT_RESUME_BYTES {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    COMMIT_THROTTLED.store(false, Ordering::Relaxed);
 }
 
 /// Starts the workers ([`worker_count`]) on first use.
@@ -2252,7 +2272,8 @@ fn workers() -> bool {
                         raised = set_own_priority(lock, mark, raised, want, |normal| {
                             set_own_thread_priority(normal);
                         });
-                        wait_for_commit_headroom(i);
+                        // Never throttle *after* popping `p` from `QUEUE` (`next(i)` checks
+                        // commit headroom before popping so draw-needed pipelines are not held).
                         let began = Instant::now();
                         BUSY.fetch_add(1, Ordering::Relaxed);
                         {
@@ -2822,6 +2843,7 @@ mod tests {
         assert_eq!(default_workers_for(12, Some(32)), 9);
         assert_eq!(default_workers_for(24, Some(31)), 12);
         assert_eq!(default_workers_for(12, Some(15)), 4);
+        assert_eq!(default_workers_for(12, Some(11)), 3);
         assert_eq!(default_workers_for(12, Some(23)), 6);
         assert_eq!(default_workers_for(12, Some(63)), 9);
         assert_eq!(default_workers_for(12, None), 8);
