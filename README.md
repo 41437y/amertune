@@ -98,6 +98,7 @@ Recommended on 16 GB RAM PCs before compiling shaders or playing, to prevent out
 
 - **FPS drops to ~15 FPS on 6 GB GPUs:** VRAM spilled into system RAM over PCIe. Keep **6 GB VRAM Optimization ON**, **Frame Generation OFF**, and **Console Profile** on `series-s`.
 - **Optimus laptop using iGPU:** open **Settings -> Advanced** and click **Set High-Perf GPU** (no admin required).
+- **NVIDIA `0x887A0005` Device Lost crash:** click **Fix Shader Heap** on the **Play** tab (or **Settings -> Advanced -> Set Shader Heap**) to raise `larp.exe`'s NVIDIA Shader Heap from 512 MiB to `1024 MiB` (6 GB) / `2048 MiB` (8 GB+).
 - **Crash or bad `settings.ini` tweak:** check the **Logs** tab (`logs\play.log`), or click **Restore Backup** in **Settings -> Advanced**.
 - **Uneven 30/60 FPS pacing on 144 Hz laptops:** enable **Temporary 60 Hz** in **Settings -> Advanced** (auto-restores 144 Hz on exit).
 
@@ -173,6 +174,7 @@ Sangat disarankan untuk PC/laptop RAM 16 GB sebelum compile shader atau main, su
 
 - **FPS anjlok ke ~15 FPS di GPU 6 GB:** VRAM meluber ke RAM lewat PCIe. Pastikan **6 GB VRAM Optimization ON**, **Frame Generation OFF**, dan **Console Profile** di `series-s`.
 - **Laptop Optimus jalan di iGPU Intel/AMD:** buka **Settings -> Advanced** -> klik **Set High-Perf GPU** (tanpa perlu Admin).
+- **Crash NVIDIA `0x887A0005` (Device Lost):** klik **Fix Shader Heap** di tab **Play** (atau **Settings -> Advanced -> Set Shader Heap**) untuk menaikkan Shader Heap `larp.exe` dari 512 MiB menjadi `1024 MiB` (6 GB) / `2048 MiB` (8 GB+).
 - **Crash atau salah ubah `settings.ini`:** cek tab **Logs** (`logs\play.log`), atau klik **Restore Backup** di **Settings -> Advanced**.
 - **30/60 FPS terasa kurang rata di layar 144 Hz:** aktifkan **Temporary 60 Hz** di **Settings -> Advanced** (otomatis balik ke 144 Hz saat keluar game).
 

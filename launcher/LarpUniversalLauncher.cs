@@ -1262,6 +1262,7 @@ namespace AmerLauncher
         private string _activeKind = "";
         private bool _downloadingRuntimes = false;
         private string _missingAction = "";
+        private int? _nvShaderHeapMb = null;
         private bool _switchedTo60 = false;
         private int _origHz = 0;
         private StreamWriter _logWriter;
@@ -1312,7 +1313,8 @@ namespace AmerLauncher
         private SegmentedControl _segConsole, _segDisplayMode, _segForceAf, _segAfterLaunch;
         private ModernDropdown _ddStreamBudget;
         private ToggleSwitch _tgOpt6Gb, _tgSkipIntro, _tgHdr, _tgForce60, _tgTrainer, _tgStrictAlias;
-        private Label _lblGameDirVal;
+        private Label _lblGameDirVal, _lblNvHeapVal;
+        private AccentButton _btnNvHeap;
 
         // Logs
         private TextBox _txtConsole;
@@ -1351,7 +1353,7 @@ namespace AmerLauncher
             ApplyTheme();
             SwitchPage("Play");
 
-            Shown += (s, e) => { _btnPlay.Focus(); };
+            Shown += (s, e) => { _btnPlay.Focus(); StartNvHeapCheckAsync(); };
             FormClosing += (s, e) => { RestoreDisplayIfSwitched(); CloseLogWriter(); };
         }
 
@@ -1763,6 +1765,13 @@ namespace AmerLauncher
             AccentButton bGpuPref = new AccentButton("Set High-Perf GPU") { Size = Z(146, 30) };
             bGpuPref.Click += (s, e) => ApplyWindowsHighPerfGpuPref();
 
+            Panel nvHeapBox = new Panel { Size = Z(290, 30), BackColor = Color.Transparent };
+            _lblNvHeapVal = new Label { Text = "Checking...", Location = P(0, 6), Size = Z(134, 20), AutoEllipsis = true, TextAlign = ContentAlignment.MiddleRight, Font = new Font("Segoe UI", 8.2f) };
+            _mutedLabels.Add(_lblNvHeapVal);
+            _btnNvHeap = new AccentButton("Set Shader Heap") { Location = P(142, 0), Size = Z(148, 30) };
+            _btnNvHeap.Click += (s, e) => ApplyNvShaderHeap();
+            nvHeapBox.Controls.AddRange(new Control[] { _lblNvHeapVal, _btnNvHeap });
+
             AccentButton bImportSaves = new AccentButton("Import Saves...") { Size = Z(146, 30) };
             bImportSaves.Click += (s, e) => ImportSavesFromFolder();
 
@@ -1780,6 +1789,7 @@ namespace AmerLauncher
             AddAdvGameRow("Stream Budget (MB)", "Streaming memory limit (Auto adapts dynamically).", _ddStreamBudget);
             AddAdvGameRow("Water Halo Alias Fix", "Strict tiled memory aliasing for beach/water artifacts (uses more VRAM).", _tgStrictAlias);
             AddAdvGameRow("Windows GPU Preference", "Force Windows to use your discrete GPU for larp.exe.", bGpuPref);
+            if (_gpu.IsNvidia) AddAdvGameRow("NVIDIA Shader Heap", "Raise driver shader heap (1024/2048 MiB) to prevent 0x887A0005 crashes (Admin UAC).", nvHeapBox);
 
             EventHandler sync = (s, e) =>
             {
@@ -2127,6 +2137,13 @@ namespace AmerLauncher
                     hasDlss ? (hasDlssFg ? "OK" : "No FG") : "Missing",
                     hasFsr ? "OK" : "Missing");
             }
+            if (_lblNvHeapVal != null)
+            {
+                _lblNvHeapVal.Text = !_gpu.IsNvidia ? "N/A"
+                    : (_nvShaderHeapMb.HasValue
+                        ? (_nvShaderHeapMb.Value >= 1024 ? _nvShaderHeapMb.Value + " MiB (OK)" : _nvShaderHeapMb.Value + " MiB (Default)")
+                        : "Checking...");
+            }
 
             string fgBack = EffectiveFgBackend();
             _missingAction = "";
@@ -2136,6 +2153,7 @@ namespace AmerLauncher
             else if (fgBack == "dlss" && !hasDlssFg) { _missingAction = "dlss_fg"; _btnMissingFix.Text = "Download DLSS FG"; }
             else if (fgBack == "mvfg" && (!hasDlssFg || !hasStreamline)) { _missingAction = "dlss_fg"; _btnMissingFix.Text = "Download Streamline"; }
             else if (fgBack == "fsr" && !hasFsr) { _missingAction = "fsr"; _btnMissingFix.Text = "Download FSR"; }
+            else if (_gpu.IsNvidia && _nvShaderHeapMb.HasValue && _nvShaderHeapMb.Value < 1024) { _missingAction = "nv_heap"; _btnMissingFix.Text = "Fix Shader Heap"; }
 
             bool busy = _downloadingRuntimes || (_activeProc != null && !_activeProc.HasExited);
             _btnMissingFix.Visible = !busy && !string.IsNullOrEmpty(_missingAction);
@@ -2146,6 +2164,7 @@ namespace AmerLauncher
             else if (_missingAction == "dlss") _lblHeroStatus.Text = "Missing bin\\dlss\\nvngx_dlss.dll — click Download DLSS.";
             else if (_missingAction == "fsr") _lblHeroStatus.Text = "Missing bin\\fsr\\ DLLs — click Download FSR.";
             else if (_missingAction == "dlss_fg") _lblHeroStatus.Text = "Missing Frame Gen DLLs in bin\\ — click " + _btnMissingFix.Text + ".";
+            else if (_missingAction == "nv_heap") _lblHeroStatus.Text = "NVIDIA Shader Heap is 512 MiB (can cause 0x887A0005 crash) — click Fix Shader Heap.";
             else _lblHeroStatus.Text = _importedSaveNotice;
         }
 
@@ -2155,6 +2174,7 @@ namespace AmerLauncher
             if (_missingAction == "dlss") { PromptAndDownloadDlss(); return; }
             if (_missingAction == "dlss_fg") { StartRuntimeDownload(!HasDlssCore(), true, false); return; }
             if (_missingAction == "fsr") { StartRuntimeDownload(false, false, true); return; }
+            if (_missingAction == "nv_heap") { ApplyNvShaderHeap(); return; }
         }
 
         private void PromptAndDownloadDlss()
@@ -2222,6 +2242,18 @@ namespace AmerLauncher
                     MessageBoxIcon.Warning);
                 if (dr == DialogResult.Cancel) return;
                 if (dr == DialogResult.Yes) { HandleMissingFixClick(); return; }
+            }
+            else if (!precompile && _missingAction == "nv_heap")
+            {
+                DialogResult dr = MessageBox.Show(
+                    "NVIDIA Shader Heap is at the 512 MiB driver default, which can cause 0x887A0005 Device Lost crashes.\n" +
+                    "Raise it for larp.exe now (1 Admin UAC prompt)?\n\n" +
+                    "Yes = Fix now\nNo = Launch anyway",
+                    "AMER — NVIDIA Shader Heap",
+                    MessageBoxButtons.YesNoCancel,
+                    MessageBoxIcon.Warning);
+                if (dr == DialogResult.Cancel) return;
+                if (dr == DialogResult.Yes) { ApplyNvShaderHeap(); }
             }
 
             foreach (string sub in new[] { "cache", @"cache\pipelines", "data", "logs", "mods" })
@@ -2468,6 +2500,103 @@ namespace AmerLauncher
         {
             EnsureHighPerfGpuSilent(Path.Combine(_larpRoot, @"bin\larp.exe"));
             MessageBox.Show("Windows High-Performance GPU preference applied for larp.exe.", "AMER", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        private void StartNvHeapCheckAsync()
+        {
+            if (!_gpu.IsNvidia) return;
+            Thread t = new Thread(() =>
+            {
+                int? mb = QueryNvShaderHeapSync();
+                if (!IsHandleCreated || IsDisposed) return;
+                try
+                {
+                    BeginInvoke(new Action(() =>
+                    {
+                        _nvShaderHeapMb = mb;
+                        RefreshReadiness();
+                    }));
+                }
+                catch { }
+            }) { IsBackground = true };
+            t.Start();
+        }
+
+        private int? QueryNvShaderHeapSync()
+        {
+            string larpExe = Path.Combine(_larpRoot, @"bin\larp.exe");
+            if (!_gpu.IsNvidia || !File.Exists(larpExe)) return null;
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo
+                {
+                    FileName = larpExe,
+                    Arguments = "nv-profile",
+                    WorkingDirectory = _larpRoot,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+                using (Process p = Process.Start(psi))
+                {
+                    string stdout = p.StandardOutput.ReadToEnd();
+                    p.WaitForExit(3000);
+                    Match m = Regex.Match(stdout, @"shader heap\s+(\d+)\s+MiB", RegexOptions.IgnoreCase);
+                    if (m.Success)
+                    {
+                        int parsed;
+                        if (int.TryParse(m.Groups[1].Value, out parsed)) return parsed;
+                    }
+                    if (stdout.IndexOf("not set", StringComparison.OrdinalIgnoreCase) >= 0 || stdout.IndexOf("512 MiB", StringComparison.OrdinalIgnoreCase) >= 0)
+                        return 512;
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        private void ApplyNvShaderHeap()
+        {
+            if (!_gpu.IsNvidia) return;
+            string larpExe = Path.Combine(_larpRoot, @"bin\larp.exe");
+            if (!File.Exists(larpExe)) { MessageBox.Show("bin\\larp.exe not found.", "AMER", MessageBoxButtons.OK, MessageBoxIcon.Error); return; }
+
+            int targetMb = _gpu.IsLowVram ? 1024 : 2048;
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo
+                {
+                    FileName = larpExe,
+                    Arguments = "nv-profile --mb " + targetMb.ToString(CultureInfo.InvariantCulture),
+                    WorkingDirectory = _larpRoot,
+                    UseShellExecute = true,
+                    Verb = "runas",
+                    WindowStyle = ProcessWindowStyle.Hidden
+                };
+                using (Process p = Process.Start(psi))
+                {
+                    if (p != null) p.WaitForExit(15000);
+                }
+            }
+            catch (System.ComponentModel.Win32Exception ex)
+            {
+                if (ex.NativeErrorCode == 1223) return; // User cancelled UAC
+                MessageBox.Show("Failed to set NVIDIA Shader Heap:\n" + ex.Message, "AMER", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Failed to set NVIDIA Shader Heap:\n" + ex.Message, "AMER", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            _nvShaderHeapMb = QueryNvShaderHeapSync();
+            RefreshReadiness();
+            if (_nvShaderHeapMb.HasValue && _nvShaderHeapMb.Value >= 1024)
+                MessageBox.Show(string.Format("NVIDIA Shader Heap set to {0} MiB for larp.exe.", _nvShaderHeapMb.Value), "AMER", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            else
+                MessageBox.Show("NVIDIA Shader Heap was not updated. Please ensure you accepted the Administrator prompt.", "AMER", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
         private void TrimDrawnPipelines()
