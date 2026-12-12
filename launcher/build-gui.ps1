@@ -298,6 +298,8 @@ $cscArgs = @(
     "/r:System.dll",
     "/r:System.Core.dll",
     "/r:System.Drawing.dll",
+    "/r:System.IO.Compression.dll",
+    "/r:System.IO.Compression.FileSystem.dll",
     "/r:System.Windows.Forms.dll",
     $srcFile
 )

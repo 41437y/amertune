@@ -11,10 +11,14 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
+using System.Net;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -1256,6 +1260,8 @@ namespace AmerLauncher
 
         private Process _activeProc;
         private string _activeKind = "";
+        private bool _downloadingRuntimes = false;
+        private string _missingAction = "";
         private bool _switchedTo60 = false;
         private int _origHz = 0;
         private StreamWriter _logWriter;
@@ -1290,6 +1296,8 @@ namespace AmerLauncher
         // Upscaling Controls
         private SegmentedControl _segUpscaler, _segReflex;
         private ModernDropdown _ddScale, _ddDlssPreset, _ddFgGen, _ddFgBackend, _ddSharpening;
+        private AccentButton _btnDlDlss, _btnDlFsr;
+        private Label _lblUpscalerRuntimeState;
 
         // Controls
         private SegmentedControl _segPrompts;
@@ -1467,7 +1475,7 @@ namespace AmerLauncher
             _btnStop.Click += (s, e) => StopActiveProcess();
 
             _btnMissingFix = new AccentButton("Select Game Folder") { Location = P(356, 61), Size = Z(154, 34), Visible = false };
-            _btnMissingFix.Click += (s, e) => BrowseGameFolder();
+            _btnMissingFix.Click += (s, e) => HandleMissingFixClick();
 
             _progPreload = new ProgressBar { Location = P(20, 112), Size = Z(380, 7), Style = ProgressBarStyle.Continuous, Visible = false };
             _lblHeroStatus = new Label { Text = "", Location = P(20, 108), Size = Z(520, 18), Font = new Font("Segoe UI", 8.3f) };
@@ -1525,10 +1533,10 @@ namespace AmerLauncher
 
             _qRes.SelectedChanged += (s, e) => { if (!_loadingUi) { _cfg.Resolution = _qRes.SelectedValue; SaveConfigSilent(); } };
             _qFps.SelectedChanged += (s, e) => { if (!_loadingUi) { _cfg.FpsCap = _qFps.SelectedValue; SaveConfigSilent(); } };
-            _qUpscaler.SelectedChanged += (s, e) => { if (!_loadingUi) { _cfg.Upscaler = _qUpscaler.SelectedValue; _segUpscaler.SelectedValue = _cfg.Upscaler; SaveConfigSilent(); } };
+            _qUpscaler.SelectedChanged += (s, e) => { if (!_loadingUi) { _cfg.Upscaler = _qUpscaler.SelectedValue; _segUpscaler.SelectedValue = _cfg.Upscaler; SaveConfigSilent(); RefreshReadiness(); } };
             _qScale.SelectedChanged += (s, e) => { if (!_loadingUi) { _cfg.UpscalerScale = _qScale.SelectedValue; _ddScale.SelectedValue = _cfg.UpscalerScale; SaveConfigSilent(); } };
-            _qFg.SelectedChanged += (s, e) => { if (!_loadingUi) { _cfg.FrameGen = _qFg.SelectedValue; _ddFgGen.SelectedValue = _cfg.FrameGen; SaveConfigSilent(); } };
-            _qFgBackend.SelectedChanged += (s, e) => { if (!_loadingUi) { _cfg.FrameGenerator = _qFgBackend.SelectedValue; _ddFgBackend.SelectedValue = _cfg.FrameGenerator; SaveConfigSilent(); } };
+            _qFg.SelectedChanged += (s, e) => { if (!_loadingUi) { _cfg.FrameGen = _qFg.SelectedValue; _ddFgGen.SelectedValue = _cfg.FrameGen; SaveConfigSilent(); RefreshReadiness(); } };
+            _qFgBackend.SelectedChanged += (s, e) => { if (!_loadingUi) { _cfg.FrameGenerator = _qFgBackend.SelectedValue; _ddFgBackend.SelectedValue = _cfg.FrameGenerator; SaveConfigSilent(); RefreshReadiness(); } };
             _qTex.SelectedChanged += (s, e) =>
             {
                 if (_loadingUi) return;
@@ -1615,6 +1623,15 @@ namespace AmerLauncher
             _segReflex = new SegmentedControl(new[] { "Auto", "off", "on", "boost" }, _dpi);
             _ddSharpening = new ModernDropdown(new[] { "off", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1.0" }, _dpi, 140);
 
+            Panel rtBox = new Panel { Size = Z(330, 30), BackColor = Color.Transparent };
+            _lblUpscalerRuntimeState = new Label { Text = "", Location = P(0, 6), Size = Z(114, 18), TextAlign = ContentAlignment.MiddleRight, AutoEllipsis = true, Font = new Font("Segoe UI", 8.0f) };
+            _mutedLabels.Add(_lblUpscalerRuntimeState);
+            _btnDlDlss = new AccentButton("Download DLSS") { Location = P(120, 0), Size = Z(104, 30) };
+            _btnDlFsr = new AccentButton("Download FSR") { Location = P(230, 0), Size = Z(100, 30) };
+            _btnDlDlss.Click += (s, e) => PromptAndDownloadDlss();
+            _btnDlFsr.Click += (s, e) => StartRuntimeDownload(false, false, true);
+            rtBox.Controls.AddRange(new Control[] { _lblUpscalerRuntimeState, _btnDlDlss, _btnDlFsr });
+
             AddRow(flp, "Upscaler", "NVIDIA DLSS, AMD/Universal FSR, DittoSR, or Off.", _segUpscaler);
             AddRow(flp, "Render Scale", "0.50 Performance, 0.58 Balanced, 0.667 Quality, 1.00 Native.", _ddScale);
             AddRow(flp, "DLSS Preset", "DLSS model preset (NVIDIA RTX only).", _ddDlssPreset);
@@ -1622,6 +1639,7 @@ namespace AmerLauncher
             AddRow(flp, "Frame Generator", "Auto picks the best backend for your GPU.", _ddFgBackend);
             AddRow(flp, "NVIDIA Reflex", "Auto = ON with Frame Gen, OFF in Native (avoids frametime jitter).", _segReflex);
             AddRow(flp, "Sharpening", "Post-upscale sharpening strength.", _ddSharpening);
+            AddRow(flp, "Upscaler DLLs", "Download official SHA-256 verified NVIDIA DLSS & AMD FSR DLLs.", rtBox);
 
             EventHandler sync = (s, e) =>
             {
@@ -1638,6 +1656,7 @@ namespace AmerLauncher
                 _qFg.SelectedValue = _cfg.FrameGen;
                 _qFgBackend.SelectedValue = _cfg.FrameGenerator;
                 SaveConfigSilent();
+                RefreshReadiness();
             };
             _segUpscaler.SelectedChanged += sync;
             _ddScale.SelectedChanged += sync;
@@ -2071,6 +2090,23 @@ namespace AmerLauncher
             LoadIniRows();
         }
 
+        private bool HasDlssCore() { return File.Exists(Path.Combine(_larpRoot, @"bin\dlss\nvngx_dlss.dll")); }
+        private bool HasDlssFg() { return File.Exists(Path.Combine(_larpRoot, @"bin\dlss\nvngx_dlssg.dll")); }
+        private bool HasStreamline() { return File.Exists(Path.Combine(_larpRoot, @"bin\streamline\sl.interposer.dll")) && File.Exists(Path.Combine(_larpRoot, @"bin\streamline\sl.dlss_g.dll")); }
+        private bool HasFsr()
+        {
+            return File.Exists(Path.Combine(_larpRoot, @"bin\fsr\amd_fidelityfx_loader_dx12.dll"))
+                && File.Exists(Path.Combine(_larpRoot, @"bin\fsr\amd_fidelityfx_upscaler_dx12.dll"))
+                && File.Exists(Path.Combine(_larpRoot, @"bin\fsr\amd_fidelityfx_framegeneration_dx12.dll"));
+        }
+
+        private string EffectiveFgBackend()
+        {
+            if (_cfg.FrameGen == "off") return "off";
+            if (!string.Equals(_cfg.FrameGenerator, "Auto", StringComparison.OrdinalIgnoreCase)) return _cfg.FrameGenerator;
+            return _gpu.IsNvidia ? (_cfg.FrameGen == "2x" ? "dlss" : "mvfg") : "fsr";
+        }
+
         private void RefreshReadiness()
         {
             var ms = NativeApi.GetMemoryStatus();
@@ -2080,10 +2116,61 @@ namespace AmerLauncher
 
             bool hasExe = File.Exists(Path.Combine(_larpRoot, @"bin\larp.exe"));
             bool hasGame = !string.IsNullOrEmpty(_gameDir) && File.Exists(Path.Combine(_gameDir, "game_scarlett_master.exe"));
-            _btnMissingFix.Visible = !hasGame;
+            bool hasDlss = HasDlssCore();
+            bool hasDlssFg = HasDlssFg();
+            bool hasStreamline = HasStreamline();
+            bool hasFsr = HasFsr();
+
+            if (_lblUpscalerRuntimeState != null)
+            {
+                _lblUpscalerRuntimeState.Text = string.Format("DLSS {0} \u00B7 FSR {1}",
+                    hasDlss ? (hasDlssFg ? "OK" : "No FG") : "Missing",
+                    hasFsr ? "OK" : "Missing");
+            }
+
+            string fgBack = EffectiveFgBackend();
+            _missingAction = "";
+            if (!hasGame) { _missingAction = "game"; _btnMissingFix.Text = "Select Game Folder"; }
+            else if (string.Equals(_cfg.Upscaler, "dlss", StringComparison.OrdinalIgnoreCase) && !hasDlss) { _missingAction = "dlss"; _btnMissingFix.Text = "Download DLSS"; }
+            else if (string.Equals(_cfg.Upscaler, "fsr", StringComparison.OrdinalIgnoreCase) && !hasFsr) { _missingAction = "fsr"; _btnMissingFix.Text = "Download FSR"; }
+            else if (fgBack == "dlss" && !hasDlssFg) { _missingAction = "dlss_fg"; _btnMissingFix.Text = "Download DLSS FG"; }
+            else if (fgBack == "mvfg" && (!hasDlssFg || !hasStreamline)) { _missingAction = "dlss_fg"; _btnMissingFix.Text = "Download Streamline"; }
+            else if (fgBack == "fsr" && !hasFsr) { _missingAction = "fsr"; _btnMissingFix.Text = "Download FSR"; }
+
+            bool busy = _downloadingRuntimes || (_activeProc != null && !_activeProc.HasExited);
+            _btnMissingFix.Visible = !busy && !string.IsNullOrEmpty(_missingAction);
+
+            if (busy) return;
             if (!hasExe) _lblHeroStatus.Text = "Missing bin\\larp.exe in " + _larpRoot;
-            else if (!hasGame) _lblHeroStatus.Text = "Select your GTA VI game folder to get started.";
+            else if (_missingAction == "game") _lblHeroStatus.Text = "Select your GTA VI game folder to get started.";
+            else if (_missingAction == "dlss") _lblHeroStatus.Text = "Missing bin\\dlss\\nvngx_dlss.dll — click Download DLSS.";
+            else if (_missingAction == "fsr") _lblHeroStatus.Text = "Missing bin\\fsr\\ DLLs — click Download FSR.";
+            else if (_missingAction == "dlss_fg") _lblHeroStatus.Text = "Missing Frame Gen DLLs in bin\\ — click " + _btnMissingFix.Text + ".";
             else _lblHeroStatus.Text = _importedSaveNotice;
+        }
+
+        private void HandleMissingFixClick()
+        {
+            if (_missingAction == "game") { BrowseGameFolder(); return; }
+            if (_missingAction == "dlss") { PromptAndDownloadDlss(); return; }
+            if (_missingAction == "dlss_fg") { StartRuntimeDownload(!HasDlssCore(), true, false); return; }
+            if (_missingAction == "fsr") { StartRuntimeDownload(false, false, true); return; }
+        }
+
+        private void PromptAndDownloadDlss()
+        {
+            if (_downloadingRuntimes) return;
+            bool needFg = !HasDlssFg() || !HasStreamline();
+            if (!needFg) { StartRuntimeDownload(true, false, false); return; }
+            DialogResult dr = MessageBox.Show(
+                "Include NVIDIA DLSS Frame Generation (Streamline SDK 2.14.16)?\n\n" +
+                "Yes = DLSS + Frame Generation (~319 MB total)\n" +
+                "No = DLSS Upscaler only (~56 MB)",
+                "AMER — Download DLSS",
+                MessageBoxButtons.YesNoCancel,
+                MessageBoxIcon.Question);
+            if (dr == DialogResult.Cancel) return;
+            StartRuntimeDownload(true, dr == DialogResult.Yes, false);
         }
 
         private void ApplyOptimize6GbToggle(bool enabled)
@@ -2116,12 +2203,26 @@ namespace AmerLauncher
         // ====================================================================
         private void LaunchGame(bool precompile)
         {
-            if (_activeProc != null && !_activeProc.HasExited) return;
+            if (_downloadingRuntimes || (_activeProc != null && !_activeProc.HasExited)) return;
 
             string larpExe = Path.Combine(_larpRoot, @"bin\larp.exe");
             if (!File.Exists(larpExe)) { MessageBox.Show("bin\\larp.exe not found in " + _larpRoot, "AMER", MessageBoxButtons.OK, MessageBoxIcon.Error); return; }
             string gameExe = string.IsNullOrEmpty(_gameDir) ? "" : Path.Combine(_gameDir, "game_scarlett_master.exe");
             if (!File.Exists(gameExe)) { BrowseGameFolder(); return; }
+
+            RefreshReadiness();
+            if (!precompile && (_missingAction == "dlss" || _missingAction == "fsr" || _missingAction == "dlss_fg"))
+            {
+                DialogResult dr = MessageBox.Show(
+                    "Required " + (_missingAction == "fsr" ? "AMD FSR" : "NVIDIA DLSS") + " DLLs are missing in bin\\.\n" +
+                    "Download official SHA-256 verified DLLs now?\n\n" +
+                    "Yes = Download now\nNo = Launch anyway",
+                    "AMER",
+                    MessageBoxButtons.YesNoCancel,
+                    MessageBoxIcon.Warning);
+                if (dr == DialogResult.Cancel) return;
+                if (dr == DialogResult.Yes) { HandleMissingFixClick(); return; }
+            }
 
             foreach (string sub in new[] { "cache", @"cache\pipelines", "data", "logs", "mods" })
                 Directory.CreateDirectory(Path.Combine(_larpRoot, sub));
@@ -2517,5 +2618,301 @@ namespace AmerLauncher
         }
 
         private static void OpenFolder(string dir) { if (!Directory.Exists(dir)) Directory.CreateDirectory(dir); Process.Start("explorer.exe", "\"" + dir + "\""); }
+
+        // ====================================================================
+        // Official Upscaler Runtime Downloader (SHA-256 Verified)
+        // ====================================================================
+        private void SetDownloadUiState(bool active, string statusText)
+        {
+            _downloadingRuntimes = active;
+            _btnPlay.Enabled = !active;
+            _btnPreload.Enabled = !active;
+            if (_btnDlDlss != null) _btnDlDlss.Enabled = !active;
+            if (_btnDlFsr != null) _btnDlFsr.Enabled = !active;
+            _progPreload.Visible = active;
+            _lblPreloadStat.Visible = active;
+            if (active)
+            {
+                _btnMissingFix.Visible = false;
+                _progPreload.Value = 0;
+                _lblPreloadStat.Text = "0%";
+                _lblHeroStatus.Text = statusText;
+                SwitchPage("Play");
+            }
+            else
+            {
+                RefreshReadiness();
+            }
+        }
+
+        private void StartRuntimeDownload(bool dlssCore, bool dlssFg, bool fsr)
+        {
+            if (_downloadingRuntimes || (_activeProc != null && !_activeProc.HasExited)) return;
+            SetDownloadUiState(true, "Preparing download...");
+            Thread t = new Thread(() =>
+            {
+                string err = null;
+                int installed = 0;
+                try
+                {
+                    Action<int, string> report = (pct, msg) =>
+                    {
+                        if (!IsHandleCreated || IsDisposed) return;
+                        try
+                        {
+                            BeginInvoke(new Action(() =>
+                            {
+                                int clamped = Math.Max(0, Math.Min(100, pct));
+                                _progPreload.Value = clamped;
+                                _lblPreloadStat.Text = clamped + "%";
+                                _lblHeroStatus.Text = msg;
+                            }));
+                        }
+                        catch { }
+                    };
+                    installed = RuntimeDownloader.Install(_larpRoot, dlssCore, dlssFg, fsr, report);
+                }
+                catch (Exception ex) { err = ex.Message; }
+
+                if (!IsHandleCreated || IsDisposed) return;
+                try
+                {
+                    BeginInvoke(new Action(() =>
+                    {
+                        SetDownloadUiState(false, "");
+                        if (err != null)
+                        {
+                            MessageBox.Show("Download failed:\n" + err, "AMER", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        }
+                        else
+                        {
+                            _lblHeroStatus.Text = installed > 0
+                                ? string.Format("Installed and verified {0} upscaler file(s).", installed)
+                                : "All selected upscaler DLLs are already verified.";
+                            MessageBox.Show(
+                                installed > 0
+                                    ? string.Format("Downloaded and SHA-256 verified {0} file(s) into bin\\.", installed)
+                                    : "All selected upscaler DLLs are already present and SHA-256 verified.",
+                                "AMER", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        }
+                    }));
+                }
+                catch { }
+            }) { IsBackground = true };
+            t.Start();
+        }
+    }
+
+    static class RuntimeDownloader
+    {
+        private class FileItem
+        {
+            public string Url, SubDir, FileName, Sha256;
+            public FileItem(string url, string subDir, string fileName, string sha256)
+            {
+                Url = url; SubDir = subDir; FileName = fileName; Sha256 = sha256;
+            }
+        }
+
+        private class ZipExtractItem
+        {
+            public string EntryPath, SubDir, FileName, Sha256;
+            public ZipExtractItem(string entryPath, string subDir, string fileName, string sha256)
+            {
+                EntryPath = entryPath; SubDir = subDir; FileName = fileName; Sha256 = sha256;
+            }
+        }
+
+        private const string DlssBase = "https://github.com/NVIDIA/DLSS/raw/9981c6350dc58c0ce21f024fd65e31e851c31689";
+        private const string FsrBase = "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/raw/7539ae8b6568ad29ed78a753404351daf3b5cca7/Kits/FidelityFX";
+        private const string StreamlineUrl = "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip";
+        private const string StreamlineZipSha = "32041E51DB0CAB709A271B72A352281B690C2ABBD669A827809401A5DD23956B";
+
+        private static readonly FileItem[] DlssItems = new[]
+        {
+            new FileItem(DlssBase + "/lib/Windows_x86_64/rel/nvngx_dlss.dll", @"bin\dlss", "nvngx_dlss.dll", "D00B5B0AB29C3CA101B70C3A5ECB3A01B7EF33766A3383A28A18623083E6123E"),
+            new FileItem(DlssBase + "/LICENSE.txt", @"bin\dlss", "LICENSE.txt", "D4216E39EBEF5F9B50A6712EBB37BEEB5379862A67733A9999C651F21592AAF0")
+        };
+
+        private static readonly FileItem[] FsrItems = new[]
+        {
+            new FileItem(FsrBase + "/signedbin/amd_fidelityfx_loader_dx12.dll", @"bin\fsr", "amd_fidelityfx_loader_dx12.dll", "E2191D3C0828BE45EB8AFFD4E3EC0378F2293ADC345B772A7170EDCF3B021ECB"),
+            new FileItem(FsrBase + "/signedbin/amd_fidelityfx_upscaler_dx12.dll", @"bin\fsr", "amd_fidelityfx_upscaler_dx12.dll", "AAD4FCCCCB29084A655F9A4F9F613BD22C8C03FB4A0F8840148CC6543B4CCACE"),
+            new FileItem(FsrBase + "/signedbin/amd_fidelityfx_framegeneration_dx12.dll", @"bin\fsr", "amd_fidelityfx_framegeneration_dx12.dll", "E6843252F58B0341A0D80F6A20BC0D840643EE95BC48C22CAC08745344577BB6"),
+            new FileItem(FsrBase + "/docs/license.md", @"bin\fsr", "LICENSE.md", "32357259B965D6A8001E9E508BA60EDA6034027C5923A7D226FFBAFF813C2BFB")
+        };
+
+        private static readonly ZipExtractItem[] StreamlineItems = new[]
+        {
+            new ZipExtractItem("bin/x64/nvngx_dlssg.dll", @"bin\dlss", "nvngx_dlssg.dll", "8D59D49B36410DD6B62FEF2503A5871D347415BD85D943FA0848563A95DD50C7"),
+            new ZipExtractItem("bin/x64/sl.interposer.dll", @"bin\streamline", "sl.interposer.dll", "B1D7395AEBD7B9722841D64DCF7433680020B6A8E421F851C16D5BA0C2182EDF"),
+            new ZipExtractItem("bin/x64/sl.common.dll", @"bin\streamline", "sl.common.dll", "38EEA3B4209AFC455636EA372B5933D65FCC13BECEC6C84D101DCFC4D8648F75"),
+            new ZipExtractItem("bin/x64/sl.dlss_g.dll", @"bin\streamline", "sl.dlss_g.dll", "3ED9538DF724993BEA8A050195A6A78B9C8C8A566D5B05ADE477AAB3C390E90F"),
+            new ZipExtractItem("bin/x64/sl.reflex.dll", @"bin\streamline", "sl.reflex.dll", "443577E869352436FF7EC8F4D9C90418D3E95368436CE219261E0F4F07A38122"),
+            new ZipExtractItem("bin/x64/sl.pcl.dll", @"bin\streamline", "sl.pcl.dll", "5698C38E722318681F215C9FE68E45B9BEDD51378ACC699D8EEE26E961E57770"),
+            new ZipExtractItem("license.txt", @"bin\streamline", "license.txt", "7B6F23E7D6F3AD6292F9308D2B42CDC3D82AE4E9B2ABB55F230279D83BEDD43D")
+        };
+
+        public static int Install(string larpRoot, bool dlssCore, bool dlssFg, bool fsr, Action<int, string> report)
+        {
+            ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
+            int updated = 0;
+
+            List<FileItem> directQueue = new List<FileItem>();
+            if (dlssCore) directQueue.AddRange(DlssItems);
+            if (fsr) directQueue.AddRange(FsrItems);
+
+            List<FileItem> pendingDirect = new List<FileItem>();
+            foreach (FileItem item in directQueue)
+            {
+                string dst = Path.Combine(larpRoot, Path.Combine(item.SubDir, item.FileName));
+                if (!MatchesSha256(dst, item.Sha256)) pendingDirect.Add(item);
+            }
+
+            List<ZipExtractItem> pendingZip = new List<ZipExtractItem>();
+            if (dlssFg)
+            {
+                foreach (ZipExtractItem item in StreamlineItems)
+                {
+                    string dst = Path.Combine(larpRoot, Path.Combine(item.SubDir, item.FileName));
+                    if (!MatchesSha256(dst, item.Sha256)) pendingZip.Add(item);
+                }
+            }
+
+            int totalSteps = pendingDirect.Count + (pendingZip.Count > 0 ? 1 : 0);
+            if (totalSteps == 0) { report(100, "All selected DLLs verified."); return 0; }
+
+            int stepIdx = 0;
+            foreach (FileItem item in pendingDirect)
+            {
+                string dstDir = Path.Combine(larpRoot, item.SubDir);
+                Directory.CreateDirectory(dstDir);
+                string dst = Path.Combine(dstDir, item.FileName);
+                string tmp = dst + ".download.tmp";
+                try
+                {
+                    int curStep = stepIdx;
+                    DownloadAndVerify(item.Url, tmp, item.Sha256, (p, txt) =>
+                    {
+                        int overall = (int)Math.Round(((curStep + p / 100.0) / totalSteps) * 100.0);
+                        report(overall, item.FileName + " " + txt);
+                    });
+                    if (File.Exists(dst)) File.Delete(dst);
+                    File.Move(tmp, dst);
+                    updated++;
+                }
+                finally { SafeDelete(tmp); }
+                stepIdx++;
+            }
+
+            if (pendingZip.Count > 0)
+            {
+                string tmpZip = Path.Combine(Path.GetTempPath(), "amer-streamline-" + Guid.NewGuid().ToString("N") + ".zip");
+                try
+                {
+                    int curStep = stepIdx;
+                    DownloadAndVerify(StreamlineUrl, tmpZip, StreamlineZipSha, (p, txt) =>
+                    {
+                        int overall = (int)Math.Round(((curStep + p / 100.0) / totalSteps) * 100.0);
+                        report(overall, "Streamline SDK " + txt);
+                    });
+
+                    report(98, "Extracting Streamline & nvngx_dlssg.dll...");
+                    using (ZipArchive zip = ZipFile.OpenRead(tmpZip))
+                    {
+                        foreach (ZipExtractItem item in pendingZip)
+                        {
+                            ZipArchiveEntry entry = zip.Entries.FirstOrDefault(e =>
+                                string.Equals(e.FullName.Replace('\\', '/'), item.EntryPath, StringComparison.OrdinalIgnoreCase));
+                            if (entry == null) throw new InvalidDataException("Missing archive entry: " + item.EntryPath);
+
+                            string dstDir = Path.Combine(larpRoot, item.SubDir);
+                            Directory.CreateDirectory(dstDir);
+                            string dst = Path.Combine(dstDir, item.FileName);
+                            string tmpFile = dst + ".extract.tmp";
+                            try
+                            {
+                                entry.ExtractToFile(tmpFile, true);
+                                string actual = ComputeSha256(tmpFile);
+                                if (!string.Equals(actual, item.Sha256, StringComparison.OrdinalIgnoreCase))
+                                    throw new InvalidDataException("SHA-256 mismatch for " + item.FileName);
+                                if (File.Exists(dst)) File.Delete(dst);
+                                File.Move(tmpFile, dst);
+                                updated++;
+                            }
+                            finally { SafeDelete(tmpFile); }
+                        }
+                    }
+                }
+                finally { SafeDelete(tmpZip); }
+            }
+
+            report(100, "Verified.");
+            return updated;
+        }
+
+        private static void DownloadAndVerify(string url, string destPath, string expectedSha256, Action<int, string> onProgress)
+        {
+            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+            req.UserAgent = "AMER-Launcher/1.0";
+            req.AllowAutoRedirect = true;
+            req.Timeout = 30000;
+            req.ReadWriteTimeout = 30000;
+
+            using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+            using (Stream input = resp.GetResponseStream())
+            using (FileStream output = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
+            {
+                long total = resp.ContentLength;
+                byte[] buf = new byte[65536];
+                long received = 0;
+                int lastPct = -1;
+                long lastTick = 0;
+                int read;
+                while ((read = input.Read(buf, 0, buf.Length)) > 0)
+                {
+                    output.Write(buf, 0, read);
+                    received += read;
+                    long now = Environment.TickCount;
+                    int pct = total > 0 ? (int)Math.Min(99, (received * 100L) / total) : 50;
+                    if (pct != lastPct || (now - lastTick) >= 150)
+                    {
+                        lastPct = pct;
+                        lastTick = now;
+                        string detail = total > 0
+                            ? string.Format(CultureInfo.InvariantCulture, "({0:F1} / {1:F1} MB)", received / 1048576.0, total / 1048576.0)
+                            : string.Format(CultureInfo.InvariantCulture, "({0:F1} MB)", received / 1048576.0);
+                        onProgress(pct, detail);
+                    }
+                }
+            }
+
+            onProgress(99, "Verifying SHA-256...");
+            string actual = ComputeSha256(destPath);
+            if (!string.Equals(actual, expectedSha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("SHA-256 mismatch for " + Path.GetFileName(destPath) + "\nExpected: " + expectedSha256 + "\nActual: " + actual);
+        }
+
+        private static bool MatchesSha256(string path, string expected)
+        {
+            if (!File.Exists(path)) return false;
+            try { return string.Equals(ComputeSha256(path), expected, StringComparison.OrdinalIgnoreCase); }
+            catch { return false; }
+        }
+
+        private static string ComputeSha256(string path)
+        {
+            using (SHA256 sha = SHA256.Create())
+            using (FileStream fs = File.OpenRead(path))
+            {
+                byte[] hash = sha.ComputeHash(fs);
+                return BitConverter.ToString(hash).Replace("-", "");
+            }
+        }
+
+        private static void SafeDelete(string path)
+        {
+            try { if (File.Exists(path)) File.Delete(path); } catch { }
+        }
     }
 }

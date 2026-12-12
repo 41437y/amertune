@@ -61,7 +61,7 @@ Recommended on 16 GB RAM PCs before compiling shaders or playing, to prevent out
    Get-FileHash -Algorithm SHA256 .\AMER-*-Win64.zip
    ```
 2. Extract to an SSD folder (e.g. `D:\AMER`).
-3. **DLSS / FSR:** NVIDIA DLSS and AMD FSR DLLs are not bundled. If you use them, copy `bin\dlss\` and `bin\fsr\` from an official Larp install into `bin\`.
+3. **DLSS / FSR:** NVIDIA DLSS and AMD FSR DLLs are not bundled in the ZIP. You can copy `bin\dlss\` and `bin\fsr\` from an existing install (for VODKA, copy its root `dlss\` and `fsr\` folders into `bin\`), or download official SHA-256 verified DLLs directly inside **`AmerLauncher.exe`** (**Play** prompt or **Settings -> Upscaling -> Upscaler DLLs**).
 
 ### 3. First Launch
 1. Run **`AmerLauncher.exe`** (~145 KB, `.NET 4.8` native, ~24 MB RAM, 0 MB VRAM).
@@ -136,7 +136,7 @@ Sangat disarankan untuk PC/laptop RAM 16 GB sebelum compile shader atau main, su
    Get-FileHash -Algorithm SHA256 .\AMER-*-Win64.zip
    ```
 2. Ekstrak ke folder di SSD (misal `D:\AMER`).
-3. **DLSS / FSR:** DLL resmi NVIDIA DLSS dan AMD FSR tidak ikut dibundel. Kalau mau pakai DLSS/FSR, salin folder `bin\dlss\` dan `bin\fsr\` dari Larp resmi ke folder `bin\`.
+3. **DLSS / FSR:** DLL resmi NVIDIA DLSS dan AMD FSR tidak ikut dibundel di ZIP. Kamu bisa menyalin folder `bin\dlss\` dan `bin\fsr\` dari instalasi Larp lama (kalau dari VODKA, salin folder `dlss\` dan `fsr\` ke dalam `bin\`), atau download langsung yang versi resmi terverifikasi SHA-256 lewat tombol di **`AmerLauncher.exe`** (tombol di **Play** atau **Settings -> Upscaling -> Upscaler DLLs**).
 
 ### 3. Jalankan Pertama Kali
 1. Buka **`AmerLauncher.exe`** (~145 KB, native `.NET 4.8`, ~24 MB RAM, 0 MB VRAM).
