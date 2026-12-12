@@ -435,11 +435,11 @@ namespace AmerLauncher
         public string Resolution = "Auto";
         public string DisplayMode = "borderless";
         public string Upscaler = "dlss";
-        public string UpscalerScale = "0.5333";
+        public string UpscalerScale = "0.50";
         public string DlssPreset = "M";
         public string FrameGen = "off";
         public string FrameGenerator = "Auto";
-        public string Reflex = "on";
+        public string Reflex = "Auto";
         public string Sharpening = "off";
         public string Prompts = "auto";
         public string ForceAf = "16";
@@ -460,14 +460,14 @@ namespace AmerLauncher
             c.Resolution = string.Format("{0}x{1}", nativeRes.Width, nativeRes.Height);
             if (gpu.IsNvidia)
             {
-                c.Upscaler = "dlss"; c.DlssPreset = "M"; c.Reflex = "on"; c.FrameGenerator = "mvfg";
+                c.Upscaler = "dlss"; c.DlssPreset = "M"; c.Reflex = "Auto"; c.FrameGenerator = "Auto";
             }
             else
             {
                 c.Upscaler = "fsr"; c.DlssPreset = "Default"; c.Reflex = "off"; c.FrameGenerator = "fsr";
             }
             c.FpsCap = gpu.IsLowVram ? "30" : "60";
-            c.UpscalerScale = gpu.IsLowVram ? "0.5333" : "0.667";
+            c.UpscalerScale = gpu.IsLowVram ? "0.50" : "0.667";
             c.Optimize6GbVram = gpu.IsLowVram;
             return c;
         }
@@ -492,7 +492,10 @@ namespace AmerLauncher
                         case "theme": c.Theme = v; break;
                         case "console": c.Console = v; break;
                         case "fps_cap":
-                        case "target_fps": if (v == "30" || v == "40" || v == "60") c.FpsCap = v; break;
+                        case "target_fps":
+                            if (v == "30" || v == "40" || v == "60") c.FpsCap = v;
+                            else if (v.Equals("uncap", StringComparison.OrdinalIgnoreCase) || v == "0" || v == "240" || v == "1000") c.FpsCap = "Uncap";
+                            break;
                         case "resolution": c.Resolution = v; break;
                         case "display_mode": c.DisplayMode = v; break;
                         case "upscaler": c.Upscaler = v; break;
@@ -500,7 +503,7 @@ namespace AmerLauncher
                         case "dlss_preset": c.DlssPreset = v; break;
                         case "frame_gen": c.FrameGen = v; break;
                         case "frame_generator": c.FrameGenerator = v; break;
-                        case "reflex": c.Reflex = v; break;
+                        case "reflex": c.Reflex = v.Equals("auto", StringComparison.OrdinalIgnoreCase) ? "Auto" : v.ToLowerInvariant(); break;
                         case "sharpening": c.Sharpening = (v == "0" ? "off" : (v == "1" ? "0.5" : v)); break;
                         case "prompts": c.Prompts = v; break;
                         case "force_af": c.ForceAf = v; break;
@@ -1275,7 +1278,7 @@ namespace AmerLauncher
         private ProgressBar _progPreload;
 
         // Quick Settings on Play (synced live with Settings)
-        private ModernDropdown _qRes, _qScale;
+        private ModernDropdown _qRes, _qScale, _qFgBackend;
         private SegmentedControl _qFps, _qUpscaler, _qFg, _qTex;
         private ToggleSwitch _qOpt6Gb;
 
@@ -1493,10 +1496,11 @@ namespace AmerLauncher
             List<string> resItems = new List<string> { string.Format("{0}x{1}", _nativeRes.Width, _nativeRes.Height), "1920x1080", "2560x1440", "3440x1440", "3840x2160", "1664x936", "1280x720" }
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             _qRes = new ModernDropdown(resItems, _dpi, 165, true);
-            _qFps = new SegmentedControl(new[] { "30", "40", "60" }, _dpi);
+            _qFps = new SegmentedControl(new[] { "30", "40", "60", "Uncap" }, _dpi);
             _qUpscaler = new SegmentedControl(new[] { "dlss", "fsr", "off" }, _dpi);
             _qScale = new ModernDropdown(new[] { "0.50", "0.5333", "0.58", "0.667", "0.77", "1.00" }, _dpi, 130, true);
             _qFg = new SegmentedControl(new[] { "off", "2x", "3x" }, _dpi);
+            _qFgBackend = new ModernDropdown(new[] { "Auto", "dlss", "mvfg", "fsr", "ditto" }, _dpi, 120);
             _qTex = new SegmentedControl(new[] { "full", "1 level down", "2 levels down" }, _dpi);
             _qOpt6Gb = new ToggleSwitch(_dpi);
 
@@ -1506,10 +1510,16 @@ namespace AmerLauncher
             _qScale.Location = new Point(_qUpscaler.Width + S(8), 0);
             upBox.Controls.AddRange(new Control[] { _qUpscaler, _qScale });
 
+            // Frame Gen mode + backend (DLSS / MVFG / FSR / Auto) side-by-side
+            Panel fgBox = new Panel { Size = new Size(_qFg.Width + _qFgBackend.Width + S(8), Math.Max(_qFg.Height, _qFgBackend.Height)), BackColor = Color.Transparent };
+            _qFg.Location = new Point(0, 0);
+            _qFgBackend.Location = new Point(_qFg.Width + S(8), 0);
+            fgBox.Controls.AddRange(new Control[] { _qFg, _qFgBackend });
+
             AddRow(qFlp, "Resolution", "", _qRes, true);
             AddRow(qFlp, "Frame Rate Cap", "", _qFps, true);
             AddRow(qFlp, "Upscaler & Scale", "", upBox, true);
-            AddRow(qFlp, "Frame Generation", "", _qFg, true);
+            AddRow(qFlp, "Frame Generation", "", fgBox, true);
             AddRow(qFlp, "Texture Detail", "", _qTex, true);
             AddRow(qFlp, "6 GB VRAM Optimization", "Saves ~420 MB VRAM on 6 GB GPUs (0% quality loss).", _qOpt6Gb, true);
 
@@ -1518,6 +1528,7 @@ namespace AmerLauncher
             _qUpscaler.SelectedChanged += (s, e) => { if (!_loadingUi) { _cfg.Upscaler = _qUpscaler.SelectedValue; _segUpscaler.SelectedValue = _cfg.Upscaler; SaveConfigSilent(); } };
             _qScale.SelectedChanged += (s, e) => { if (!_loadingUi) { _cfg.UpscalerScale = _qScale.SelectedValue; _ddScale.SelectedValue = _cfg.UpscalerScale; SaveConfigSilent(); } };
             _qFg.SelectedChanged += (s, e) => { if (!_loadingUi) { _cfg.FrameGen = _qFg.SelectedValue; _ddFgGen.SelectedValue = _cfg.FrameGen; SaveConfigSilent(); } };
+            _qFgBackend.SelectedChanged += (s, e) => { if (!_loadingUi) { _cfg.FrameGenerator = _qFgBackend.SelectedValue; _ddFgBackend.SelectedValue = _cfg.FrameGenerator; SaveConfigSilent(); } };
             _qTex.SelectedChanged += (s, e) =>
             {
                 if (_loadingUi) return;
@@ -1600,8 +1611,8 @@ namespace AmerLauncher
             _ddScale = new ModernDropdown(new[] { "0.333", "0.50", "0.5333", "0.58", "0.667", "0.77", "1.00" }, _dpi, 155, true);
             _ddDlssPreset = new ModernDropdown(new[] { "M", "K", "L", "J", "E", "Default" }, _dpi, 140);
             _ddFgGen = new ModernDropdown(new[] { "off", "2x", "3x", "4x", "5x", "6x" }, _dpi, 140);
-            _ddFgBackend = new ModernDropdown(new[] { "Auto", "mvfg", "dlss", "fsr", "ditto" }, _dpi, 155);
-            _segReflex = new SegmentedControl(new[] { "off", "on", "boost" }, _dpi);
+            _ddFgBackend = new ModernDropdown(new[] { "Auto", "dlss", "mvfg", "fsr", "ditto" }, _dpi, 155);
+            _segReflex = new SegmentedControl(new[] { "Auto", "off", "on", "boost" }, _dpi);
             _ddSharpening = new ModernDropdown(new[] { "off", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1.0" }, _dpi, 140);
 
             AddRow(flp, "Upscaler", "NVIDIA DLSS, AMD/Universal FSR, DittoSR, or Off.", _segUpscaler);
@@ -1609,7 +1620,7 @@ namespace AmerLauncher
             AddRow(flp, "DLSS Preset", "DLSS model preset (NVIDIA RTX only).", _ddDlssPreset);
             AddRow(flp, "Frame Generation", "Generate interpolated frames between rendered frames.", _ddFgGen);
             AddRow(flp, "Frame Generator", "Auto picks the best backend for your GPU.", _ddFgBackend);
-            AddRow(flp, "NVIDIA Reflex", "Low-latency input pacing on NVIDIA GPUs.", _segReflex);
+            AddRow(flp, "NVIDIA Reflex", "Auto = ON with Frame Gen, OFF in Native (avoids frametime jitter).", _segReflex);
             AddRow(flp, "Sharpening", "Post-upscale sharpening strength.", _ddSharpening);
 
             EventHandler sync = (s, e) =>
@@ -1625,6 +1636,7 @@ namespace AmerLauncher
                 _qUpscaler.SelectedValue = _cfg.Upscaler;
                 _qScale.SelectedValue = _cfg.UpscalerScale;
                 _qFg.SelectedValue = _cfg.FrameGen;
+                _qFgBackend.SelectedValue = _cfg.FrameGenerator;
                 SaveConfigSilent();
             };
             _segUpscaler.SelectedChanged += sync;
@@ -2008,6 +2020,7 @@ namespace AmerLauncher
                 _qUpscaler.SelectedValue = _cfg.Upscaler == "dittosr" ? "dlss" : _cfg.Upscaler;
                 _qScale.SelectedValue = _cfg.UpscalerScale;
                 _qFg.SelectedValue = (_cfg.FrameGen == "2x" || _cfg.FrameGen == "3x") ? _cfg.FrameGen : "off";
+                _qFgBackend.SelectedValue = _cfg.FrameGenerator;
                 _qOpt6Gb.Checked = _cfg.Optimize6GbVram;
 
                 _segUpscaler.SelectedValue = _cfg.Upscaler;
@@ -2083,11 +2096,14 @@ namespace AmerLauncher
                 {
                     _cfg.Console = "series-s";
                     _cfg.StreamBudget = "Auto";
+                    _cfg.UpscalerScale = "0.50";
                 }
                 if (_qOpt6Gb != null) _qOpt6Gb.Checked = enabled;
                 if (_tgOpt6Gb != null) _tgOpt6Gb.Checked = enabled;
                 if (enabled && _segConsole != null) _segConsole.SelectedValue = _cfg.Console;
                 if (enabled && _ddStreamBudget != null) _ddStreamBudget.SelectedValue = _cfg.StreamBudget;
+                if (enabled && _qScale != null) _qScale.SelectedValue = _cfg.UpscalerScale;
+                if (enabled && _ddScale != null) _ddScale.SelectedValue = _cfg.UpscalerScale;
             }
             finally { _loadingUi = false; }
             SaveConfigSilent();
@@ -2165,15 +2181,24 @@ namespace AmerLauncher
             if (_cfg.DisplayMode == "borderless") env["LARP_BORDERLESS_EXACT"] = "1";
             env["LARP_UPSCALER"] = _cfg.Upscaler;
             env["LARP_SHARPENING"] = _cfg.Sharpening == "off" ? "0" : _cfg.Sharpening;
-            env["LARP_REFLEX"] = _gpu.IsNvidia ? _cfg.Reflex : "off";
+            string effReflex = "off";
+            if (_gpu.IsNvidia)
+            {
+                effReflex = string.Equals(_cfg.Reflex, "Auto", StringComparison.OrdinalIgnoreCase)
+                    ? (_cfg.FrameGen != "off" ? "on" : "off")
+                    : _cfg.Reflex;
+            }
+            env["LARP_REFLEX"] = effReflex;
             if (_cfg.Upscaler == "dlss" && _cfg.DlssPreset != "Default") env["LARP_DLSS_PRESET"] = _cfg.DlssPreset;
             if (_cfg.Upscaler != "off") env["LARP_UPSCALER_SCALE"] = _cfg.UpscalerScale;
 
-            env["LARP_FRAME_RATE"] = _cfg.FpsCap;
+            env["LARP_FRAME_RATE"] = string.Equals(_cfg.FpsCap, "Uncap", StringComparison.OrdinalIgnoreCase) ? "240" : _cfg.FpsCap;
             env["LARP_FRAME_GENERATION"] = _cfg.FrameGen;
             if (_cfg.FrameGen != "off")
             {
-                string fgBack = _cfg.FrameGenerator != "Auto" ? _cfg.FrameGenerator : (_gpu.IsNvidia ? "mvfg" : "fsr");
+                string fgBack = _cfg.FrameGenerator != "Auto"
+                    ? _cfg.FrameGenerator
+                    : (_gpu.IsNvidia ? (_cfg.FrameGen == "2x" ? "dlss" : "mvfg") : "fsr");
                 env["LARP_FRAME_GENERATOR"] = fgBack;
                 env["LARP_PRESENT_QUEUE"] = "1";
                 if (_cfg.FrameGen != "2x") env["LARP_MFG_UNLOCKER"] = "1";
