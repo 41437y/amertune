@@ -25,8 +25,8 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("AMER Launcher")]
 [assembly: AssemblyProduct("AMER")]
-[assembly: AssemblyVersion("5.2.1.0")]
-[assembly: AssemblyFileVersion("5.2.1.0")]
+[assembly: AssemblyVersion("5.2.2.0")]
+[assembly: AssemblyFileVersion("5.2.2.0")]
 
 namespace AmerLauncher
 {
@@ -1258,7 +1258,7 @@ namespace AmerLauncher
     // ========================================================================
     class LauncherForm : Form
     {
-        private const string AppVersion = "5.2.1";
+        private const string AppVersion = "5.2.2";
         private readonly string _larpRoot, _configPath;
         private readonly NativeApi.GpuInfo _gpu;
         private readonly Size _nativeRes;
@@ -1283,6 +1283,7 @@ namespace AmerLauncher
         private AppUpdater.ReleaseInfo _pendingUpdate = null;
         private string _missingAction = "";
         private int? _nvShaderHeapMb = null;
+        private bool _pagefilePrompted = false;
         private bool _switchedTo60 = false;
         private int _origHz = 0;
         private StreamWriter _logWriter;
@@ -1333,8 +1334,8 @@ namespace AmerLauncher
         private SegmentedControl _segConsole, _segDisplayMode, _segForceAf, _segAfterLaunch;
         private ModernDropdown _ddStreamBudget;
         private ToggleSwitch _tgOpt6Gb, _tgSkipIntro, _tgHdr, _tgForce60, _tgTrainer, _tgStrictAlias;
-        private Label _lblGameDirVal, _lblNvHeapVal, _lblAdvUpdateVal;
-        private AccentButton _btnNvHeap, _btnAdvCheckUpdate;
+        private Label _lblGameDirVal, _lblNvHeapVal, _lblPagefileVal, _lblAdvUpdateVal;
+        private AccentButton _btnNvHeap, _btnPagefile, _btnAdvCheckUpdate;
 
         // Logs
         private TextBox _txtConsole;
@@ -1796,6 +1797,13 @@ namespace AmerLauncher
             _btnNvHeap.Click += (s, e) => ApplyNvShaderHeap();
             nvHeapBox.Controls.AddRange(new Control[] { _lblNvHeapVal, _btnNvHeap });
 
+            Panel pagefileBox = new Panel { Size = Z(290, 30), BackColor = Color.Transparent };
+            _lblPagefileVal = new Label { Text = "Checking...", Location = P(0, 6), Size = Z(134, 20), AutoEllipsis = true, TextAlign = ContentAlignment.MiddleRight, Font = new Font("Segoe UI", 8.2f) };
+            _mutedLabels.Add(_lblPagefileVal);
+            _btnPagefile = new AccentButton("Fix Pagefile") { Location = P(142, 0), Size = Z(148, 30) };
+            _btnPagefile.Click += (s, e) => ApplyPagefileFix();
+            pagefileBox.Controls.AddRange(new Control[] { _lblPagefileVal, _btnPagefile });
+
             AccentButton bImportSaves = new AccentButton("Import Saves...") { Size = Z(146, 30) };
             bImportSaves.Click += (s, e) => ImportSavesFromFolder();
 
@@ -1825,6 +1833,7 @@ namespace AmerLauncher
             AddAdvGameRow("Stream Budget (MB)", "Streaming memory limit (Auto adapts dynamically).", _ddStreamBudget);
             AddAdvGameRow("Water Halo Alias Fix", "Strict tiled memory aliasing for beach/water artifacts (uses more VRAM).", _tgStrictAlias);
             AddAdvGameRow("Windows GPU Preference", "Force Windows to use your discrete GPU for larp.exe.", bGpuPref);
+            AddAdvGameRow("Windows Pagefile", "Virtual memory commit limit (>= 28 GB total recommended on <= 16 GB RAM).", pagefileBox);
             if (_gpu.IsNvidia) AddAdvGameRow("NVIDIA Shader Heap", "Raise driver shader heap (1024/2048 MiB) to prevent 0x887A0005 crashes (Admin UAC).", nvHeapBox);
 
             EventHandler sync = (s, e) =>
@@ -2186,6 +2195,12 @@ namespace AmerLauncher
                         : "Checking...");
             }
 
+            bool pfMissing, pfLowCommit;
+            long pfTotalPhysMb, pfCommitLimitMb, pfSizeMb;
+            string pfSummary, pfHeroMsg;
+            QueryPagefileStatus(out pfMissing, out pfLowCommit, out pfTotalPhysMb, out pfCommitLimitMb, out pfSizeMb, out pfSummary, out pfHeroMsg);
+            if (_lblPagefileVal != null) _lblPagefileVal.Text = pfSummary;
+
             string fgBack = EffectiveFgBackend();
             _missingAction = "";
             if (!hasGame) { _missingAction = "game"; _btnMissingFix.Text = "Select Game Folder"; }
@@ -2194,7 +2209,9 @@ namespace AmerLauncher
             else if (fgBack == "dlss" && !hasDlssFg) { _missingAction = "dlss_fg"; _btnMissingFix.Text = "Download DLSS FG"; }
             else if (fgBack == "mvfg" && (!hasDlssFg || !hasStreamline)) { _missingAction = "dlss_fg"; _btnMissingFix.Text = "Download Streamline"; }
             else if (fgBack == "fsr" && !hasFsr) { _missingAction = "fsr"; _btnMissingFix.Text = "Download FSR"; }
+            else if (pfMissing) { _missingAction = "pagefile_missing"; _btnMissingFix.Text = "Fix Pagefile"; }
             else if (_gpu.IsNvidia && _nvShaderHeapMb.HasValue && _nvShaderHeapMb.Value < 1024) { _missingAction = "nv_heap"; _btnMissingFix.Text = "Fix Shader Heap"; }
+            else if (pfLowCommit) { _missingAction = "pagefile_low"; _btnMissingFix.Text = "Fix Pagefile"; }
 
             bool busy = _downloadingRuntimes || (_activeProc != null && !_activeProc.HasExited);
             _btnMissingFix.Visible = !busy && !string.IsNullOrEmpty(_missingAction);
@@ -2205,6 +2222,7 @@ namespace AmerLauncher
             else if (_missingAction == "dlss") _lblHeroStatus.Text = "Missing bin\\dlss\\nvngx_dlss.dll — click Download DLSS.";
             else if (_missingAction == "fsr") _lblHeroStatus.Text = "Missing bin\\fsr\\ DLLs — click Download FSR.";
             else if (_missingAction == "dlss_fg") _lblHeroStatus.Text = "Missing Frame Gen DLLs in bin\\ — click " + _btnMissingFix.Text + ".";
+            else if (_missingAction == "pagefile_missing" || _missingAction == "pagefile_low") _lblHeroStatus.Text = pfHeroMsg;
             else if (_missingAction == "nv_heap") _lblHeroStatus.Text = "NVIDIA Shader Heap is 512 MiB (can cause 0x887A0005 crash) — click Fix Shader Heap.";
             else if (_pendingUpdate != null) _lblHeroStatus.Text = "Update available: AMER " + _pendingUpdate.TagName + " — click Check Update in the sidebar.";
             else _lblHeroStatus.Text = _importedSaveNotice;
@@ -2217,6 +2235,7 @@ namespace AmerLauncher
             if (_missingAction == "dlss_fg") { StartRuntimeDownload(!HasDlssCore(), true, false); return; }
             if (_missingAction == "fsr") { StartRuntimeDownload(false, false, true); return; }
             if (_missingAction == "nv_heap") { ApplyNvShaderHeap(); return; }
+            if (_missingAction == "pagefile_missing" || _missingAction == "pagefile_low") { ApplyPagefileFix(); return; }
         }
 
         private void PromptAndDownloadDlss()
@@ -2296,6 +2315,28 @@ namespace AmerLauncher
                     MessageBoxIcon.Warning);
                 if (dr == DialogResult.Cancel) return;
                 if (dr == DialogResult.Yes) { ApplyNvShaderHeap(); }
+            }
+            else if (!precompile && (_missingAction == "pagefile_missing" || (_missingAction == "pagefile_low" && !_pagefilePrompted)))
+            {
+                bool isMissing = _missingAction == "pagefile_missing";
+                _pagefilePrompted = true;
+                var msCheck = NativeApi.GetMemoryStatus();
+                long physMb = (long)(msCheck.ullTotalPhys >> 20);
+                long commitMb = (long)(msCheck.ullTotalPageFile >> 20);
+                if (isMissing || physMb <= 13312)
+                {
+                    DialogResult dr = MessageBox.Show(
+                        (isMissing
+                            ? "No Windows Paging File is active. GTA VI / LarpCity needs virtual memory commit headroom and will crash or freeze without a pagefile.\n\n"
+                            : string.Format("Your PC has {0:F1} GB RAM and a {1:F1} GB Windows commit limit. Low commit headroom (< 28 GB) can cause shader-compile stalls or OOM.\n\n", physMb / 1024.0, commitMb / 1024.0)) +
+                        "Configure a 24–32 GB Windows Paging File now (1 Admin UAC prompt; restart required afterwards)?\n\n" +
+                        "Yes = Fix Pagefile\nNo = Launch anyway",
+                        "AMER — Windows Paging File",
+                        MessageBoxButtons.YesNoCancel,
+                        MessageBoxIcon.Warning);
+                    if (dr == DialogResult.Cancel) return;
+                    if (dr == DialogResult.Yes) { ApplyPagefileFix(); }
+                }
             }
 
             foreach (string sub in new[] { "cache", @"cache\pipelines", "data", "logs", "mods" })
@@ -2395,7 +2436,9 @@ namespace AmerLauncher
             {
                 env["LARP_PRELOAD"] = "1";
                 env["LARP_CORES"] = "free";
-                env["LARP_PRELOAD_THREADS"] = Math.Max(4, Math.Min(16, _logicalCores - 2)).ToString(CultureInfo.InvariantCulture);
+                long ramGb = (long)(NativeApi.GetMemoryStatus().ullTotalPhys >> 30);
+                int maxPreload = ramGb <= 12 ? 4 : (ramGb <= 16 ? 8 : 16);
+                env["LARP_PRELOAD_THREADS"] = Math.Max(2, Math.Min(maxPreload, _logicalCores - 2)).ToString(CultureInfo.InvariantCulture);
             }
 
             string argLine = string.Join(" ", args);
@@ -2640,6 +2683,133 @@ namespace AmerLauncher
                 MessageBox.Show("NVIDIA Shader Heap was not updated. Please ensure you accepted the Administrator prompt.", "AMER", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
+        private static void QueryPagefileStatus(out bool missing, out bool lowCommit, out long totalPhysMb, out long commitLimitMb, out long pageFileMb, out string summary, out string heroMsg)
+        {
+            var ms = NativeApi.GetMemoryStatus();
+            totalPhysMb = (long)(ms.ullTotalPhys >> 20);
+            commitLimitMb = (long)(ms.ullTotalPageFile >> 20);
+            pageFileMb = Math.Max(0L, commitLimitMb - totalPhysMb);
+
+            bool hasExistingReg = false;
+            try
+            {
+                using (RegistryKey k = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management"))
+                {
+                    if (k != null)
+                    {
+                        string[] ex = k.GetValue("ExistingPageFiles") as string[];
+                        if (ex != null && ex.Any(s => !string.IsNullOrWhiteSpace(s))) hasExistingReg = true;
+                    }
+                }
+            }
+            catch { hasExistingReg = pageFileMb >= 1024; }
+
+            missing = !hasExistingReg || pageFileMb < 1024;
+            lowCommit = !missing && ((totalPhysMb <= 17408 && commitLimitMb < 28672) || commitLimitMb < 24576);
+
+            double pfGb = pageFileMb / 1024.0;
+            double commitGb = commitLimitMb / 1024.0;
+            if (missing)
+            {
+                summary = "Missing! (0 GB)";
+                heroMsg = "No Windows Paging File detected (causes OOM crashes/stalls) — click Fix Pagefile.";
+            }
+            else if (lowCommit)
+            {
+                summary = string.Format(CultureInfo.InvariantCulture, "Low ({0:F0}G PF / {1:F0}G)", pfGb, commitGb);
+                heroMsg = string.Format(CultureInfo.InvariantCulture, "Low Windows Pagefile / Commit Limit ({0:F0} GB) — click Fix Pagefile (24-32 GB recommended).", commitGb);
+            }
+            else
+            {
+                summary = string.Format(CultureInfo.InvariantCulture, "{0:F0}G PF / {1:F0}G OK", pfGb, commitGb);
+                heroMsg = "";
+            }
+        }
+
+        private void ApplyPagefileFix()
+        {
+            DriveInfo bestDrive = null;
+            try
+            {
+                string larpDriveRoot = Path.GetPathRoot(_larpRoot) ?? "";
+                var fixedDrives = DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady).ToList();
+                bestDrive = fixedDrives.FirstOrDefault(d => string.Equals(d.Name, larpDriveRoot, StringComparison.OrdinalIgnoreCase) && d.AvailableFreeSpace >= 38L * 1024 * 1024 * 1024)
+                    ?? fixedDrives.OrderByDescending(d => d.AvailableFreeSpace).FirstOrDefault();
+            }
+            catch { }
+
+            if (bestDrive == null)
+            {
+                MessageBox.Show("Could not detect a ready local drive for pagefile.sys.", "AMER", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            long freeGb = bestDrive.AvailableFreeSpace / (1024L * 1024L * 1024L);
+            int initMb = freeGb >= 40 ? 24576 : (freeGb >= 28 ? 16384 : 0);
+            int maxMb  = freeGb >= 40 ? 32768 : (freeGb >= 28 ? 24576 : 0);
+            if (initMb == 0)
+            {
+                MessageBox.Show(string.Format("Drive {0} only has {1} GB free (at least 28 GB free is recommended for a 16-24 GB pagefile).", bestDrive.Name, freeGb),
+                    "AMER — Windows Paging File", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            string pfPath = bestDrive.Name.TrimEnd('\\') + "\\pagefile.sys";
+            DialogResult confirm = MessageBox.Show(
+                string.Format("Configure Windows Paging File on {0} ({1}–{2} MB; {3} GB free)?\n\nRequires 1 Administrator UAC prompt and a Windows restart afterwards to take effect.",
+                    pfPath, initMb, maxMb, freeGb),
+                "AMER — Fix Windows Paging File",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question);
+            if (confirm != DialogResult.Yes) return;
+
+            string psScript = string.Format(CultureInfo.InvariantCulture,
+                "$ErrorActionPreference='Stop'; " +
+                "$cs=Get-CimInstance Win32_ComputerSystem; " +
+                "if($cs.AutomaticManagedPagefile){{ Set-CimInstance -InputObject $cs -Property @{{AutomaticManagedPagefile=$false}} }}; " +
+                "Get-CimInstance Win32_PageFileSetting -ErrorAction SilentlyContinue | Remove-CimInstance -ErrorAction SilentlyContinue; " +
+                "New-CimInstance -ClassName Win32_PageFileSetting -Property @{{Name='{0}';InitialSize={1};MaximumSize={2}}} | Out-Null",
+                pfPath.Replace("'", "''"), initMb, maxMb);
+            string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(psScript));
+
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo
+                {
+                    FileName = "powershell.exe",
+                    Arguments = "-NoProfile -ExecutionPolicy Bypass -EncodedCommand " + encoded,
+                    UseShellExecute = true,
+                    Verb = "runas",
+                    WindowStyle = ProcessWindowStyle.Hidden
+                };
+                using (Process p = Process.Start(psi))
+                {
+                    if (p != null) p.WaitForExit(20000);
+                    if (p == null || p.ExitCode != 0)
+                    {
+                        MessageBox.Show("Windows Paging File update did not complete (exit code " + (p != null ? p.ExitCode.ToString(CultureInfo.InvariantCulture) : "?") + ").",
+                            "AMER", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+                }
+            }
+            catch (System.ComponentModel.Win32Exception ex)
+            {
+                if (ex.NativeErrorCode == 1223) return;
+                MessageBox.Show("Failed to configure Windows Paging File:\n" + ex.Message, "AMER", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Failed to configure Windows Paging File:\n" + ex.Message, "AMER", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            RefreshReadiness();
+            MessageBox.Show(string.Format("Windows Paging File configured ({0}: {1}–{2} MB).\nPlease restart Windows so the new virtual memory commit limit becomes active.", pfPath, initMb, maxMb),
+                "AMER — Restart Recommended", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
         private void TrimDrawnPipelines()
         {
             string f = Path.Combine(_larpRoot, @"cache\pipelines\drawn-pipelines.txt");
@@ -2666,7 +2836,11 @@ namespace AmerLauncher
             if (!Directory.Exists(srDir)) return "none";
             try
             {
-                string[] files = Directory.GetFiles(srDir, "*.dxil");
+                string[] files = Directory.GetFiles(srDir)
+                    .Where(f => f.EndsWith(".dxil", StringComparison.OrdinalIgnoreCase)
+                        || f.EndsWith(".views", StringComparison.OrdinalIgnoreCase)
+                        || f.EndsWith(".interface", StringComparison.OrdinalIgnoreCase))
+                    .ToArray();
                 Array.Sort(files, StringComparer.OrdinalIgnoreCase);
                 StringBuilder sb = new StringBuilder();
                 foreach (string f in files)
@@ -3659,19 +3833,23 @@ namespace AmerLauncher
                 try { File.Copy(dstLarp, dstLarp + ".before-update.bak", true); } catch { }
             }
 
-            // Replace validated .dxil shader-replace set cleanly (never touch shader-replace-disabled)
+            // Replace validated .dxil + .views/.interface shader-replace set cleanly (never touch shader-replace-disabled)
             string srcShaders = Path.Combine(bundleRoot, @"bin\shader-replace");
             if (Directory.Exists(srcShaders))
             {
                 string dstShaders = Path.Combine(larpRoot, @"bin\shader-replace");
                 Directory.CreateDirectory(dstShaders);
-                foreach (string oldDxil in Directory.GetFiles(dstShaders, "*.dxil"))
+                string[] exts = new[] { "*.dxil", "*.views", "*.interface" };
+                foreach (string ext in exts)
                 {
-                    try { File.Delete(oldDxil); } catch { }
-                }
-                foreach (string srcDxil in Directory.GetFiles(srcShaders, "*.dxil"))
-                {
-                    File.Copy(srcDxil, Path.Combine(dstShaders, Path.GetFileName(srcDxil)), true);
+                    foreach (string oldFile in Directory.GetFiles(dstShaders, ext))
+                    {
+                        try { File.Delete(oldFile); } catch { }
+                    }
+                    foreach (string srcFile in Directory.GetFiles(srcShaders, ext))
+                    {
+                        File.Copy(srcFile, Path.Combine(dstShaders, Path.GetFileName(srcFile)), true);
+                    }
                 }
             }
 

@@ -44,8 +44,8 @@ NVIDIA note: driver **616.92** is the most stable version tested so far (**621.x
 
 ## Setup Guide
 
-### 1. Windows Pagefile Setup (16 GB RAM - Do First)
-Recommended on 16 GB RAM PCs before compiling shaders or playing, to prevent out-of-commit crashes:
+### 1. Windows Pagefile Setup (12-16 GB RAM - Do First)
+Recommended on 12-16 GB RAM PCs before compiling shaders or playing, to prevent out-of-commit crashes/stalls (`AmerLauncher.exe` now checks this automatically and provides a 1-click **Fix Pagefile** button):
 1. Press `Win + R`, type `SystemPropertiesPerformance.exe`, and press **Enter**.
 2. Open the **Advanced** tab, then click **Change...** under **Virtual memory**.
 3. Uncheck **Automatically manage paging file size for all drives**.
@@ -99,6 +99,7 @@ Recommended on 16 GB RAM PCs before compiling shaders or playing, to prevent out
 - **FPS drops to ~15 FPS on 6 GB GPUs:** VRAM spilled into system RAM over PCIe. Keep **6 GB VRAM Optimization ON**, **Frame Generation OFF**, and **Console Profile** on `series-s`.
 - **Optimus laptop using iGPU:** open **Settings -> Advanced** and click **Set High-Perf GPU** (no admin required).
 - **NVIDIA `0x887A0005` Device Lost crash:** click **Fix Shader Heap** on the **Play** tab (or **Settings -> Advanced -> Set Shader Heap**) to raise `larp.exe`'s NVIDIA Shader Heap from 512 MiB to `1024 MiB` (6 GB) / `2048 MiB` (8 GB+).
+- **Game freezes/stalls or low commit headroom (`12-16 GB RAM`):** click **Fix Pagefile** inside `AmerLauncher.exe` (or **Settings -> Advanced -> Windows Pagefile**) to configure `24-32 GB`, then restart Windows.
 - **Crash or bad `settings.ini` tweak:** check the **Logs** tab (`logs\play.log`), or click **Restore Backup** in **Settings -> Advanced**.
 - **Uneven 30/60 FPS pacing on 144 Hz laptops:** enable **Temporary 60 Hz** in **Settings -> Advanced** (auto-restores 144 Hz on exit).
 
