@@ -4648,7 +4648,7 @@ impl State {
             };
             #[cfg(feature = "diagnostics")]
             if let Some((written, seq_then, ended_then)) = swept
-                && let before = &_before
+                && let before = &before
                 && let Some(what) = Picks::unheard(before.as_ref(), view.is_some(), now.as_ref())
                 && !written
             {

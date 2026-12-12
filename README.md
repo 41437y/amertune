@@ -75,14 +75,15 @@ Recommended on 16 GB RAM PCs before compiling shaders or playing, to prevent out
 | Setting | 6 GB GPU | 8 GB+ GPU |
 | :--- | :--- | :--- |
 | Resolution | Native (1920x1080) | Native (1080p / 1440p) |
-| Frame Rate Cap | `30` or `60` | `60` |
-| Upscaler & Scale | `dlss` / `fsr` at `0.50` - `0.5333` | `dlss` / `fsr` at `0.58` - `0.667` |
-| Frame Generation | `off` (+400-500 MB VRAM) | `off` or `2x` |
+| Frame Rate Cap | `30`, `60`, or `Uncap` | `60` or `Uncap` |
+| Upscaler & Scale | `dlss` / `fsr` at `0.50` (auto with 6 GB opt) | `dlss` / `fsr` at `0.58` - `0.667` |
+| Frame Generation | `off` (Native) or `2x` `dlss` (+224 MB VRAM) | `off` or `2x` `dlss` |
+| NVIDIA Reflex (`Settings`) | `Auto` (ON with FG, OFF in Native) | `Auto` |
 | Texture Detail | `full` | `full` |
 | 6 GB VRAM Optimization | **ON** (auto on <= 6 GB) | **OFF** |
 | Console Profile (`Advanced`) | `series-s` | `series-x` or `series-s` |
 
-- **`6 GB VRAM Optimization`:** turns on Tier-A heap tuning (`LARP_TIER_A_TUNE=1`), 4K-to-1080p UI target scaling (`LARP_UI_HALF=1`, saves ~420 MB VRAM with 0% visual loss), async residency, `series-s`, and `Auto` stream budget.
+- **`6 GB VRAM Optimization`:** turns on Tier-A heap tuning (`LARP_TIER_A_TUNE=1`), 4K-to-1080p UI target scaling (`LARP_UI_HALF=1`, saves ~420 MB VRAM with 0% visual loss), `0.50` render scale, async residency, `series-s`, and `Auto` stream budget.
 - **`default` in Settings:** leaves the key out of `settings.ini` so the console profile's stock value is used. Any changed option gets a red dot and a `settings.ini.launcher.bak` backup is saved automatically.
 
 ### 5. Compile Shaders & Play
@@ -149,14 +150,15 @@ Sangat disarankan untuk PC/laptop RAM 16 GB sebelum compile shader atau main, su
 | Setting | GPU 6 GB | GPU 8 GB+ |
 | :--- | :--- | :--- |
 | Resolution | Resolusi asli (1920x1080) | Resolusi asli (1080p / 1440p) |
-| Frame Rate Cap | `30` atau `60` | `60` |
-| Upscaler & Scale | `dlss` / `fsr` di `0.50` - `0.5333` | `dlss` / `fsr` di `0.58` - `0.667` |
-| Frame Generation | `off` (makan +400-500 MB VRAM) | `off` atau `2x` |
+| Frame Rate Cap | `30`, `60`, atau `Uncap` | `60` atau `Uncap` |
+| Upscaler & Scale | `dlss` / `fsr` di `0.50` (otomatis dengan opt 6 GB) | `dlss` / `fsr` di `0.58` - `0.667` |
+| Frame Generation | `off` (Native) atau `2x` `dlss` (+224 MB VRAM) | `off` atau `2x` `dlss` |
+| NVIDIA Reflex (`Settings`) | `Auto` (ON saat FG, OFF saat Native) | `Auto` |
 | Texture Detail | `full` | `full` |
 | 6 GB VRAM Optimization | **ON** (otomatis di <= 6 GB) | **OFF** |
 | Console Profile (`Advanced`) | `series-s` | `series-x` atau `series-s` |
 
-- **`6 GB VRAM Optimization`:** mengaktifkan tuning heap Tier-A (`LARP_TIER_A_TUNE=1`), target UI 4K ke 1080p (`LARP_UI_HALF=1`, hemat ~420 MB VRAM tanpa nurunin grafis game), async residency, `series-s`, dan Stream Budget `Auto`.
+- **`6 GB VRAM Optimization`:** mengaktifkan tuning heap Tier-A (`LARP_TIER_A_TUNE=1`), target UI 4K ke 1080p (`LARP_UI_HALF=1`, hemat ~420 MB VRAM tanpa nurunin grafis game), render scale `0.50`, async residency, `series-s`, dan Stream Budget `Auto`.
 - **`default` di Settings:** menghapus baris itu dari `settings.ini` supaya ikut bawaan asli profil konsol (`series-s` / `series-x`). Setting yang diubah ditandai titik merah dan backup `settings.ini.launcher.bak` dibuat otomatis.
 
 ### 5. Compile Shaders & Main
@@ -178,18 +180,19 @@ Sangat disarankan untuk PC/laptop RAM 16 GB sebelum compile shader atau main, su
 
 ## Benchmark
 
-Measured on **RTX 4050 Laptop 6 GB** (`5,152 MB` Windows WDDM budget) + **i7-13620H** + **16 GB DDR4-3200**, **v5.0.9**, native rendered frames (**Frame Generation OFF**), `1920x1080`, `DLSS Preset M`, `texture_detail = full`, `series-s`, `6 GB VRAM Optimization = ON`:
+Measured on **RTX 4050 Laptop 6 GB** (`5,152 MB` Windows WDDM budget) + **i7-13620H** + **16 GB DDR4-3200**, **v5.2.1**, `1920x1080`, `DLSS Preset M`, `texture_detail = full`, `series-s`, `6 GB VRAM Optimization = ON`:
 
-| Scene Density (Draw Calls) | Base FPS (Native, FG OFF) | Notes |
-| :--- | :--- | :--- |
-| 3,500 - 5,000 draws | `32.8 FPS` | Normal outdoor |
-| 5,000 - 7,000 draws | `29.7 FPS` (median `30.3`) | Dense city (`~6,473` draws) |
-| 7,000+ draws | `27.7 FPS` (max `36.0`) | Heavy scene (`~7,988` draws) |
+| Mode | Scene Density (Draw Calls) | FPS | Notes |
+| :--- | :--- | :--- | :--- |
+| Native (`0.50`, FG OFF, Reflex `Auto` -> `off`) | 500 - 2,000 draws | `42.1 FPS` | Interior / light outdoor (`Prep 2.1 ms`) |
+| Native (`0.50`, FG OFF, Reflex `Auto` -> `off`) | 2,000 - 3,500 draws | `36.2 FPS` | Outdoor (`Prep 2.2 ms`) |
+| Native (`0.50`, FG OFF, Reflex `Auto` -> `off`) | 3,500 - 5,000 draws | `33.8 - 35.0 FPS` | Medium city (`Prep 2.8 ms`) |
+| Native (`0.50`, FG OFF, Reflex `Auto` -> `off`) | 5,000 - 7,000 draws | `28.4 - 30.4 FPS` | Dense city (`~5,978` draws, peak `30.9`) |
+| DLSS FG `2x` (`0.5333`, Reflex `on`) | 3,500 - 5,000 draws | `~64.2 FPS` displayed | `32.1 FPS` base (`j95 = 7.99 ms`) |
+| DLSS FG `2x` (`0.5333`, Reflex `on`) | 5,000 - 7,000 draws | `~60.9 FPS` displayed | `30.4 FPS` base (`j95 = 7.15 ms`, `~5,681` draws) |
 
-- **VRAM 3D Peak:** `4,896 / 5,152 MB` (`0` over-budget events, `0` errors)
-- **Frame Pacing (`>= 3,500` draws):** `j95 = 14.95 ms`, `P99 = 52.02 ms`, `GPU Busy = 99.2%`
-
-*Results vary by GPU, driver, and scene. 8 GB+ GPUs run with more VRAM headroom and higher render scales.*
+- **VRAM 3D Peak:** `4,509 / 5,152 MB` in Native (`643 MB` headroom, `0` stream refusals, `0` errors) and `4,932 / 5,152 MB` with DLSS FG `2x` (`0` over-budget events)
+- **Full Ray Tracing active:** RTGI, RT Reflections, and RT Shadows run by default on all RTX/RX cards; 8 GB+ and desktop GPUs achieve higher base FPS and render scales.
 
 ## Building From Source
 

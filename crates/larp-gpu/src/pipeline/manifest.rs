@@ -50,7 +50,7 @@ const STALE: &str = "another build's, replaced at the next save";
 
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, logging and this switch itself.
-const RUNTIME_ONLY: [&str; 39] = [
+const RUNTIME_ONLY: [&str; 64] = [
     "LARP_PRELOAD",
     "LARP_KEEP_GRAPHICS_PIPELINES",
     "LARP_KEEP_DRAWN_PIPELINES",
@@ -85,11 +85,40 @@ const RUNTIME_ONLY: [&str; 39] = [
     "LARP_TILED_STRICT_ALIAS",
     "LARP_UI_HALF",
     "LARP_ASYNC_RESIDENT",
+    "LARP_SUBMIT_AHEAD",
     "LARP_INFLATE_CACHE_MB",
     "LARP_INFLATE_STATS",
     "LARP_TRACY_FINE",
     "LARP_TRACY_WAIT",
     "LARP_WARM_MANIFEST",
+    // Pure presentation/FG/upscaler/input/dstorage/RAM-trim knobs verified
+    // unreferenced by `larp-shader`, `shader_cache`, `shader_replace`, or
+    // `pipeline` blob keys — switching Native <-> FG2x or FPS cap never
+    // invalidates `warm-manifest-v1.bin`.
+    "LARP_SHED_DXIL",
+    "LARP_FRAME_GENERATION",
+    "LARP_FRAME_GENERATOR",
+    "LARP_FRAME_RATE",
+    "LARP_FG_FENCE_CAP",
+    "LARP_MFG_UNLOCKER",
+    "LARP_UPSCALER",
+    "LARP_UPSCALER_SCALE",
+    "LARP_DLSS_PRESET",
+    "LARP_SHARPENING",
+    "LARP_DISPLAY_MODE",
+    "LARP_BORDERLESS_EXACT",
+    "LARP_NO_TEARING",
+    "LARP_RESOLUTION",
+    "LARP_SEND_AS_PREPARED",
+    "LARP_PROMPTS",
+    "LARP_DUALSENSE",
+    "LARP_DS_TRIGGERS",
+    "LARP_DS_HAPTICS",
+    "LARP_TITLE_WATCHDOG",
+    "LARP_XMA_PRIORITY",
+    "LARP_DSTORAGE_CACHE_GB",
+    "LARP_DSTORAGE_WORKERS",
+    "LARP_DSTORAGE_STAGING_MB",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["LARP_PRELOAD_", "LARP_LOG_"];
