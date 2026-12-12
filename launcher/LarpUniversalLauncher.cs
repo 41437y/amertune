@@ -25,8 +25,8 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("AMER Launcher")]
 [assembly: AssemblyProduct("AMER")]
-[assembly: AssemblyVersion("5.2.2.0")]
-[assembly: AssemblyFileVersion("5.2.2.0")]
+[assembly: AssemblyVersion("5.2.3.0")]
+[assembly: AssemblyFileVersion("5.2.3.0")]
 
 namespace AmerLauncher
 {
@@ -1258,7 +1258,7 @@ namespace AmerLauncher
     // ========================================================================
     class LauncherForm : Form
     {
-        private const string AppVersion = "5.2.2";
+        private const string AppVersion = "5.2.3";
         private readonly string _larpRoot, _configPath;
         private readonly NativeApi.GpuInfo _gpu;
         private readonly Size _nativeRes;
@@ -2418,7 +2418,7 @@ namespace AmerLauncher
                 env["LARP_PRESENT_QUEUE"] = "1";
                 if (_cfg.FrameGen != "2x") env["LARP_MFG_UNLOCKER"] = "1";
             }
-            else { env["LARP_PRESENT_QUEUE"] = "0"; }
+            else { env["LARP_PRESENT_QUEUE"] = _gpu.IsNvidia ? "1" : "0"; }
 
             args.Add("run");
             args.Add("\"" + gameExe + "\"");

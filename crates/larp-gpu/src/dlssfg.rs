@@ -3056,10 +3056,10 @@ pub(crate) fn present(
     let now = Instant::now();
     if let Some(last) = p.last.replace(now) {
         p.step = now.duration_since(last);
-        // Half the last step and half the one before: one long frame does
-        // not double the next frame's steps.
+        // Three-quarters running interval and one-quarter last step: damps
+        // single-frame spikes so pacing stays smooth across camera pans.
         let step = clamp_step(p.step);
-        p.interval = (p.interval + step) / 2;
+        p.interval = (p.interval * 3 + step) / 4;
     }
     let inputs = held(&SUBMITTED).take();
     // Why this frame is presented as it is, if it is.
@@ -3528,6 +3528,34 @@ fn finish_present(host: &Host, pending: PendingPresent) {
     PRESENTED.fetch_add(1, Relaxed);
 }
 
+/// Final spin-wait margin (`1.5 ms`) before a paced present deadline so Windows
+/// `Condvar::wait_timeout` timer overshoot does not jitter FG frame pacing.
+const PACER_SPIN_MARGIN: Duration = Duration::from_micros(1500);
+
+/// Sleeps on `WAITING` up to `PACER_SPIN_MARGIN` before `at`, then drops the
+/// `PRESENTING` lock and spins the final tail to hit `at` cleanly.
+fn wait_for_deadline<'a>(
+    guard: std::sync::MutexGuard<'a, Option<Presenting>>,
+    at: Instant,
+) -> std::sync::MutexGuard<'a, Option<Presenting>> {
+    let now = Instant::now();
+    if at <= now {
+        return guard;
+    }
+    let remaining = at - now;
+    if remaining > PACER_SPIN_MARGIN {
+        return WAITING
+            .wait_timeout(guard, remaining - PACER_SPIN_MARGIN)
+            .unwrap_or_else(|e| e.into_inner())
+            .0;
+    }
+    drop(guard);
+    while Instant::now() < at {
+        std::hint::spin_loop();
+    }
+    held(&PRESENTING)
+}
+
 /// The thread that shows the pictures that wait, each at its time.
 fn pacer() {
     PACING.with(|p| p.set(true));
@@ -3558,10 +3586,7 @@ fn pacer() {
                     presenting = WAITING.wait(presenting).unwrap_or_else(|e| e.into_inner());
                 }
                 Next::At(at) => {
-                    let now = Instant::now();
-                    if at > now {
-                        presenting = WAITING.wait_timeout(presenting, at - now).unwrap_or_else(|e| e.into_inner()).0;
-                    }
+                    presenting = wait_for_deadline(presenting, at);
                 }
                 Next::Made(value, frame) => {
                     let fence = p.fence.clone();
@@ -3619,7 +3644,7 @@ fn pacer() {
             Some(at) => {
                 let now = Instant::now();
                 if at > now {
-                    WAITING.wait_timeout(presenting, at - now).unwrap_or_else(|e| e.into_inner()).0
+                    wait_for_deadline(presenting, at)
                 } else {
                     if let Some(p) = presenting.as_mut()
                         && let Some((shown, skipped)) = take_due(&mut p.waiting, now)

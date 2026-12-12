@@ -183,7 +183,7 @@ Sangat disarankan untuk PC/laptop RAM 16 GB sebelum compile shader atau main, su
 
 ## Benchmark
 
-Measured on **RTX 4050 Laptop 6 GB** (`5,152 MB` Windows WDDM budget) + **i7-13620H** + **16 GB DDR4-3200**, **v5.2.1**, `1920x1080`, `DLSS Preset M`, `texture_detail = full`, `series-s`, `6 GB VRAM Optimization = ON`:
+Measured on **RTX 4050 Laptop 6 GB** (`5,152 MB` Windows WDDM budget) + **i7-13620H** + **16 GB DDR4-3200**, **v5.2.1 - v5.2.3**, `1920x1080`, `DLSS Preset M`, `texture_detail = full`, `series-s`, `6 GB VRAM Optimization = ON`:
 
 | Mode | Scene Density (Draw Calls) | FPS | Notes |
 | :--- | :--- | :--- | :--- |
@@ -191,10 +191,10 @@ Measured on **RTX 4050 Laptop 6 GB** (`5,152 MB` Windows WDDM budget) + **i7-136
 | Native (`0.50`, FG OFF, Reflex `Auto` -> `off`) | 2,000 - 3,500 draws | `36.2 FPS` | Outdoor (`Prep 2.2 ms`) |
 | Native (`0.50`, FG OFF, Reflex `Auto` -> `off`) | 3,500 - 5,000 draws | `33.8 - 35.0 FPS` | Medium city (`Prep 2.8 ms`) |
 | Native (`0.50`, FG OFF, Reflex `Auto` -> `off`) | 5,000 - 7,000 draws | `28.4 - 30.4 FPS` | Dense city (`~5,978` draws, peak `30.9`) |
-| DLSS FG `2x` (`0.5333`, Reflex `on`) | 3,500 - 5,000 draws | `~64.2 FPS` displayed | `32.1 FPS` base (`j95 = 7.99 ms`) |
-| DLSS FG `2x` (`0.5333`, Reflex `on`) | 5,000 - 7,000 draws | `~60.9 FPS` displayed | `30.4 FPS` base (`j95 = 7.15 ms`, `~5,681` draws) |
+| DLSS FG `2x` (`v5.2.3`, `0.50`, Reflex `on`) | 3,500 - 5,000 draws | `~64.4 FPS` displayed | `32.2 FPS` base (`j95 = 5.27 ms`, `~4,868` draws) |
+| DLSS FG `2x` (`v5.2.3`, `0.50`, Reflex `on`) | 5,000 - 7,000 draws | `~61.7 FPS` displayed | `30.8 FPS` base (`j95 = 7.11 ms`, `~5,265` draws) |
 
-- **VRAM 3D Peak:** `4,509 / 5,152 MB` in Native (`643 MB` headroom, `0` stream refusals, `0` errors) and `4,932 / 5,152 MB` with DLSS FG `2x` (`0` over-budget events)
+- **VRAM 3D Peak (`v5.2.3`):** `4,509 / 5,152 MB` in Native (`643 MB` headroom) and `4,623 / 5,152 MB` with DLSS FG `2x` (`529 MB` headroom, `0` stream refusals, `0` PSO mid-play stalls, `0` errors)
 - **Full Ray Tracing active:** RTGI, RT Reflections, and RT Shadows run by default on all RTX/RX cards; 8 GB+ and desktop GPUs achieve higher base FPS and render scales.
 
 ## Building From Source
