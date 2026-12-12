@@ -61,14 +61,14 @@ Recommended on 12-16 GB RAM PCs before compiling shaders or playing, to prevent 
    Get-FileHash -Algorithm SHA256 .\AMER-*-Win64.zip
    ```
 2. Extract to an SSD folder (e.g. `D:\AMER`).
-3. **DLSS / FSR:** NVIDIA DLSS and AMD FSR DLLs are not bundled in the ZIP. You can copy `bin\dlss\` and `bin\fsr\` from an existing install (for VODKA, copy its root `dlss\` and `fsr\` folders into `bin\`), or download official SHA-256 verified DLLs directly inside **`AmerLauncher.exe`** (**Play** prompt or **Settings -> Upscaling -> Upscaler DLLs**).
+3. **DLSS / FSR:** NVIDIA DLSS and AMD FSR DLLs are not bundled in the ZIP. You can copy `bin\dlss\` and `bin\fsr\` from an existing install (for VODKA, copy its root `dlss\` and `fsr\` folders into `bin\`), or download official SHA-256 verified DLLs directly inside **`AmerLauncher.exe`** (**Play** prompt or **Setup -> Upscaler DLLs**).
 
 ### 3. First Launch
-1. Run **`AmerLauncher.exe`** (~145 KB, `.NET 4.8` native, ~24 MB RAM, 0 MB VRAM).
+1. Run **`AmerLauncher.exe`** (~205 KB, `.NET 4.8` native, ~24 MB RAM, 0 MB VRAM).
    Because it is unsigned, Windows SmartScreen may ask first. Click **More info -> Run anyway**, or compile it yourself from `launcher/`.
-2. Click **Select Game Folder** and choose the folder containing `game_scarlett_master.exe`.
-3. Adjust **Quick Settings** on the **Play** tab (everything auto-saves).
-4. **Existing saves:** AMER never overwrites saves. Existing saves in `.\data\` or `%LOCALAPPDATA%\larp\data\` are detected and carried over automatically (original files stay untouched). For saves in another custom folder, use **Settings -> Advanced -> Import Saves...**.
+2. Click **Select Game Folder** (or open **Setup -> Fix Recommended**) and choose the folder containing `game_scarlett_master.exe`.
+3. Adjust your options on the **Play** tuning grid (everything auto-saves).
+4. **Existing saves:** AMER never overwrites saves. Existing saves in `.\data\` or `%LOCALAPPDATA%\larp\data\` are detected and carried over automatically (original files stay untouched). For saves in another custom folder, use **Setup -> Import Saves...**.
 
 ### 4. Recommended Settings
 
@@ -138,14 +138,14 @@ Sangat disarankan untuk PC/laptop RAM 16 GB sebelum compile shader atau main, su
    Get-FileHash -Algorithm SHA256 .\AMER-*-Win64.zip
    ```
 2. Ekstrak ke folder di SSD (misal `D:\AMER`).
-3. **DLSS / FSR:** DLL resmi NVIDIA DLSS dan AMD FSR tidak ikut dibundel di ZIP. Kamu bisa menyalin folder `bin\dlss\` dan `bin\fsr\` dari instalasi Larp lama (kalau dari VODKA, salin folder `dlss\` dan `fsr\` ke dalam `bin\`), atau download langsung yang versi resmi terverifikasi SHA-256 lewat tombol di **`AmerLauncher.exe`** (tombol di **Play** atau **Settings -> Upscaling -> Upscaler DLLs**).
+3. **DLSS / FSR:** DLL resmi NVIDIA DLSS dan AMD FSR tidak ikut dibundel di ZIP. Kamu bisa menyalin folder `bin\dlss\` dan `bin\fsr\` dari instalasi Larp lama (kalau dari VODKA, salin folder `dlss\` dan `fsr\` ke dalam `bin\`), atau download langsung yang versi resmi terverifikasi SHA-256 lewat tombol di **`AmerLauncher.exe`** (tombol di **Play** atau **Setup -> Upscaler DLLs**).
 
 ### 3. Jalankan Pertama Kali
-1. Buka **`AmerLauncher.exe`** (~145 KB, native `.NET 4.8`, ~24 MB RAM, 0 MB VRAM).
+1. Buka **`AmerLauncher.exe`** (~205 KB, native `.NET 4.8`, ~24 MB RAM, 0 MB VRAM).
    Kalau Windows SmartScreen muncul karena file belum di-sign, klik **More info -> Run anyway**, atau compile sendiri dari `launcher/`.
-2. Klik **Select Game Folder**, lalu pilih folder yang berisi `game_scarlett_master.exe`.
-3. Atur **Quick Settings** di tab **Play** (semua langsung tersimpan otomatis).
-4. **Lanjut save-an lama:** AMER tidak menimpa save game. Save lama di `.\data\` maupun `%LOCALAPPDATA%\larp\data\` otomatis terdeteksi dan dilanjutkan (file asli tetap utuh). Jika save ada di folder lain, gunakan **Settings -> Advanced -> Import Saves...**.
+2. Klik **Select Game Folder** (atau buka **Setup -> Fix Recommended**), lalu pilih folder yang berisi `game_scarlett_master.exe`.
+3. Atur konfigurasi di grid **Play** (semua langsung tersimpan otomatis).
+4. **Lanjut save-an lama:** AMER tidak menimpa save game. Save lama di `.\data\` maupun `%LOCALAPPDATA%\larp\data\` otomatis terdeteksi dan dilanjutkan (file asli tetap utuh). Jika save ada di folder lain, gunakan **Setup -> Import Saves...**.
 
 ### 4. Rekomendasi Setting
 

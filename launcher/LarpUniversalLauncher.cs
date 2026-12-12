@@ -1,4 +1,4 @@
-// ============================================================================
+﻿// ============================================================================
 // LarpUniversalLauncher.cs — AMER Lightweight Universal Launcher (by Moriz Brasco)
 // Native C# WinForms (.NET 4.8, 0 WebView2/Electron, ~145 KB single .exe)
 // Clean gamer-first UX: Play, Settings (Auto-Save), Logs
@@ -467,6 +467,7 @@ namespace AmerLauncher
         public bool SkipIntro = true;
         public bool Optimize6GbVram = false;
         public bool Force60Hz = false;
+        public bool NoTearing = false;
         public bool HdrOutput = false;
         public bool StrictTiledAlias = false;
         public bool DualSense = false;
@@ -522,7 +523,7 @@ namespace AmerLauncher
                         case "upscaler": c.Upscaler = v; break;
                         case "upscaler_scale": c.UpscalerScale = v; break;
                         case "dlss_preset": c.DlssPreset = v; break;
-                        case "frame_gen": c.FrameGen = v; break;
+                        case "frame_gen": c.FrameGen = (v == "4x" || v == "5x" || v == "6x") ? "3x" : v; break;
                         case "frame_generator": c.FrameGenerator = v; break;
                         case "reflex": c.Reflex = v.Equals("auto", StringComparison.OrdinalIgnoreCase) ? "Auto" : v.ToLowerInvariant(); break;
                         case "sharpening": c.Sharpening = (v == "0" ? "off" : (v == "1" ? "0.5" : v)); break;
@@ -533,6 +534,7 @@ namespace AmerLauncher
                         case "skip_intro": c.SkipIntro = b; break;
                         case "optimize_6gb_vram": c.Optimize6GbVram = b; break;
                         case "force_60hz": c.Force60Hz = b; break;
+                        case "no_tearing": c.NoTearing = b; break;
                         case "hdr_output": c.HdrOutput = b; break;
                         case "strict_tiled_alias": c.StrictTiledAlias = b; break;
                         case "dualsense": c.DualSense = b; break;
@@ -568,6 +570,7 @@ namespace AmerLauncher
             sb.AppendLine("skip_intro = " + (SkipIntro ? "1" : "0"));
             sb.AppendLine("optimize_6gb_vram = " + (Optimize6GbVram ? "1" : "0"));
             sb.AppendLine("force_60hz = " + (Force60Hz ? "1" : "0"));
+            sb.AppendLine("no_tearing = " + (NoTearing ? "1" : "0"));
             sb.AppendLine("hdr_output = " + (HdrOutput ? "1" : "0"));
             sb.AppendLine("strict_tiled_alias = " + (StrictTiledAlias ? "1" : "0"));
             sb.AppendLine("dualsense = " + (DualSense ? "1" : "0"));
@@ -865,14 +868,15 @@ namespace AmerLauncher
     {
         public bool Active { get; set; }
         public string Glyph { get; set; }
+        public int BadgeCount { get; set; }
         public Palette Pal { get; set; }
         public float Dpi { get; set; }
         private bool _hover;
 
-        public NavButton(string glyph, string text, float dpi)
+        public NavButton(string glyph, string text, float dpi, int widthPx = 104)
         {
             Glyph = glyph; Text = text; Dpi = dpi;
-            Height = (int)Math.Round(40 * dpi);
+            Size = new Size((int)Math.Round(widthPx * dpi), (int)Math.Round(38 * dpi));
             Cursor = Cursors.Hand;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         }
@@ -885,23 +889,81 @@ namespace AmerLauncher
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
             g.Clear(Pal.BgElevated);
-            int padX = (int)Math.Round(10 * Dpi);
-            RectangleF pill = new RectangleF(padX, 2 * Dpi, Width - padX * 2, Height - 4 * Dpi);
+
+            RectangleF pill = new RectangleF(1f, 1f, Width - 2f, Height - 2f);
             if (Active)
             {
                 using (SolidBrush b = new SolidBrush(Pal.Surface)) Gfx.FillRound(g, b, pill, 6 * Dpi);
                 using (SolidBrush acc = new SolidBrush(Pal.Accent))
-                    Gfx.FillRound(g, acc, new RectangleF(padX + 1.5f * Dpi, 8 * Dpi, Math.Max(3f, 3f * Dpi), Height - 16 * Dpi), 1.5f * Dpi);
+                    Gfx.FillRound(g, acc, new RectangleF(10 * Dpi, Height - 3.5f * Dpi, Width - 20 * Dpi, Math.Max(2.2f, 2.5f * Dpi)), 1.2f * Dpi);
             }
-            else if (_hover) { using (SolidBrush b = new SolidBrush(Pal.SurfaceHover)) Gfx.FillRound(g, b, pill, 6 * Dpi); }
+            else if (_hover)
+            {
+                using (SolidBrush b = new SolidBrush(Pal.SurfaceHover)) Gfx.FillRound(g, b, pill, 6 * Dpi);
+            }
 
             Color tc = Active ? Pal.Fg : (_hover ? Pal.Fg : Pal.FgMuted);
-            Color gc = Active ? Pal.Accent : Pal.FgSubtle;
-            StringFormat sf = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
-            using (Font gf = new Font("Segoe UI Symbol", 9.8f))
-            using (SolidBrush gb = new SolidBrush(gc)) g.DrawString(Glyph, gf, gb, new RectangleF(22 * Dpi, 0, 26 * Dpi, Height), sf);
-            using (Font tf = new Font("Segoe UI", 9.4f, Active ? FontStyle.Bold : FontStyle.Regular))
-            using (SolidBrush tb = new SolidBrush(tc)) g.DrawString(Text, tf, tb, new RectangleF(48 * Dpi, 0, Width - 56 * Dpi, Height), sf);
+            Color gc = Active ? Pal.Accent : (_hover ? Pal.Fg : Pal.FgSubtle);
+            DrawVectorIcon(g, gc);
+
+            float leftX = 33f * Dpi;
+            float rightPad = BadgeCount > 0 ? (28f * Dpi) : (8f * Dpi);
+            StringFormat sf = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+            using (Font tf = new Font("Segoe UI", 9.1f, Active ? FontStyle.Bold : FontStyle.Regular))
+            using (SolidBrush tb = new SolidBrush(tc))
+                g.DrawString(Text, tf, tb, new RectangleF(leftX, 0, Math.Max(20f, Width - leftX - rightPad), Height), sf);
+
+            if (BadgeCount > 0)
+            {
+                string bTxt = BadgeCount > 9 ? "9+" : BadgeCount.ToString(CultureInfo.InvariantCulture);
+                float bw = 17f * Dpi, bh = 16f * Dpi;
+                RectangleF br = new RectangleF(Width - bw - 7f * Dpi, (Height - bh) * 0.5f, bw, bh);
+                using (SolidBrush bb = new SolidBrush(Pal.Warn)) Gfx.FillRound(g, bb, br, bh * 0.5f);
+                using (Font bf = new Font("Segoe UI", 7.3f, FontStyle.Bold))
+                using (SolidBrush btb = new SolidBrush(Color.FromArgb(16, 14, 16)))
+                    g.DrawString(bTxt, bf, btb, br, new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
+            }
+        }
+
+        private void DrawVectorIcon(Graphics g, Color c)
+        {
+            float cx = 19f * Dpi, cy = Height * 0.5f, s = 5.0f * Dpi;
+            using (Pen p = new Pen(c, Math.Max(1.4f, 1.45f * Dpi)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+            using (SolidBrush b = new SolidBrush(c))
+            {
+                if (Glyph == "play")
+                {
+                    PointF[] tri = new[] { new PointF(cx - s * 0.6f, cy - s * 0.85f), new PointF(cx + s * 0.9f, cy), new PointF(cx - s * 0.6f, cy + s * 0.85f) };
+                    g.FillPolygon(b, tri);
+                }
+                else if (Glyph == "setup")
+                {
+                    PointF[] sh = new[] {
+                        new PointF(cx, cy - s * 1.05f),
+                        new PointF(cx + s * 0.88f, cy - s * 0.65f),
+                        new PointF(cx + s * 0.76f, cy + s * 0.3f),
+                        new PointF(cx, cy + s * 1.05f),
+                        new PointF(cx - s * 0.76f, cy + s * 0.3f),
+                        new PointF(cx - s * 0.88f, cy - s * 0.65f)
+                    };
+                    g.DrawPolygon(p, sh);
+                    g.DrawLines(p, new[] { new PointF(cx - s * 0.36f, cy + s * 0.02f), new PointF(cx - s * 0.08f, cy + s * 0.34f), new PointF(cx + s * 0.42f, cy - s * 0.30f) });
+                }
+                else if (Glyph == "settings")
+                {
+                    g.DrawLine(p, cx - s, cy - s * 0.42f, cx + s, cy - s * 0.42f);
+                    g.DrawLine(p, cx - s, cy + s * 0.42f, cx + s, cy + s * 0.42f);
+                    float r = 2.0f * Dpi;
+                    g.FillEllipse(b, cx - s * 0.45f - r, cy - s * 0.42f - r, r * 2, r * 2);
+                    g.FillEllipse(b, cx + s * 0.38f - r, cy + s * 0.42f - r, r * 2, r * 2);
+                }
+                else
+                {
+                    g.DrawRectangle(p, cx - s, cy - s * 0.78f, s * 2f, s * 1.56f);
+                    g.DrawLines(p, new[] { new PointF(cx - s * 0.52f, cy - s * 0.28f), new PointF(cx - s * 0.14f, cy), new PointF(cx - s * 0.52f, cy + s * 0.28f) });
+                    g.DrawLine(p, cx + s * 0.05f, cy + s * 0.28f, cx + s * 0.52f, cy + s * 0.28f);
+                }
+            }
         }
     }
 
@@ -932,24 +994,17 @@ namespace AmerLauncher
             RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
             Color fill, fg, border;
             if (!Enabled) { fill = Pal.Surface; fg = Pal.FgSubtle; border = Pal.Border; }
-            else if (Primary) { fill = _down ? Pal.Accent : (_hover ? Pal.AccentHover : Pal.Accent); fg = Pal.AccentFg; border = fill; }
+            else if (Primary)
+            {
+                fill = _down ? Pal.AccentDark : (_hover ? Pal.AccentHover : Pal.Accent);
+                fg = Pal.AccentFg;
+                border = _hover ? Pal.AccentLight : Pal.Accent;
+            }
             else if (DangerStyle) { fill = _hover ? Color.FromArgb(185, 28, 28) : Color.FromArgb(148, 24, 24); fg = Color.White; border = fill; }
             else { fill = _hover ? Pal.SurfaceHover : Pal.Surface; fg = Pal.Fg; border = _hover ? Pal.BorderStrong : Pal.Border; }
 
-            if (Primary && Enabled)
-            {
-                Color topC = _down ? Pal.AccentDark : (_hover ? Pal.AccentLight : Pal.AccentHover);
-                Color botC = _down ? Pal.Accent : (_hover ? Pal.Accent : Pal.AccentDark);
-                using (LinearGradientBrush grad = new LinearGradientBrush(new PointF(0, r.Top), new PointF(0, r.Bottom), topC, botC))
-                    Gfx.FillRound(g, grad, r, 6);
-                using (Pen pen = new Pen(_hover ? Pal.AccentLight : Pal.Accent, 1f))
-                    Gfx.DrawRound(g, pen, r, 6);
-            }
-            else
-            {
-                using (SolidBrush b = new SolidBrush(fill)) Gfx.FillRound(g, b, r, 6);
-                using (Pen pen = new Pen(border, 1f)) Gfx.DrawRound(g, pen, r, 6);
-            }
+            using (SolidBrush b = new SolidBrush(fill)) Gfx.FillRound(g, b, r, 6);
+            using (Pen pen = new Pen(border, 1f)) Gfx.DrawRound(g, pen, r, 6);
             using (Font f = new Font("Segoe UI", Primary ? 9.6f : 8.8f, Primary ? FontStyle.Bold : FontStyle.Regular))
             using (SolidBrush tb = new SolidBrush(fg))
                 g.DrawString(Text, f, tb, r, new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
@@ -1170,23 +1225,8 @@ namespace AmerLauncher
                 if (TopAccentBar && Width > 10)
                 {
                     g.SetClip(clip);
-                    using (LinearGradientBrush sheen = new LinearGradientBrush(
-                        new PointF(0, 0), new PointF(Width, 0),
-                        Color.FromArgb(0, Pal.Accent), Color.FromArgb(0, Pal.Accent)))
-                    {
-                        ColorBlend cb = new ColorBlend(5);
-                        cb.Positions = new[] { 0.0f, 0.14f, 0.50f, 0.86f, 1.0f };
-                        cb.Colors = new[]
-                        {
-                            Color.FromArgb(20, Pal.Accent),
-                            Color.FromArgb(190, Pal.Accent),
-                            Pal.AccentLight,
-                            Color.FromArgb(190, Pal.Accent),
-                            Color.FromArgb(20, Pal.Accent)
-                        };
-                        sheen.InterpolationColors = cb;
-                        g.FillRectangle(sheen, 0, 0, Width, 2.5f);
-                    }
+                    using (SolidBrush bAcc = new SolidBrush(Pal.Accent))
+                        g.FillRectangle(bAcc, 0, 0, Width, 2.5f);
                     g.ResetClip();
                 }
                 using (Pen p = new Pen(Pal.Border, 1f)) g.DrawPath(p, clip);
@@ -1258,7 +1298,7 @@ namespace AmerLauncher
     // ========================================================================
     class LauncherForm : Form
     {
-        private const string AppVersion = "5.2.3";
+        private const string AppVersion = "5.2.4";
         private readonly string _larpRoot, _configPath;
         private readonly NativeApi.GpuInfo _gpu;
         private readonly Size _nativeRes;
@@ -1290,50 +1330,55 @@ namespace AmerLauncher
         private string _activeLogPath, _activeArchivePath;
         private readonly object _logLock = new object();
 
-        // Sidebar (3 clean items: Play, Settings, Logs)
-        private Panel _sidebar, _contentHost, _brandLogoPanel, _heroEmblemPanel;
-        private Label _lblBrandMain, _lblRootCaption, _lblVersionCaption;
-        private NavButton _navPlay, _navSettings, _navLogs;
+        // Top Bar & Bottom Status Bar (Opsi B: Top-Nav + 2-Column Bento Deck, zero sidebar)
+        private Panel _topBar, _bottomBar, _contentHost, _brandLogoPanel;
+        private Label _lblBrandMain, _lblVersionCaption;
+        private NavButton _navPlay, _navSetup, _navSettings, _navLogs;
         private AccentButton _btnThemeToggle, _btnCheckUpdate;
 
         // Pages
-        private Panel _pagePlay, _pageSettings, _pageLogs;
+        private Panel _pagePlay, _pageSetup, _pageSettings, _pageLogs;
 
         // Play Page
-        private CardPanel _cardHero, _cardQuick;
-        private Label _lblHeroStatus, _lblPreloadStat, _lblFactsBar;
+        private CardPanel _cardHero;
+        private TableLayoutPanel _bentoGrid;
+        private Label _lblHeroStatus, _lblPreloadStat, _lblFactsBar, _lblReadinessPill, _lblFgTileDesc;
         private AccentButton _btnPlay, _btnStop, _btnPreload, _btnMissingFix;
         private ProgressBar _progPreload;
 
         // Quick Settings on Play (synced live with Settings)
-        private ModernDropdown _qRes, _qScale, _qFgBackend;
+        private ModernDropdown _qRes, _qScale;
         private SegmentedControl _qFps, _qUpscaler, _qFg, _qTex;
         private ToggleSwitch _qOpt6Gb;
 
-        // Settings Sub-tabs (4 clean tabs: Graphics, Upscaling, Controls, Advanced)
+        // PC Setup Page
+        private Label _lblSetupSummary, _lblGpuPrefVal, _lblSavesVal, _lblCacheVal;
+        private AccentButton _btnFixAllSetup;
+
+        // Settings Sub-tabs (4 clean tabs: Display & Upscaling, Graphics, Controls, Engine INI)
         private AccentButton _subBtnGfx, _subBtnUp, _subBtnCtrl, _subBtnAdv;
         private Panel _subGfx, _subUp, _subCtrl, _subAdv;
         private Label _lblAutoSaved;
 
-        // Upscaling Controls
+        // Display & Upscaling Controls
         private SegmentedControl _segUpscaler, _segReflex;
         private ModernDropdown _ddScale, _ddDlssPreset, _ddFgGen, _ddFgBackend, _ddSharpening;
         private AccentButton _btnDlDlss, _btnDlFsr;
         private Label _lblUpscalerRuntimeState;
+        private SettingRowPanel _upFgBackendRow;
 
         // Controls
         private SegmentedControl _segPrompts;
         private ToggleSwitch _tgDualSense;
 
-        // Advanced (Game essentials + all engine graphics settings)
+        // Display & Launcher + Engine INI
         private FlowLayoutPanel _gfxListHost, _advListHost;
         private TextBox _txtAdvSearch;
         private readonly List<SettingRowPanel> _iniRows = new List<SettingRowPanel>();
-        private readonly List<SettingRowPanel> _gameAdvRows = new List<SettingRowPanel>();
         private readonly Dictionary<string, AccentButton> _advCatButtons = new Dictionary<string, AccentButton>();
         private SegmentedControl _segConsole, _segDisplayMode, _segForceAf, _segAfterLaunch;
         private ModernDropdown _ddStreamBudget;
-        private ToggleSwitch _tgOpt6Gb, _tgSkipIntro, _tgHdr, _tgForce60, _tgTrainer, _tgStrictAlias;
+        private ToggleSwitch _tgOpt6Gb, _tgSkipIntro, _tgHdr, _tgForce60, _tgNoTearing, _tgTrainer, _tgStrictAlias;
         private Label _lblGameDirVal, _lblNvHeapVal, _lblPagefileVal, _lblAdvUpdateVal;
         private AccentButton _btnNvHeap, _btnPagefile, _btnAdvCheckUpdate;
 
@@ -1390,6 +1435,7 @@ namespace AmerLauncher
             if (File.Exists(Path.Combine(exeDir, @"bin\larp.exe"))) return exeDir;
             string parent = Directory.GetParent(exeDir) != null ? Directory.GetParent(exeDir).FullName : exeDir;
             if (File.Exists(Path.Combine(parent, @"bin\larp.exe"))) return parent;
+            if (File.Exists(@"D:\Larp\bin\larp.exe")) return @"D:\Larp";
             return exeDir;
         }
 
@@ -1410,46 +1456,41 @@ namespace AmerLauncher
         }
 
         // ====================================================================
-        // Main Shell (3 Clean Tabs)
+        // Main Shell: Top Navigation Bar + Bottom Hardware Bar (No Left Sidebar)
         // ====================================================================
         private void BuildLayout()
         {
-            _sidebar = new Panel { Dock = DockStyle.Left, Width = S(204) };
-            _sidebar.Paint += (s, e) =>
+            _topBar = new Panel { Dock = DockStyle.Top, Height = S(58) };
+            _topBar.Paint += (s, e) =>
             {
-                using (Pen p = new Pen(_pal.Border, 1)) e.Graphics.DrawLine(p, _sidebar.Width - 1, 0, _sidebar.Width - 1, _sidebar.Height);
-                if (_sidebar.Width > 8)
-                {
-                    using (LinearGradientBrush topLine = new LinearGradientBrush(
-                        new PointF(0, 0), new PointF(_sidebar.Width - 1, 0),
-                        _pal.Accent, Color.FromArgb(24, _pal.Accent)))
-                    {
-                        e.Graphics.FillRectangle(topLine, 0, 0, _sidebar.Width - 1, Math.Max(2, S(2)));
-                    }
-                }
+                using (SolidBrush topLine = new SolidBrush(_pal.Accent))
+                    e.Graphics.FillRectangle(topLine, 0, 0, _topBar.Width, Math.Max(2, S(2)));
+                using (Pen p = new Pen(_pal.Border, 1))
+                    e.Graphics.DrawLine(p, 0, _topBar.Height - 1, _topBar.Width, _topBar.Height - 1);
             };
 
-            _brandLogoPanel = new Panel { Location = P(16, 18), Size = Z(44, 44) };
-            _brandLogoPanel.Paint += (s, e) => Gfx.DrawAmerEmblem(e.Graphics, new Rectangle(1, 1, _brandLogoPanel.Width - 3, _brandLogoPanel.Height - 3), _pal, S(10));
+            _brandLogoPanel = new Panel { Location = P(18, 12), Size = Z(34, 34) };
+            _brandLogoPanel.Paint += (s, e) => Gfx.DrawAmerEmblem(e.Graphics, new Rectangle(1, 1, _brandLogoPanel.Width - 2, _brandLogoPanel.Height - 2), _pal, S(8));
 
-            _lblBrandMain = new Label { Text = "AMER", Location = P(68, 17), AutoSize = true, Font = new Font("Segoe UI", 13.5f, FontStyle.Bold) };
+            _lblBrandMain = new Label { Text = "AMER", Location = P(60, 10), AutoSize = true, Font = new Font("Segoe UI", 11.2f, FontStyle.Bold) };
             _titleLabels.Add(_lblBrandMain);
 
-            Label lblBrandBy = new Label { Text = "by Moriz Brasco", Location = P(69, 43), Size = Z(126, 18), AutoEllipsis = true, Font = new Font("Segoe UI", 8.0f) };
-            _mutedLabels.Add(lblBrandBy);
+            _lblVersionCaption = new Label { Text = "v" + AppVersion, Location = P(61, 32), Size = Z(86, 15), AutoEllipsis = true, Font = new Font("Segoe UI", 7.6f) };
+            _mutedLabels.Add(_lblVersionCaption);
 
-            _navPlay = new NavButton("\u25B6", "Play", _dpi) { Location = P(0, 82), Width = S(203) };
-            _navSettings = new NavButton("\u2699", "Settings", _dpi) { Location = P(0, 126), Width = S(203) };
-            _navLogs = new NavButton(">_", "Logs", _dpi) { Location = P(0, 170), Width = S(203) };
+            _navPlay = new NavButton("play", "Play", _dpi, 88) { Location = P(158, 10) };
+            _navSetup = new NavButton("setup", "Setup", _dpi, 106) { Location = P(252, 10) };
+            _navSettings = new NavButton("settings", "Settings", _dpi, 108) { Location = P(364, 10) };
+            _navLogs = new NavButton("logs", "Logs", _dpi, 90) { Location = P(478, 10) };
 
             _navPlay.Click += (s, e) => SwitchPage("Play");
+            _navSetup.Click += (s, e) => { RefreshReadiness(); SwitchPage("Setup"); };
             _navSettings.Click += (s, e) => SwitchPage("Settings");
             _navLogs.Click += (s, e) => SwitchPage("Logs");
 
-            Panel sideFooter = new Panel { Dock = DockStyle.Bottom, Height = S(122), BackColor = Color.Transparent };
-            _btnCheckUpdate = new AccentButton("Check Update") { Location = P(16, 6), Size = Z(172, 30) };
+            _btnCheckUpdate = new AccentButton("Check Update") { Location = P(700, 14), Size = Z(116, 30) };
             _btnCheckUpdate.Click += (s, e) => OnCheckUpdateClicked();
-            _btnThemeToggle = new AccentButton("Dark") { Location = P(16, 42), Size = Z(172, 30) };
+            _btnThemeToggle = new AccentButton("Dark") { Location = P(824, 14), Size = Z(94, 30) };
             _btnThemeToggle.Click += (s, e) =>
             {
                 _cfg.Theme = _pal.IsDark ? "light" : "dark";
@@ -1457,113 +1498,153 @@ namespace AmerLauncher
                 SaveConfigSilent();
                 ApplyTheme();
             };
-            _lblVersionCaption = new Label { Text = "AMER v" + AppVersion, Location = P(16, 79), Size = Z(172, 16), AutoEllipsis = true, Font = new Font("Segoe UI", 7.8f, FontStyle.Bold) };
-            _lblRootCaption = new Label { Text = _larpRoot, Location = P(16, 97), Size = Z(172, 18), AutoEllipsis = true, Font = new Font("Segoe UI", 7.6f) };
-            _mutedLabels.Add(_lblVersionCaption);
-            _mutedLabels.Add(_lblRootCaption);
-            sideFooter.Controls.AddRange(new Control[] { _btnCheckUpdate, _btnThemeToggle, _lblVersionCaption, _lblRootCaption });
 
-            _sidebar.Controls.AddRange(new Control[] { _brandLogoPanel, _lblBrandMain, lblBrandBy, _navPlay, _navSettings, _navLogs, sideFooter });
+            _topBar.Controls.AddRange(new Control[] { _brandLogoPanel, _lblBrandMain, _lblVersionCaption, _navPlay, _navSetup, _navSettings, _navLogs, _btnCheckUpdate, _btnThemeToggle });
+            _topBar.Resize += (s, e) =>
+            {
+                int rightMargin = S(18);
+                _btnThemeToggle.Left = Math.Max(S(680), _topBar.ClientSize.Width - _btnThemeToggle.Width - rightMargin);
+                _btnCheckUpdate.Left = _btnThemeToggle.Left - _btnCheckUpdate.Width - S(8);
+            };
 
-            _contentHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(S(20), S(16), S(20), S(14)) };
+            _bottomBar = new Panel { Dock = DockStyle.Bottom, Height = S(34), Padding = new Padding(S(18), 0, S(18), 0) };
+            _bottomBar.Paint += (s, e) =>
+            {
+                using (Pen p = new Pen(_pal.Border, 1)) e.Graphics.DrawLine(p, 0, 0, _bottomBar.Width, 0);
+            };
+            _lblFactsBar = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, Font = new Font("Segoe UI", 8.1f) };
+            _lblReadinessPill = new Label { Dock = DockStyle.Right, Width = S(150), TextAlign = ContentAlignment.MiddleRight, Font = new Font("Segoe UI", 8.2f, FontStyle.Bold), Cursor = Cursors.Hand, Tag = "status_ok", Text = "\u25CF  Ready" };
+            _lblReadinessPill.Click += (s, e) => { RefreshReadiness(); SwitchPage("Setup"); };
+            _mutedLabels.Add(_lblFactsBar);
+            _bottomBar.Controls.Add(_lblFactsBar);
+            _bottomBar.Controls.Add(_lblReadinessPill);
+
+            _contentHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(S(22), S(16), S(22), S(16)) };
             BuildPlayPage();
+            BuildSetupPage();
             BuildSettingsPage();
             BuildLogsPage();
 
-            _contentHost.Controls.AddRange(new Control[] { _pagePlay, _pageSettings, _pageLogs });
+            _contentHost.Controls.AddRange(new Control[] { _pagePlay, _pageSetup, _pageSettings, _pageLogs });
             Controls.Add(_contentHost);
-            Controls.Add(_sidebar);
+            Controls.Add(_bottomBar);
+            Controls.Add(_topBar);
+        }
+
+        private CardPanel MakeBentoTile(string title, string desc, Control ctrl, out Label descLbl)
+        {
+            CardPanel tile = new CardPanel { Dock = DockStyle.Fill, Margin = new Padding(S(6)), Padding = new Padding(S(16), S(12), S(16), S(12)), Pal = _pal };
+            Label lblTitle = new Label { Text = title, UseMnemonic = false, Dock = DockStyle.Top, Height = S(21), Font = new Font("Segoe UI", 9.6f, FontStyle.Bold), AutoEllipsis = true };
+            _titleLabels.Add(lblTitle);
+            descLbl = new Label { Text = desc, UseMnemonic = false, Dock = DockStyle.Top, Height = S(18), Font = new Font("Segoe UI", 8.0f), AutoEllipsis = true };
+            _mutedLabels.Add(descLbl);
+            Panel ctrlHost = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent };
+            ctrl.Location = P(0, 10);
+            ctrlHost.Controls.Add(ctrl);
+            ctrlHost.Resize += (s, e) => { ctrl.Top = Math.Max(S(4), (ctrlHost.ClientSize.Height - ctrl.Height) / 2); };
+            tile.Controls.Add(ctrlHost);
+            tile.Controls.Add(descLbl);
+            tile.Controls.Add(lblTitle);
+            return tile;
         }
 
         // ====================================================================
-        // Page 1: PLAY (Clean Hero + 5 Quick Settings + 1-Line Hardware Footer)
+        // Page 1: PLAY (Compact Launch Strip + 2x3 Tuning Grid)
         // ====================================================================
         private void BuildPlayPage()
         {
             _pagePlay = new Panel { Dock = DockStyle.Fill };
 
-            // 1. Clean Hero Card
-            _cardHero = MakeCard(true, S(136));
+            // 1. Compact Action Hero Strip
+            _cardHero = MakeCard(true, S(88));
             _cardHero.Dock = DockStyle.Top;
 
-            _heroEmblemPanel = new Panel { Location = P(590, 26), Size = Z(84, 84) };
-            _heroEmblemPanel.Paint += (s, e) => Gfx.DrawAmerEmblem(e.Graphics, new Rectangle(1, 1, _heroEmblemPanel.Width - 3, _heroEmblemPanel.Height - 3), _pal, S(16));
-
-            Label lblHero = new Label { Text = "Grand Theft Auto VI", Location = P(20, 18), AutoSize = true, Font = new Font("Segoe UI", 13.5f, FontStyle.Bold) };
+            Label lblHero = new Label { Text = "Grand Theft Auto VI", Location = P(20, 15), AutoSize = true, Font = new Font("Segoe UI", 14.0f, FontStyle.Bold) };
             _titleLabels.Add(lblHero);
 
-            _btnPlay = new AccentButton("\u25B6   PLAY", true) { Location = P(20, 56), Size = Z(176, 44) };
-            _btnPlay.Click += (s, e) => LaunchGame(false);
-
-            _btnPreload = new AccentButton("Compile Shaders") { Location = P(206, 61), Size = Z(140, 34) };
-            _btnPreload.Click += (s, e) => LaunchGame(true);
-
-            _btnStop = new AccentButton("\u25A0  STOP") { Location = P(356, 61), Size = Z(88, 34), DangerStyle = true, Visible = false };
-            _btnStop.Click += (s, e) => StopActiveProcess();
-
-            _btnMissingFix = new AccentButton("Select Game Folder") { Location = P(356, 61), Size = Z(154, 34), Visible = false };
-            _btnMissingFix.Click += (s, e) => HandleMissingFixClick();
-
-            _progPreload = new ProgressBar { Location = P(20, 112), Size = Z(380, 7), Style = ProgressBarStyle.Continuous, Visible = false };
-            _lblHeroStatus = new Label { Text = "", Location = P(20, 108), Size = Z(520, 18), Font = new Font("Segoe UI", 8.3f) };
-            _lblPreloadStat = new Label { Text = "", Location = P(410, 107), Size = Z(160, 18), Font = new Font("Segoe UI", 8.2f), Visible = false };
+            _lblHeroStatus = new Label { Text = "", Location = P(20, 46), Size = Z(430, 18), AutoEllipsis = true, Font = new Font("Segoe UI", 8.4f) };
+            _progPreload = new ProgressBar { Location = P(20, 68), Size = Z(280, 7), Style = ProgressBarStyle.Continuous, Visible = false };
+            _lblPreloadStat = new Label { Text = "", Location = P(310, 62), Size = Z(140, 18), Font = new Font("Segoe UI", 8.1f), Visible = false };
             _mutedLabels.Add(_lblHeroStatus);
             _mutedLabels.Add(_lblPreloadStat);
 
-            _cardHero.Controls.AddRange(new Control[] { _heroEmblemPanel, lblHero, _btnPlay, _btnPreload, _btnStop, _btnMissingFix, _progPreload, _lblHeroStatus, _lblPreloadStat });
-            _cardHero.Resize += (s, e) => { _heroEmblemPanel.Left = Math.Max(S(500), _cardHero.ClientSize.Width - _heroEmblemPanel.Width - S(20)); };
+            _btnMissingFix = new AccentButton("Fix Setup") { Location = P(450, 27), Size = Z(142, 34), Visible = false };
+            _btnMissingFix.Click += (s, e) => HandleMissingFixClick();
 
-            // 2. Quick Settings Card (5 real gamer controls)
-            _cardQuick = MakeCard(false, S(310));
-            _cardQuick.Dock = DockStyle.Fill;
-            _cardQuick.Padding = new Padding(S(4), S(40), S(4), S(4));
+            _btnPreload = new AccentButton("Compile Shaders") { Location = P(600, 27), Size = Z(134, 34) };
+            _btnPreload.Click += (s, e) => LaunchGame(true);
 
-            Label lblQHead = new Label { Text = "Quick Settings", Location = P(18, 13), AutoSize = true, Font = new Font("Segoe UI", 9.6f, FontStyle.Bold) };
-            _titleLabels.Add(lblQHead);
+            _btnPlay = new AccentButton("\u25B6   PLAY", true) { Location = P(744, 24), Size = Z(148, 40) };
+            _btnPlay.Click += (s, e) => LaunchGame(false);
 
-            AccentButton btnAllSet = new AccentButton("All Settings  \u2192") { Location = P(550, 8), Size = Z(122, 28) };
-            btnAllSet.Click += (s, e) => SwitchPage("Settings");
-            _cardQuick.Controls.AddRange(new Control[] { lblQHead, btnAllSet });
-            _cardQuick.Resize += (s, e) => { btnAllSet.Left = Math.Max(S(240), _cardQuick.ClientSize.Width - btnAllSet.Width - S(16)); };
+            _btnStop = new AccentButton("\u25A0  STOP") { Location = P(744, 24), Size = Z(148, 40), DangerStyle = true, Visible = false };
+            _btnStop.Click += (s, e) => StopActiveProcess();
 
-            FlowLayoutPanel qFlp = MakeRowsHost(_cardQuick);
+            _cardHero.Controls.AddRange(new Control[] { lblHero, _lblHeroStatus, _progPreload, _lblPreloadStat, _btnMissingFix, _btnPreload, _btnPlay, _btnStop });
+            _cardHero.Resize += (s, e) =>
+            {
+                int r = _cardHero.ClientSize.Width - S(18);
+                _btnPlay.Left = r - _btnPlay.Width;
+                _btnStop.Left = _btnPlay.Left;
+                _btnPreload.Left = _btnPlay.Left - _btnPreload.Width - S(10);
+                _btnMissingFix.Left = _btnPreload.Left - _btnMissingFix.Width - S(10);
+                _lblHeroStatus.Width = Math.Max(S(200), _btnMissingFix.Left - S(32));
+            };
+
+            // 2. 2x3 Tuning Grid (Zero-scroll, Hardware Tuning Deck aesthetic)
+            _bentoGrid = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 2,
+                RowCount = 3,
+                Padding = new Padding(0),
+                Margin = new Padding(0)
+            };
+            _bentoGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+            _bentoGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+            _bentoGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 33.333f));
+            _bentoGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 33.333f));
+            _bentoGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 33.334f));
 
             List<string> resItems = new List<string> { string.Format("{0}x{1}", _nativeRes.Width, _nativeRes.Height), "1920x1080", "2560x1440", "3440x1440", "3840x2160", "1664x936", "1280x720" }
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            _qRes = new ModernDropdown(resItems, _dpi, 165, true);
+            _qRes = new ModernDropdown(resItems, _dpi, 200, true);
             _qFps = new SegmentedControl(new[] { "30", "40", "60", "Uncap" }, _dpi);
             _qUpscaler = new SegmentedControl(new[] { "dlss", "fsr", "off" }, _dpi);
-            _qScale = new ModernDropdown(new[] { "0.50", "0.5333", "0.58", "0.667", "0.77", "1.00" }, _dpi, 130, true);
+            _qScale = new ModernDropdown(new[] { "0.50", "0.5333", "0.58", "0.667", "0.77", "1.00" }, _dpi, 128, true);
             _qFg = new SegmentedControl(new[] { "off", "2x", "3x" }, _dpi);
-            _qFgBackend = new ModernDropdown(new[] { "Auto", "dlss", "mvfg", "fsr", "ditto" }, _dpi, 120);
             _qTex = new SegmentedControl(new[] { "full", "1 level down", "2 levels down" }, _dpi);
             _qOpt6Gb = new ToggleSwitch(_dpi);
 
-            // Upscaler + Scale side-by-side compact container
             Panel upBox = new Panel { Size = new Size(_qUpscaler.Width + _qScale.Width + S(8), _qUpscaler.Height), BackColor = Color.Transparent };
             _qUpscaler.Location = new Point(0, 0);
             _qScale.Location = new Point(_qUpscaler.Width + S(8), 0);
             upBox.Controls.AddRange(new Control[] { _qUpscaler, _qScale });
 
-            // Frame Gen mode + backend (DLSS / MVFG / FSR / Auto) side-by-side
-            Panel fgBox = new Panel { Size = new Size(_qFg.Width + _qFgBackend.Width + S(8), Math.Max(_qFg.Height, _qFgBackend.Height)), BackColor = Color.Transparent };
-            _qFg.Location = new Point(0, 0);
-            _qFgBackend.Location = new Point(_qFg.Width + S(8), 0);
-            fgBox.Controls.AddRange(new Control[] { _qFg, _qFgBackend });
-
-            AddRow(qFlp, "Resolution", "", _qRes, true);
-            AddRow(qFlp, "Frame Rate Cap", "", _qFps, true);
-            AddRow(qFlp, "Upscaler & Scale", "", upBox, true);
-            AddRow(qFlp, "Frame Generation", "", fgBox, true);
-            AddRow(qFlp, "Texture Detail", "", _qTex, true);
-            AddRow(qFlp, "6 GB VRAM Optimization", "Saves ~420 MB VRAM on 6 GB GPUs (0% quality loss).", _qOpt6Gb, true);
+            Label d1, d2, d3, d5, d6;
+            _bentoGrid.Controls.Add(MakeBentoTile("Resolution", "Output display resolution", _qRes, out d1), 0, 0);
+            _bentoGrid.Controls.Add(MakeBentoTile("Frame Rate Cap", "Target FPS ceiling (Uncap = 240)", _qFps, out d2), 1, 0);
+            _bentoGrid.Controls.Add(MakeBentoTile("Upscaler & Render Scale", "0.50 Performance \u00B7 0.58 Balanced \u00B7 0.667 Quality", upBox, out d3), 0, 1);
+            _bentoGrid.Controls.Add(MakeBentoTile("Frame Generation", GetFgSummaryDesc(), _qFg, out _lblFgTileDesc), 1, 1);
+            _bentoGrid.Controls.Add(MakeBentoTile("Texture Detail", "In-game texture mip level (full recommended)", _qTex, out d5), 0, 2);
+            _bentoGrid.Controls.Add(MakeBentoTile("6 GB VRAM Optimization", "Saves ~420 MB VRAM on 6 GB GPUs (0% quality loss)", _qOpt6Gb, out d6), 1, 2);
 
             _qRes.SelectedChanged += (s, e) => { if (!_loadingUi) { _cfg.Resolution = _qRes.SelectedValue; SaveConfigSilent(); } };
             _qFps.SelectedChanged += (s, e) => { if (!_loadingUi) { _cfg.FpsCap = _qFps.SelectedValue; SaveConfigSilent(); } };
             _qUpscaler.SelectedChanged += (s, e) => { if (!_loadingUi) { _cfg.Upscaler = _qUpscaler.SelectedValue; _segUpscaler.SelectedValue = _cfg.Upscaler; SaveConfigSilent(); RefreshReadiness(); } };
             _qScale.SelectedChanged += (s, e) => { if (!_loadingUi) { _cfg.UpscalerScale = _qScale.SelectedValue; _ddScale.SelectedValue = _cfg.UpscalerScale; SaveConfigSilent(); } };
-            _qFg.SelectedChanged += (s, e) => { if (!_loadingUi) { _cfg.FrameGen = _qFg.SelectedValue; _ddFgGen.SelectedValue = _cfg.FrameGen; SaveConfigSilent(); RefreshReadiness(); } };
-            _qFgBackend.SelectedChanged += (s, e) => { if (!_loadingUi) { _cfg.FrameGenerator = _qFgBackend.SelectedValue; _ddFgBackend.SelectedValue = _cfg.FrameGenerator; SaveConfigSilent(); RefreshReadiness(); } };
+            _qFg.SelectedChanged += (s, e) =>
+            {
+                if (_loadingUi) return;
+                _cfg.FrameGen = _qFg.SelectedValue;
+                NormalizeFgBackendFor3x();
+                _loadingUi = true;
+                _ddFgGen.SelectedValue = _cfg.FrameGen;
+                _ddFgBackend.SelectedValue = _cfg.FrameGenerator;
+                _loadingUi = false;
+                SaveConfigSilent();
+                RefreshReadiness();
+            };
             _qTex.SelectedChanged += (s, e) =>
             {
                 if (_loadingUi) return;
@@ -1572,55 +1653,143 @@ namespace AmerLauncher
             };
             _qOpt6Gb.CheckedChanged += (s, e) => { if (!_loadingUi) ApplyOptimize6GbToggle(_qOpt6Gb.Checked); };
 
-            // 3. Quiet 1-line Hardware Footer (VODKA facts-bar style)
-            Panel factsPanel = new Panel { Dock = DockStyle.Bottom, Height = S(28) };
-            _lblFactsBar = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.BottomLeft, AutoEllipsis = true, Font = new Font("Segoe UI", 8.2f) };
-            _mutedLabels.Add(_lblFactsBar);
-            factsPanel.Controls.Add(_lblFactsBar);
-
-            _pagePlay.Controls.Add(_cardQuick);
-            _pagePlay.Controls.Add(MakeSpacer(S(14)));
+            _pagePlay.Controls.Add(_bentoGrid);
+            _pagePlay.Controls.Add(MakeSpacer(S(10)));
             _pagePlay.Controls.Add(_cardHero);
-            _pagePlay.Controls.Add(factsPanel);
         }
 
         // ====================================================================
-        // Page 2: SETTINGS (4 Clean Tabs + Instant Auto-Save)
+        // Page 2: PC SETUP (Dedicated System Readiness, Runtimes & Maintenance)
+        // ====================================================================
+        private void BuildSetupPage()
+        {
+            _pageSetup = new Panel { Dock = DockStyle.Fill, Visible = false };
+
+            CardPanel topCard = MakeCard(true, S(84));
+            topCard.Dock = DockStyle.Top;
+            Label lblTitle = new Label { Text = "PC Setup & Readiness", UseMnemonic = false, Location = P(20, 14), AutoSize = true, Font = new Font("Segoe UI", 12.0f, FontStyle.Bold) };
+            _titleLabels.Add(lblTitle);
+            _lblSetupSummary = new Label { Text = "Checking system configuration...", Location = P(20, 42), Size = Z(430, 22), AutoEllipsis = true, Font = new Font("Segoe UI", 8.6f) };
+            _mutedLabels.Add(_lblSetupSummary);
+            _btnFixAllSetup = new AccentButton("Fix Recommended", true) { Location = P(510, 24), Size = Z(168, 34) };
+            _btnFixAllSetup.Click += (s, e) => FixAllRecommendedSetup();
+            topCard.Controls.AddRange(new Control[] { lblTitle, _lblSetupSummary, _btnFixAllSetup });
+            topCard.Resize += (s, e) => { _btnFixAllSetup.Left = Math.Max(S(360), topCard.ClientSize.Width - _btnFixAllSetup.Width - S(18)); };
+
+            CardPanel listCard = MakeCard(false, S(380));
+            listCard.Dock = DockStyle.Fill;
+            listCard.Padding = new Padding(S(4));
+            FlowLayoutPanel flp = MakeRowsHost(listCard);
+
+            Panel folderBox = new Panel { Size = Z(290, 30), BackColor = Color.Transparent };
+            _lblGameDirVal = new Label { Text = _gameDir, Location = P(0, 6), Size = Z(194, 20), AutoEllipsis = true, TextAlign = ContentAlignment.MiddleRight, Font = new Font("Segoe UI", 8.2f) };
+            _mutedLabels.Add(_lblGameDirVal);
+            AccentButton bBrowse = new AccentButton("Browse...") { Location = P(202, 0), Size = Z(88, 30) };
+            bBrowse.Click += (s, e) => BrowseGameFolder();
+            folderBox.Controls.AddRange(new Control[] { _lblGameDirVal, bBrowse });
+
+            Panel rtBox = new Panel { Size = Z(330, 30), BackColor = Color.Transparent };
+            _lblUpscalerRuntimeState = new Label { Text = "", Location = P(0, 6), Size = Z(114, 18), TextAlign = ContentAlignment.MiddleRight, AutoEllipsis = true, Font = new Font("Segoe UI", 8.0f) };
+            _mutedLabels.Add(_lblUpscalerRuntimeState);
+            _btnDlDlss = new AccentButton("Download DLSS") { Location = P(120, 0), Size = Z(104, 30) };
+            _btnDlFsr = new AccentButton("Download FSR") { Location = P(230, 0), Size = Z(100, 30) };
+            _btnDlDlss.Click += (s, e) => PromptAndDownloadDlss();
+            _btnDlFsr.Click += (s, e) => StartRuntimeDownload(false, false, true);
+            rtBox.Controls.AddRange(new Control[] { _lblUpscalerRuntimeState, _btnDlDlss, _btnDlFsr });
+
+            Panel gpuBox = new Panel { Size = Z(290, 30), BackColor = Color.Transparent };
+            _lblGpuPrefVal = new Label { Text = "Checking...", Location = P(0, 6), Size = Z(134, 20), AutoEllipsis = true, TextAlign = ContentAlignment.MiddleRight, Font = new Font("Segoe UI", 8.2f) };
+            _mutedLabels.Add(_lblGpuPrefVal);
+            AccentButton bGpuPref = new AccentButton("Set High-Perf GPU") { Location = P(142, 0), Size = Z(148, 30) };
+            bGpuPref.Click += (s, e) => ApplyWindowsHighPerfGpuPref();
+            gpuBox.Controls.AddRange(new Control[] { _lblGpuPrefVal, bGpuPref });
+
+            Panel nvHeapBox = new Panel { Size = Z(290, 30), BackColor = Color.Transparent };
+            _lblNvHeapVal = new Label { Text = "Checking...", Location = P(0, 6), Size = Z(134, 20), AutoEllipsis = true, TextAlign = ContentAlignment.MiddleRight, Font = new Font("Segoe UI", 8.2f) };
+            _mutedLabels.Add(_lblNvHeapVal);
+            _btnNvHeap = new AccentButton("Set Shader Heap") { Location = P(142, 0), Size = Z(148, 30) };
+            _btnNvHeap.Click += (s, e) => ApplyNvShaderHeap();
+            nvHeapBox.Controls.AddRange(new Control[] { _lblNvHeapVal, _btnNvHeap });
+
+            Panel pagefileBox = new Panel { Size = Z(290, 30), BackColor = Color.Transparent };
+            _lblPagefileVal = new Label { Text = "Checking...", Location = P(0, 6), Size = Z(134, 20), AutoEllipsis = true, TextAlign = ContentAlignment.MiddleRight, Font = new Font("Segoe UI", 8.2f) };
+            _mutedLabels.Add(_lblPagefileVal);
+            _btnPagefile = new AccentButton("Fix Pagefile") { Location = P(142, 0), Size = Z(148, 30) };
+            _btnPagefile.Click += (s, e) => ApplyPagefileFix();
+            pagefileBox.Controls.AddRange(new Control[] { _lblPagefileVal, _btnPagefile });
+
+            Panel savesBox = new Panel { Size = Z(290, 30), BackColor = Color.Transparent };
+            _lblSavesVal = new Label { Text = "", Location = P(0, 6), Size = Z(134, 20), AutoEllipsis = true, TextAlign = ContentAlignment.MiddleRight, Font = new Font("Segoe UI", 8.2f) };
+            _mutedLabels.Add(_lblSavesVal);
+            AccentButton bImportSaves = new AccentButton("Import Saves...") { Location = P(142, 0), Size = Z(148, 30) };
+            bImportSaves.Click += (s, e) => ImportSavesFromFolder();
+            savesBox.Controls.AddRange(new Control[] { _lblSavesVal, bImportSaves });
+
+            Panel cacheBox = new Panel { Size = Z(290, 30), BackColor = Color.Transparent };
+            _lblCacheVal = new Label { Text = "", Location = P(0, 6), Size = Z(134, 20), AutoEllipsis = true, TextAlign = ContentAlignment.MiddleRight, Font = new Font("Segoe UI", 8.2f) };
+            _mutedLabels.Add(_lblCacheVal);
+            AccentButton bClearCache = new AccentButton("Clear Shader Cache") { Location = P(142, 0), Size = Z(148, 30) };
+            bClearCache.Click += (s, e) => { ClearCompiledShaderCache(); RefreshReadiness(); };
+            cacheBox.Controls.AddRange(new Control[] { _lblCacheVal, bClearCache });
+
+            Panel updateBox = new Panel { Size = Z(290, 30), BackColor = Color.Transparent };
+            _lblAdvUpdateVal = new Label { Text = _pendingUpdate != null ? ("New: " + _pendingUpdate.TagName) : ("v" + AppVersion), Location = P(0, 6), Size = Z(134, 20), AutoEllipsis = true, TextAlign = ContentAlignment.MiddleRight, Font = new Font("Segoe UI", 8.2f) };
+            _mutedLabels.Add(_lblAdvUpdateVal);
+            _btnAdvCheckUpdate = new AccentButton(_pendingUpdate != null ? "Update Now" : "Check Update") { Location = P(142, 0), Size = Z(148, 30) };
+            _btnAdvCheckUpdate.Click += (s, e) => OnCheckUpdateClicked();
+            updateBox.Controls.AddRange(new Control[] { _lblAdvUpdateVal, _btnAdvCheckUpdate });
+
+            AddRow(flp, "Game Directory", "Folder containing game_scarlett_master.exe.", folderBox);
+            AddRow(flp, "Upscaler DLLs", "SHA-256 verified NVIDIA DLSS & AMD FSR DLLs in bin\\.", rtBox);
+            AddRow(flp, "Windows GPU Preference", "Force discrete GPU (High Performance) for larp.exe.", gpuBox);
+            if (_gpu.IsNvidia) AddRow(flp, "NVIDIA Shader Heap", "Raise driver shader heap (1024+ MiB) to prevent 0x887A0005 crashes.", nvHeapBox);
+            AddRow(flp, "Windows Pagefile", "Virtual memory commit limit (>= 28 GB total recommended on <= 16 GB RAM).", pagefileBox);
+            AddRow(flp, "Import Saves", "Copy saves from another Larp / VODKA folder (auto-backups current saves).", savesBox);
+            AddRow(flp, "Shader Cache", "Delete old compiled shaders & driver PSO blobs (keeps saves & settings).", cacheBox);
+            AddRow(flp, "AMER Updates", "Check GitHub releases for new AMER builds (preserves saves & settings).", updateBox);
+
+            _pageSetup.Controls.Add(listCard);
+            _pageSetup.Controls.Add(MakeSpacer(S(14)));
+            _pageSetup.Controls.Add(topCard);
+        }
+
+        // ====================================================================
+        // Page 3: SETTINGS (4 Focused Tabs + Instant Auto-Save)
         // ====================================================================
         private void BuildSettingsPage()
         {
             _pageSettings = new Panel { Dock = DockStyle.Fill, Visible = false };
 
             Panel subBar = new Panel { Dock = DockStyle.Top, Height = S(42) };
-            _subBtnGfx = new AccentButton("Graphics") { Location = P(0, 4), Size = Z(102, 32) };
-            _subBtnUp = new AccentButton("Upscaling") { Location = P(110, 4), Size = Z(106, 32) };
-            _subBtnCtrl = new AccentButton("Controls") { Location = P(224, 4), Size = Z(98, 32) };
-            _subBtnAdv = new AccentButton("Advanced") { Location = P(330, 4), Size = Z(102, 32) };
+            _subBtnUp = new AccentButton("Display & Upscaling") { Location = P(0, 4), Size = Z(148, 32) };
+            _subBtnGfx = new AccentButton("Graphics") { Location = P(156, 4), Size = Z(98, 32) };
+            _subBtnCtrl = new AccentButton("Controls") { Location = P(262, 4), Size = Z(96, 32) };
+            _subBtnAdv = new AccentButton("Engine INI") { Location = P(366, 4), Size = Z(104, 32) };
 
             _lblAutoSaved = new Label { Text = "\u25CF  Auto-saved", Tag = "status_ok", Location = P(560, 11), Size = Z(110, 20), TextAlign = ContentAlignment.MiddleRight, Font = new Font("Segoe UI", 8.2f) };
-            subBar.Resize += (s, e) => { _lblAutoSaved.Left = Math.Max(S(440), subBar.ClientSize.Width - _lblAutoSaved.Width); };
+            subBar.Resize += (s, e) => { _lblAutoSaved.Left = Math.Max(S(480), subBar.ClientSize.Width - _lblAutoSaved.Width); };
 
-            _subBtnGfx.Click += (s, e) => { LoadIniRows(); SwitchSettingsSub("gfx"); };
             _subBtnUp.Click += (s, e) => SwitchSettingsSub("up");
+            _subBtnGfx.Click += (s, e) => { LoadIniRows(); SwitchSettingsSub("gfx"); };
             _subBtnCtrl.Click += (s, e) => SwitchSettingsSub("ctrl");
             _subBtnAdv.Click += (s, e) => { EnsureAdvancedBuilt(); LoadIniRows(); SwitchSettingsSub("adv"); };
 
-            subBar.Controls.AddRange(new Control[] { _subBtnGfx, _subBtnUp, _subBtnCtrl, _subBtnAdv, _lblAutoSaved });
+            subBar.Controls.AddRange(new Control[] { _subBtnUp, _subBtnGfx, _subBtnCtrl, _subBtnAdv, _lblAutoSaved });
 
             Panel host = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, S(8), 0, 0) };
-            BuildSubGraphics();
             BuildSubUpscaling();
+            BuildSubGraphics();
             BuildSubControls();
             BuildSubAdvanced();
 
-            host.Controls.AddRange(new Control[] { _subGfx, _subUp, _subCtrl, _subAdv });
+            host.Controls.AddRange(new Control[] { _subUp, _subGfx, _subCtrl, _subAdv });
             _pageSettings.Controls.Add(host);
             _pageSettings.Controls.Add(subBar);
         }
 
         private void BuildSubGraphics()
         {
-            _subGfx = new Panel { Dock = DockStyle.Fill };
+            _subGfx = new Panel { Dock = DockStyle.Fill, Visible = false };
             CardPanel card = MakeCard(false, S(440));
             card.Dock = DockStyle.Fill;
             card.Padding = new Padding(S(4));
@@ -1636,7 +1805,7 @@ namespace AmerLauncher
 
         private void BuildSubUpscaling()
         {
-            _subUp = new Panel { Dock = DockStyle.Fill, Visible = false };
+            _subUp = new Panel { Dock = DockStyle.Fill };
             CardPanel card = MakeCard(false, S(440));
             card.Dock = DockStyle.Fill;
             card.Padding = new Padding(S(4));
@@ -1645,28 +1814,46 @@ namespace AmerLauncher
             _segUpscaler = new SegmentedControl(new[] { "dlss", "fsr", "dittosr", "off" }, _dpi);
             _ddScale = new ModernDropdown(new[] { "0.333", "0.50", "0.5333", "0.58", "0.667", "0.77", "1.00" }, _dpi, 155, true);
             _ddDlssPreset = new ModernDropdown(new[] { "M", "K", "L", "J", "E", "Default" }, _dpi, 140);
-            _ddFgGen = new ModernDropdown(new[] { "off", "2x", "3x", "4x", "5x", "6x" }, _dpi, 140);
+            _ddFgGen = new ModernDropdown(new[] { "off", "2x", "3x" }, _dpi, 140);
             _ddFgBackend = new ModernDropdown(new[] { "Auto", "dlss", "mvfg", "fsr", "ditto" }, _dpi, 155);
             _segReflex = new SegmentedControl(new[] { "Auto", "off", "on", "boost" }, _dpi);
             _ddSharpening = new ModernDropdown(new[] { "off", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1.0" }, _dpi, 140);
 
-            Panel rtBox = new Panel { Size = Z(330, 30), BackColor = Color.Transparent };
-            _lblUpscalerRuntimeState = new Label { Text = "", Location = P(0, 6), Size = Z(114, 18), TextAlign = ContentAlignment.MiddleRight, AutoEllipsis = true, Font = new Font("Segoe UI", 8.0f) };
-            _mutedLabels.Add(_lblUpscalerRuntimeState);
-            _btnDlDlss = new AccentButton("Download DLSS") { Location = P(120, 0), Size = Z(104, 30) };
-            _btnDlFsr = new AccentButton("Download FSR") { Location = P(230, 0), Size = Z(100, 30) };
-            _btnDlDlss.Click += (s, e) => PromptAndDownloadDlss();
-            _btnDlFsr.Click += (s, e) => StartRuntimeDownload(false, false, true);
-            rtBox.Controls.AddRange(new Control[] { _lblUpscalerRuntimeState, _btnDlDlss, _btnDlFsr });
+            _segConsole = new SegmentedControl(new[] { "series-s", "series-x" }, _dpi);
+            _segDisplayMode = new SegmentedControl(new[] { "borderless", "fullscreen", "windowed" }, _dpi);
+            _segForceAf = new SegmentedControl(new[] { "16", "8", "4", "0" }, _dpi);
+            _segAfterLaunch = new SegmentedControl(new[] { "minimize", "close", "keep" }, _dpi);
+            _ddStreamBudget = new ModernDropdown(new[] { "Auto", "2048", "2560", "3072", "3584", "4096" }, _dpi, 140, true);
+            _tgOpt6Gb = new ToggleSwitch(_dpi);
+            _tgSkipIntro = new ToggleSwitch(_dpi);
+            _tgHdr = new ToggleSwitch(_dpi);
+            _tgForce60 = new ToggleSwitch(_dpi);
+            _tgNoTearing = new ToggleSwitch(_dpi);
+            _tgTrainer = new ToggleSwitch(_dpi);
+            _tgStrictAlias = new ToggleSwitch(_dpi);
 
             AddRow(flp, "Upscaler", "NVIDIA DLSS, AMD/Universal FSR, DittoSR, or Off.", _segUpscaler);
             AddRow(flp, "Render Scale", "0.50 Performance, 0.58 Balanced, 0.667 Quality, 1.00 Native.", _ddScale);
             AddRow(flp, "DLSS Preset", "DLSS model preset (M for RTX 40/50, E recommended on RTX 20/30).", _ddDlssPreset);
-            AddRow(flp, "Frame Generation", "Generate interpolated frames between rendered frames.", _ddFgGen);
-            AddRow(flp, "Frame Generator", "Auto uses DLSS on RTX 40/50, FSR on RTX 20/30 & AMD/Intel.", _ddFgBackend);
+            AddRow(flp, "Frame Generation", "2x = standard FG, 3x = MFG Unlocker (experimental).", _ddFgGen);
+            _upFgBackendRow = new SettingRowPanel("", "", "Frame Generator", "Auto: 2x=DLSS (RTX 40/50), 3x=MVFG (Unlocker), FSR elsewhere.", _dpi) { Width = S(680), Pal = _pal };
+            _upFgBackendRow.AttachControl(_ddFgBackend);
+            flp.Controls.Add(_upFgBackendRow);
             AddRow(flp, "NVIDIA Reflex", "Auto = ON with Frame Gen, OFF in Native (avoids frametime jitter).", _segReflex);
             AddRow(flp, "Sharpening", "Post-upscale sharpening strength.", _ddSharpening);
-            AddRow(flp, "Upscaler DLLs", "Download official SHA-256 verified NVIDIA DLSS & AMD FSR DLLs.", rtBox);
+
+            AddRow(flp, "6 GB VRAM Optimization", "Tier-A heap tuning + 1080p UI target + Series S (~420 MB VRAM saved).", _tgOpt6Gb);
+            AddRow(flp, "Console Profile", "Emulated console target (Series S recommended on <= 6 GB VRAM).", _segConsole);
+            AddRow(flp, "Display Mode", "Borderless, fullscreen, or windowed.", _segDisplayMode);
+            AddRow(flp, "Anisotropic Filtering", "Texture sharpness at oblique angles (0 = default).", _segForceAf);
+            AddRow(flp, "HDR Output", "Enable HDR10 on HDR displays.", _tgHdr);
+            AddRow(flp, "Temporary 60 Hz", "Switch high-Hz display to 60 Hz while playing, auto-restore on exit.", _tgForce60);
+            AddRow(flp, "No Tearing (VSync)", "Disable DXGI tearing (LARP_NO_TEARING=1); eliminates mid-screen tear on 60 Hz.", _tgNoTearing);
+            AddRow(flp, "Skip Intro Video", "Boot straight to the title screen.", _tgSkipIntro);
+            AddRow(flp, "On Launch", "What AMER does after launching the game.", _segAfterLaunch);
+            AddRow(flp, "In-Game Trainer", "Enable trainer menu in F10 overlay.", _tgTrainer);
+            AddRow(flp, "Stream Budget (MB)", "Streaming memory limit (Auto adapts dynamically).", _ddStreamBudget);
+            AddRow(flp, "Water Halo Alias Fix", "Strict tiled memory aliasing for beach/water artifacts (uses more VRAM).", _tgStrictAlias);
 
             EventHandler sync = (s, e) =>
             {
@@ -1675,13 +1862,33 @@ namespace AmerLauncher
                 _cfg.UpscalerScale = _ddScale.SelectedValue;
                 _cfg.DlssPreset = _ddDlssPreset.SelectedValue;
                 _cfg.FrameGen = _ddFgGen.SelectedValue;
-                _cfg.FrameGenerator = _ddFgBackend.SelectedValue;
+                bool blockedDlss3x = (_cfg.FrameGen == "3x" && string.Equals(_ddFgBackend.SelectedValue, "dlss", StringComparison.OrdinalIgnoreCase));
+                _cfg.FrameGenerator = blockedDlss3x ? "mvfg" : _ddFgBackend.SelectedValue;
+
+                _cfg.Console = _segConsole.SelectedValue;
+                _cfg.DisplayMode = _segDisplayMode.SelectedValue;
+                _cfg.ForceAf = _segForceAf.SelectedValue;
+                _cfg.AfterLaunch = _segAfterLaunch.SelectedValue;
+                _cfg.StreamBudget = _ddStreamBudget.SelectedValue;
+                _cfg.SkipIntro = _tgSkipIntro.Checked;
+                _cfg.HdrOutput = _tgHdr.Checked;
+                _cfg.Force60Hz = _tgForce60.Checked;
+                _cfg.NoTearing = _tgNoTearing.Checked;
+                _cfg.Trainer = _tgTrainer.Checked;
+                _cfg.StrictTiledAlias = _tgStrictAlias.Checked;
                 _cfg.Reflex = _segReflex.SelectedValue;
                 _cfg.Sharpening = _ddSharpening.SelectedValue;
-                _qUpscaler.SelectedValue = _cfg.Upscaler;
+
+                _loadingUi = true;
+                _ddFgBackend.SelectedValue = _cfg.FrameGenerator;
+                _qUpscaler.SelectedValue = _cfg.Upscaler == "dittosr" ? "dlss" : _cfg.Upscaler;
                 _qScale.SelectedValue = _cfg.UpscalerScale;
                 _qFg.SelectedValue = _cfg.FrameGen;
-                _qFgBackend.SelectedValue = _cfg.FrameGenerator;
+                _loadingUi = false;
+
+                if (blockedDlss3x && s == _ddFgBackend)
+                    MessageBox.Show("DLSS Frame Gen only supports 2x on RTX 40 GPUs. Switched to MVFG (MFG Unlocker) for 3x.", "AMER — Frame Generation", MessageBoxButtons.OK, MessageBoxIcon.Information);
+
                 SaveConfigSilent();
                 RefreshReadiness();
             };
@@ -1692,6 +1899,18 @@ namespace AmerLauncher
             _ddFgBackend.SelectedChanged += sync;
             _segReflex.SelectedChanged += sync;
             _ddSharpening.SelectedChanged += sync;
+            _tgOpt6Gb.CheckedChanged += (s, e) => { if (!_loadingUi) ApplyOptimize6GbToggle(_tgOpt6Gb.Checked); };
+            _segConsole.SelectedChanged += sync;
+            _segDisplayMode.SelectedChanged += sync;
+            _segForceAf.SelectedChanged += sync;
+            _segAfterLaunch.SelectedChanged += sync;
+            _ddStreamBudget.SelectedChanged += sync;
+            _tgSkipIntro.CheckedChanged += sync;
+            _tgHdr.CheckedChanged += sync;
+            _tgForce60.CheckedChanged += sync;
+            _tgNoTearing.CheckedChanged += sync;
+            _tgTrainer.CheckedChanged += sync;
+            _tgStrictAlias.CheckedChanged += sync;
 
             _subUp.Controls.Add(card);
         }
@@ -1725,7 +1944,7 @@ namespace AmerLauncher
 
             Panel bar = new Panel { Dock = DockStyle.Top, Height = S(78) };
             _txtAdvSearch = new TextBox { Location = P(0, 4), Size = Z(310, 28), BorderStyle = BorderStyle.FixedSingle, Font = new Font("Segoe UI", 9f) };
-            _txtAdvSearch.HandleCreated += (s, e) => NativeApi.SetCueBanner(_txtAdvSearch, "Search advanced settings...");
+            _txtAdvSearch.HandleCreated += (s, e) => NativeApi.SetCueBanner(_txtAdvSearch, "Search engine settings...");
             _txtAdvSearch.TextChanged += (s, e) => FilterAdvanced();
 
             AccentButton bReset = new AccentButton("Reset Graphics") { Location = P(320, 2), Size = Z(116, 32) };
@@ -1733,7 +1952,7 @@ namespace AmerLauncher
             bReset.Click += (s, e) => ResetAllIniDefaults();
             bRestore.Click += (s, e) => RestoreIniBackup();
 
-            string[] cats = { "All", "Game", "Shadows", "Lighting", "World", "Textures", "Modified" };
+            string[] cats = { "All", "Shadows", "Lighting", "World", "Textures", "Modified" };
             int cx = 0;
             foreach (string cat in cats)
             {
@@ -1767,118 +1986,6 @@ namespace AmerLauncher
             _advancedBuilt = true;
             _advListHost.SuspendLayout();
 
-            // Clean Game & System Settings first (no dev jargon!)
-            _segConsole = new SegmentedControl(new[] { "series-s", "series-x" }, _dpi);
-            _segDisplayMode = new SegmentedControl(new[] { "borderless", "fullscreen", "windowed" }, _dpi);
-            _segForceAf = new SegmentedControl(new[] { "16", "8", "4", "0" }, _dpi);
-            _segAfterLaunch = new SegmentedControl(new[] { "minimize", "close", "keep" }, _dpi);
-            _ddStreamBudget = new ModernDropdown(new[] { "Auto", "2048", "2560", "3072", "3584", "4096" }, _dpi, 140, true);
-            _tgOpt6Gb = new ToggleSwitch(_dpi);
-            _tgSkipIntro = new ToggleSwitch(_dpi);
-            _tgHdr = new ToggleSwitch(_dpi);
-            _tgForce60 = new ToggleSwitch(_dpi);
-            _tgTrainer = new ToggleSwitch(_dpi);
-            _tgStrictAlias = new ToggleSwitch(_dpi);
-
-            Panel folderBox = new Panel { Size = Z(290, 30), BackColor = Color.Transparent };
-            _lblGameDirVal = new Label { Text = _gameDir, Location = P(0, 6), Size = Z(194, 20), AutoEllipsis = true, TextAlign = ContentAlignment.MiddleRight, Font = new Font("Segoe UI", 8.2f) };
-            _mutedLabels.Add(_lblGameDirVal);
-            AccentButton bBrowse = new AccentButton("Browse...") { Location = P(202, 0), Size = Z(88, 30) };
-            bBrowse.Click += (s, e) => BrowseGameFolder();
-            folderBox.Controls.AddRange(new Control[] { _lblGameDirVal, bBrowse });
-
-            AccentButton bGpuPref = new AccentButton("Set High-Perf GPU") { Size = Z(146, 30) };
-            bGpuPref.Click += (s, e) => ApplyWindowsHighPerfGpuPref();
-
-            Panel nvHeapBox = new Panel { Size = Z(290, 30), BackColor = Color.Transparent };
-            _lblNvHeapVal = new Label { Text = "Checking...", Location = P(0, 6), Size = Z(134, 20), AutoEllipsis = true, TextAlign = ContentAlignment.MiddleRight, Font = new Font("Segoe UI", 8.2f) };
-            _mutedLabels.Add(_lblNvHeapVal);
-            _btnNvHeap = new AccentButton("Set Shader Heap") { Location = P(142, 0), Size = Z(148, 30) };
-            _btnNvHeap.Click += (s, e) => ApplyNvShaderHeap();
-            nvHeapBox.Controls.AddRange(new Control[] { _lblNvHeapVal, _btnNvHeap });
-
-            Panel pagefileBox = new Panel { Size = Z(290, 30), BackColor = Color.Transparent };
-            _lblPagefileVal = new Label { Text = "Checking...", Location = P(0, 6), Size = Z(134, 20), AutoEllipsis = true, TextAlign = ContentAlignment.MiddleRight, Font = new Font("Segoe UI", 8.2f) };
-            _mutedLabels.Add(_lblPagefileVal);
-            _btnPagefile = new AccentButton("Fix Pagefile") { Location = P(142, 0), Size = Z(148, 30) };
-            _btnPagefile.Click += (s, e) => ApplyPagefileFix();
-            pagefileBox.Controls.AddRange(new Control[] { _lblPagefileVal, _btnPagefile });
-
-            AccentButton bImportSaves = new AccentButton("Import Saves...") { Size = Z(146, 30) };
-            bImportSaves.Click += (s, e) => ImportSavesFromFolder();
-
-            AccentButton bClearCache = new AccentButton("Clear Shader Cache") { Size = Z(146, 30) };
-            bClearCache.Click += (s, e) => ClearCompiledShaderCache();
-
-            Panel updateBox = new Panel { Size = Z(290, 30), BackColor = Color.Transparent };
-            _lblAdvUpdateVal = new Label { Text = _pendingUpdate != null ? ("New: " + _pendingUpdate.TagName) : ("v" + AppVersion), Location = P(0, 6), Size = Z(134, 20), AutoEllipsis = true, TextAlign = ContentAlignment.MiddleRight, Font = new Font("Segoe UI", 8.2f) };
-            _mutedLabels.Add(_lblAdvUpdateVal);
-            _btnAdvCheckUpdate = new AccentButton(_pendingUpdate != null ? "Update Now" : "Check Update") { Location = P(142, 0), Size = Z(148, 30) };
-            _btnAdvCheckUpdate.Click += (s, e) => OnCheckUpdateClicked();
-            updateBox.Controls.AddRange(new Control[] { _lblAdvUpdateVal, _btnAdvCheckUpdate });
-
-            AddAdvGameRow("AMER Updates", "Check GitHub releases for new AMER builds (preserves saves & settings).", updateBox);
-            AddAdvGameRow("6 GB VRAM Optimization", "Tier-A heap tuning + 1080p UI target + Series S (~420 MB VRAM saved).", _tgOpt6Gb);
-            AddAdvGameRow("Console Profile", "Emulated console target (Series S recommended on <= 6 GB VRAM).", _segConsole);
-            AddAdvGameRow("Display Mode", "Borderless, fullscreen, or windowed.", _segDisplayMode);
-            AddAdvGameRow("Game Directory", "Folder containing game_scarlett_master.exe.", folderBox);
-            AddAdvGameRow("Import Saves", "Copy saves from another Larp / VODKA folder (auto-backups current saves).", bImportSaves);
-            AddAdvGameRow("Shader Cache", "Delete old compiled shaders & driver PSO blobs (keeps saves, settings & DirectStorage).", bClearCache);
-            AddAdvGameRow("Skip Intro Video", "Boot straight to the title screen.", _tgSkipIntro);
-            AddAdvGameRow("Anisotropic Filtering", "Texture sharpness at oblique angles (0 = default).", _segForceAf);
-            AddAdvGameRow("HDR Output", "Enable HDR10 on HDR displays.", _tgHdr);
-            AddAdvGameRow("Temporary 60 Hz", "Switch high-Hz display to 60 Hz while playing, auto-restore on exit.", _tgForce60);
-            AddAdvGameRow("On Launch", "What AMER does after launching the game.", _segAfterLaunch);
-            AddAdvGameRow("In-Game Trainer", "Enable trainer menu in F10 overlay.", _tgTrainer);
-            AddAdvGameRow("Stream Budget (MB)", "Streaming memory limit (Auto adapts dynamically).", _ddStreamBudget);
-            AddAdvGameRow("Water Halo Alias Fix", "Strict tiled memory aliasing for beach/water artifacts (uses more VRAM).", _tgStrictAlias);
-            AddAdvGameRow("Windows GPU Preference", "Force Windows to use your discrete GPU for larp.exe.", bGpuPref);
-            AddAdvGameRow("Windows Pagefile", "Virtual memory commit limit (>= 28 GB total recommended on <= 16 GB RAM).", pagefileBox);
-            if (_gpu.IsNvidia) AddAdvGameRow("NVIDIA Shader Heap", "Raise driver shader heap (1024/2048 MiB) to prevent 0x887A0005 crashes (Admin UAC).", nvHeapBox);
-
-            EventHandler sync = (s, e) =>
-            {
-                if (_loadingUi) return;
-                _cfg.Console = _segConsole.SelectedValue;
-                _cfg.DisplayMode = _segDisplayMode.SelectedValue;
-                _cfg.ForceAf = _segForceAf.SelectedValue;
-                _cfg.AfterLaunch = _segAfterLaunch.SelectedValue;
-                _cfg.StreamBudget = _ddStreamBudget.SelectedValue;
-                _cfg.SkipIntro = _tgSkipIntro.Checked;
-                _cfg.HdrOutput = _tgHdr.Checked;
-                _cfg.Force60Hz = _tgForce60.Checked;
-                _cfg.Trainer = _tgTrainer.Checked;
-                _cfg.StrictTiledAlias = _tgStrictAlias.Checked;
-                SaveConfigSilent();
-            };
-            _tgOpt6Gb.CheckedChanged += (s, e) => { if (!_loadingUi) ApplyOptimize6GbToggle(_tgOpt6Gb.Checked); };
-            _segConsole.SelectedChanged += sync;
-            _segDisplayMode.SelectedChanged += sync;
-            _segForceAf.SelectedChanged += sync;
-            _segAfterLaunch.SelectedChanged += sync;
-            _ddStreamBudget.SelectedChanged += sync;
-            _tgSkipIntro.CheckedChanged += sync;
-            _tgHdr.CheckedChanged += sync;
-            _tgForce60.CheckedChanged += sync;
-            _tgTrainer.CheckedChanged += sync;
-            _tgStrictAlias.CheckedChanged += sync;
-
-            // Populate Game rows from _cfg
-            _loadingUi = true;
-            _tgOpt6Gb.Checked = _cfg.Optimize6GbVram;
-            _segConsole.SelectedValue = _cfg.Console;
-            _segDisplayMode.SelectedValue = _cfg.DisplayMode;
-            _segForceAf.SelectedValue = _cfg.ForceAf;
-            _segAfterLaunch.SelectedValue = _cfg.AfterLaunch;
-            _ddStreamBudget.SelectedValue = _cfg.StreamBudget;
-            _tgSkipIntro.Checked = _cfg.SkipIntro;
-            _tgHdr.Checked = _cfg.HdrOutput;
-            _tgForce60.Checked = _cfg.Force60Hz;
-            _tgTrainer.Checked = _cfg.Trainer;
-            _tgStrictAlias.Checked = _cfg.StrictTiledAlias;
-            _loadingUi = false;
-
-            // All Advanced Engine Graphics Settings (Auto-Save)
             foreach (SettingDef def in SettingsCatalog.AdvancedGraphicsDefs)
             {
                 SettingRowPanel row = CreateAutoSaveIniRow(def);
@@ -1889,14 +1996,6 @@ namespace AmerLauncher
             _advListHost.ResumeLayout(true);
             ResizeFlowChildren(_advListHost);
             ApplyThemeRecursive(_advListHost);
-        }
-
-        private void AddAdvGameRow(string title, string desc, Control ctrl)
-        {
-            SettingRowPanel row = new SettingRowPanel("", "Game", title, desc, _dpi) { Width = S(680), Pal = _pal };
-            row.AttachControl(ctrl);
-            _gameAdvRows.Add(row);
-            _advListHost.Controls.Add(row);
         }
 
         private SettingRowPanel CreateAutoSaveIniRow(SettingDef def)
@@ -2019,40 +2118,44 @@ namespace AmerLauncher
         private void SwitchPage(string name)
         {
             _pagePlay.Visible = name == "Play";
+            _pageSetup.Visible = name == "Setup";
             _pageSettings.Visible = name == "Settings";
             _pageLogs.Visible = name == "Logs";
             _navPlay.Active = name == "Play";
+            _navSetup.Active = name == "Setup";
             _navSettings.Active = name == "Settings";
             _navLogs.Active = name == "Logs";
-            _navPlay.Invalidate(); _navSettings.Invalidate(); _navLogs.Invalidate();
-            if (name == "Settings") SwitchSettingsSub("gfx");
+            _navPlay.Invalidate(); _navSetup.Invalidate(); _navSettings.Invalidate(); _navLogs.Invalidate();
+            if (name == "Settings") SwitchSettingsSub("up");
         }
 
         private void SwitchSettingsSub(string sub)
         {
-            _subGfx.Visible = sub == "gfx";
             _subUp.Visible = sub == "up";
+            _subGfx.Visible = sub == "gfx";
             _subCtrl.Visible = sub == "ctrl";
             _subAdv.Visible = sub == "adv";
-            _subBtnGfx.Primary = sub == "gfx";
             _subBtnUp.Primary = sub == "up";
+            _subBtnGfx.Primary = sub == "gfx";
             _subBtnCtrl.Primary = sub == "ctrl";
             _subBtnAdv.Primary = sub == "adv";
-            _subBtnGfx.Invalidate(); _subBtnUp.Invalidate(); _subBtnCtrl.Invalidate(); _subBtnAdv.Invalidate();
+            _subBtnUp.Invalidate(); _subBtnGfx.Invalidate(); _subBtnCtrl.Invalidate(); _subBtnAdv.Invalidate();
         }
 
         private void ApplyTheme()
         {
             BackColor = _pal.Bg; ForeColor = _pal.Fg;
-            _sidebar.BackColor = _pal.BgElevated;
+            _topBar.BackColor = _pal.BgElevated;
+            _bottomBar.BackColor = _pal.BgElevated;
             _contentHost.BackColor = _pal.Bg;
-            _pagePlay.BackColor = _pal.Bg; _pageSettings.BackColor = _pal.Bg; _pageLogs.BackColor = _pal.Bg;
+            _pagePlay.BackColor = _pal.Bg; _pageSetup.BackColor = _pal.Bg; _pageSettings.BackColor = _pal.Bg; _pageLogs.BackColor = _pal.Bg;
+            if (_bentoGrid != null) _bentoGrid.BackColor = _pal.Bg;
             _btnThemeToggle.Text = _pal.IsDark ? "Theme: Dark" : "Theme: Light";
             NativeApi.SetTitleBarTheme(Handle, _pal.IsDark);
             ApplyThemeRecursive(this);
-            _sidebar.Invalidate();
+            _topBar.Invalidate();
+            _bottomBar.Invalidate();
             _brandLogoPanel.Invalidate();
-            if (_heroEmblemPanel != null) _heroEmblemPanel.Invalidate();
         }
 
         private void ApplyThemeRecursive(Control root)
@@ -2066,20 +2169,37 @@ namespace AmerLauncher
                 else if (c is ModernDropdown) { ((ModernDropdown)c).Pal = _pal; c.Invalidate(); }
                 else if (c is CardPanel) { ((CardPanel)c).Pal = _pal; c.BackColor = _pal.BgElevated; c.Invalidate(); }
                 else if (c is SettingRowPanel) { ((SettingRowPanel)c).Pal = _pal; c.BackColor = _pal.BgElevated; c.Invalidate(); }
+                else if (c is TableLayoutPanel) { c.BackColor = _pal.Bg; }
                 else if (c is TextBox) { c.BackColor = _pal.Surface; c.ForeColor = _pal.Fg; if (c.IsHandleCreated) NativeApi.SetDarkScrollbar(c.Handle, _pal.IsDark); }
                 else if (c is FlowLayoutPanel) { c.BackColor = (c.Parent is CardPanel) ? _pal.BgElevated : _pal.Bg; if (c.IsHandleCreated) NativeApi.SetDarkScrollbar(c.Handle, _pal.IsDark); }
                 else if (c is Label)
                 {
                     if (c.Tag as string == "status_ok") c.ForeColor = _pal.Ok;
+                    else if (c.Tag as string == "status_warn") c.ForeColor = _pal.Warn;
                     else if (_mutedLabels.Contains((Label)c)) c.ForeColor = _pal.FgMuted;
                     else c.ForeColor = _pal.Fg;
                 }
-                else if (c is Panel && c != _sidebar && c != _brandLogoPanel && c != _heroEmblemPanel)
+                else if (c is Panel && c != _topBar && c != _bottomBar && c != _brandLogoPanel)
                 {
-                    c.BackColor = (c.Parent == _sidebar || c.Parent is CardPanel || c.Parent is SettingRowPanel) ? _pal.BgElevated : _pal.Bg;
+                    c.BackColor = (c.Parent == _topBar || c.Parent == _bottomBar || c.Parent is CardPanel || c.Parent is SettingRowPanel) ? _pal.BgElevated : _pal.Bg;
                 }
                 ApplyThemeRecursive(c);
             }
+        }
+
+        private void NormalizeFgBackendFor3x()
+        {
+            if (_cfg.FrameGen == "3x" && string.Equals(_cfg.FrameGenerator, "dlss", StringComparison.OrdinalIgnoreCase))
+                _cfg.FrameGenerator = "Auto";
+        }
+
+        private string GetFgSummaryDesc()
+        {
+            if (_cfg.FrameGen == "off") return "Off (Native FPS).";
+            string b = EffectiveFgBackend();
+            if (_cfg.FrameGen == "3x")
+                return string.Format("Active: {0} 3x via MFG Unlocker (experimental). DLSS FG caps at 2x on RTX 40.", b.ToUpperInvariant());
+            return string.Format("Active: {0} 2x.", b == "dlss" ? "DLSS FG" : b.ToUpperInvariant());
         }
 
         private void PopulateControls()
@@ -2087,6 +2207,7 @@ namespace AmerLauncher
             _loadingUi = true;
             try
             {
+                NormalizeFgBackendFor3x();
                 string res = (_cfg.Resolution == "Auto" || string.IsNullOrEmpty(_cfg.Resolution))
                     ? string.Format("{0}x{1}", _nativeRes.Width, _nativeRes.Height) : _cfg.Resolution;
                 _qRes.SelectedValue = res;
@@ -2094,7 +2215,6 @@ namespace AmerLauncher
                 _qUpscaler.SelectedValue = _cfg.Upscaler == "dittosr" ? "dlss" : _cfg.Upscaler;
                 _qScale.SelectedValue = _cfg.UpscalerScale;
                 _qFg.SelectedValue = (_cfg.FrameGen == "2x" || _cfg.FrameGen == "3x") ? _cfg.FrameGen : "off";
-                _qFgBackend.SelectedValue = _cfg.FrameGenerator;
                 _qOpt6Gb.Checked = _cfg.Optimize6GbVram;
 
                 _segUpscaler.SelectedValue = _cfg.Upscaler;
@@ -2104,6 +2224,19 @@ namespace AmerLauncher
                 _ddFgBackend.SelectedValue = _cfg.FrameGenerator;
                 _segReflex.SelectedValue = _cfg.Reflex;
                 _ddSharpening.SelectedValue = _cfg.Sharpening;
+
+                _tgOpt6Gb.Checked = _cfg.Optimize6GbVram;
+                _segConsole.SelectedValue = _cfg.Console;
+                _segDisplayMode.SelectedValue = _cfg.DisplayMode;
+                _segForceAf.SelectedValue = _cfg.ForceAf;
+                _segAfterLaunch.SelectedValue = _cfg.AfterLaunch;
+                _ddStreamBudget.SelectedValue = _cfg.StreamBudget;
+                _tgSkipIntro.Checked = _cfg.SkipIntro;
+                _tgHdr.Checked = _cfg.HdrOutput;
+                _tgForce60.Checked = _cfg.Force60Hz;
+                _tgNoTearing.Checked = _cfg.NoTearing;
+                _tgTrainer.Checked = _cfg.Trainer;
+                _tgStrictAlias.Checked = _cfg.StrictTiledAlias;
 
                 _segPrompts.SelectedValue = _cfg.Prompts;
                 _tgDualSense.Checked = _cfg.DualSense;
@@ -2158,7 +2291,12 @@ namespace AmerLauncher
         private string EffectiveFgBackend()
         {
             if (_cfg.FrameGen == "off") return "off";
-            if (!string.Equals(_cfg.FrameGenerator, "Auto", StringComparison.OrdinalIgnoreCase)) return _cfg.FrameGenerator;
+            if (!string.Equals(_cfg.FrameGenerator, "Auto", StringComparison.OrdinalIgnoreCase))
+            {
+                // DLSS FG (NGX) only generates 1 frame on RTX 40 -> 3x needs MVFG.
+                if (string.Equals(_cfg.FrameGenerator, "dlss", StringComparison.OrdinalIgnoreCase) && _cfg.FrameGen != "2x") return "mvfg";
+                return _cfg.FrameGenerator;
+            }
             if (_gpu.IsNvidia)
             {
                 if (_cfg.FrameGen == "2x") return _gpu.IsNvidiaAdaOrNewer ? "dlss" : "fsr";
@@ -2167,20 +2305,40 @@ namespace AmerLauncher
             return "fsr";
         }
 
+        private static bool HasHighPerfGpuPref(string larpExe)
+        {
+            try
+            {
+                using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\DirectX\UserGpuPreferences"))
+                {
+                    if (k == null) return false;
+                    string v = k.GetValue(Path.GetFullPath(larpExe)) as string;
+                    return !string.IsNullOrEmpty(v) && v.IndexOf("GpuPreference=2", StringComparison.OrdinalIgnoreCase) >= 0;
+                }
+            }
+            catch { return false; }
+        }
+
         private void RefreshReadiness()
         {
             var ms = NativeApi.GetMemoryStatus();
             double freeRamGb = ms.ullAvailPhys / (1024.0 * 1024.0 * 1024.0);
-            _lblFactsBar.Text = string.Format("{0} ({1:F1} GB)  \u00B7  {2} Threads  \u00B7  {3}x{4} {5}Hz  \u00B7  {6:F1} GB RAM free",
-                _gpu.Name.Replace("NVIDIA GeForce ", ""), _gpu.VramGB, _logicalCores, _nativeRes.Width, _nativeRes.Height, _nativeHz, freeRamGb);
+            _lblFactsBar.Text = string.Format("{0} ({1:F1} GB)  \u00B7  {2} Threads  \u00B7  {3}x{4} {5}Hz  \u00B7  {6:F1} GB RAM free  \u00B7  {7}",
+                _gpu.Name.Replace("NVIDIA GeForce ", ""), _gpu.VramGB, _logicalCores, _nativeRes.Width, _nativeRes.Height, _nativeHz, freeRamGb, _larpRoot);
 
-            bool hasExe = File.Exists(Path.Combine(_larpRoot, @"bin\larp.exe"));
+            if (_lblFgTileDesc != null) _lblFgTileDesc.Text = GetFgSummaryDesc();
+
+            string larpExe = Path.Combine(_larpRoot, @"bin\larp.exe");
+            bool hasExe = File.Exists(larpExe);
             bool hasGame = !string.IsNullOrEmpty(_gameDir) && File.Exists(Path.Combine(_gameDir, "game_scarlett_master.exe"));
             bool hasDlss = HasDlssCore();
             bool hasDlssFg = HasDlssFg();
             bool hasStreamline = HasStreamline();
             bool hasFsr = HasFsr();
+            bool hasGpuPref = HasHighPerfGpuPref(larpExe);
 
+            if (_lblGameDirVal != null) _lblGameDirVal.Text = hasGame ? _gameDir : "Not set";
+            if (_lblGpuPrefVal != null) _lblGpuPrefVal.Text = hasGpuPref ? "High-Perf (OK)" : "Default (Not set)";
             if (_lblUpscalerRuntimeState != null)
             {
                 _lblUpscalerRuntimeState.Text = string.Format("DLSS {0} \u00B7 FSR {1}",
@@ -2194,6 +2352,14 @@ namespace AmerLauncher
                         ? (_nvShaderHeapMb.Value >= 1024 ? _nvShaderHeapMb.Value + " MiB (OK)" : _nvShaderHeapMb.Value + " MiB (Default)")
                         : "Checking...");
             }
+            if (_lblSavesVal != null)
+                _lblSavesVal.Text = HasAnyFile(Path.Combine(_larpRoot, @"data\7952987A\saves")) ? "Saves present" : "Empty";
+            if (_lblCacheVal != null)
+            {
+                string pipeDir = Path.Combine(_larpRoot, @"cache\pipelines");
+                int pCount = Directory.Exists(pipeDir) ? Directory.EnumerateFiles(pipeDir, "*.bin").Take(10).Count() : 0;
+                _lblCacheVal.Text = pCount > 0 ? "Warm cache" : "Empty";
+            }
 
             bool pfMissing, pfLowCommit;
             long pfTotalPhysMb, pfCommitLimitMb, pfSizeMb;
@@ -2202,15 +2368,38 @@ namespace AmerLauncher
             if (_lblPagefileVal != null) _lblPagefileVal.Text = pfSummary;
 
             string fgBack = EffectiveFgBackend();
+            bool needDlss = string.Equals(_cfg.Upscaler, "dlss", StringComparison.OrdinalIgnoreCase) && !hasDlss;
+            bool needFsr = (string.Equals(_cfg.Upscaler, "fsr", StringComparison.OrdinalIgnoreCase) || fgBack == "fsr") && !hasFsr;
+            bool needFgDll = (fgBack == "dlss" && !hasDlssFg) || (fgBack == "mvfg" && (!hasDlssFg || !hasStreamline));
+            bool needNvHeap = _gpu.IsNvidia && _nvShaderHeapMb.HasValue && _nvShaderHeapMb.Value < 1024;
+
+            int issues = 0;
+            if (!hasGame) issues++;
+            if (needDlss || needFsr || needFgDll) issues++;
+            if (!hasGpuPref) issues++;
+            if (needNvHeap) issues++;
+            if (pfMissing || pfLowCommit) issues++;
+
+            if (_navSetup != null && _navSetup.BadgeCount != issues) { _navSetup.BadgeCount = issues; _navSetup.Invalidate(); }
+            if (_lblSetupSummary != null)
+                _lblSetupSummary.Text = issues == 0 ? "All recommended checks passed." : string.Format("{0} setup item(s) need attention for best stability & FPS.", issues);
+            if (_btnFixAllSetup != null) _btnFixAllSetup.Enabled = issues > 0 && !_downloadingRuntimes;
+            if (_lblReadinessPill != null)
+            {
+                _lblReadinessPill.Text = issues == 0 ? "\u25CF  Ready" : string.Format("\u25CF  Setup ({0})", issues);
+                _lblReadinessPill.Tag = issues == 0 ? "status_ok" : "status_warn";
+                _lblReadinessPill.ForeColor = issues == 0 ? _pal.Ok : _pal.Warn;
+            }
+
             _missingAction = "";
             if (!hasGame) { _missingAction = "game"; _btnMissingFix.Text = "Select Game Folder"; }
-            else if (string.Equals(_cfg.Upscaler, "dlss", StringComparison.OrdinalIgnoreCase) && !hasDlss) { _missingAction = "dlss"; _btnMissingFix.Text = "Download DLSS"; }
+            else if (needDlss) { _missingAction = "dlss"; _btnMissingFix.Text = "Download DLSS"; }
             else if (string.Equals(_cfg.Upscaler, "fsr", StringComparison.OrdinalIgnoreCase) && !hasFsr) { _missingAction = "fsr"; _btnMissingFix.Text = "Download FSR"; }
             else if (fgBack == "dlss" && !hasDlssFg) { _missingAction = "dlss_fg"; _btnMissingFix.Text = "Download DLSS FG"; }
             else if (fgBack == "mvfg" && (!hasDlssFg || !hasStreamline)) { _missingAction = "dlss_fg"; _btnMissingFix.Text = "Download Streamline"; }
             else if (fgBack == "fsr" && !hasFsr) { _missingAction = "fsr"; _btnMissingFix.Text = "Download FSR"; }
             else if (pfMissing) { _missingAction = "pagefile_missing"; _btnMissingFix.Text = "Fix Pagefile"; }
-            else if (_gpu.IsNvidia && _nvShaderHeapMb.HasValue && _nvShaderHeapMb.Value < 1024) { _missingAction = "nv_heap"; _btnMissingFix.Text = "Fix Shader Heap"; }
+            else if (needNvHeap) { _missingAction = "nv_heap"; _btnMissingFix.Text = "Fix Shader Heap"; }
             else if (pfLowCommit) { _missingAction = "pagefile_low"; _btnMissingFix.Text = "Fix Pagefile"; }
 
             bool busy = _downloadingRuntimes || (_activeProc != null && !_activeProc.HasExited);
@@ -2219,13 +2408,28 @@ namespace AmerLauncher
             if (busy) return;
             if (!hasExe) _lblHeroStatus.Text = "Missing bin\\larp.exe in " + _larpRoot;
             else if (_missingAction == "game") _lblHeroStatus.Text = "Select your GTA VI game folder to get started.";
-            else if (_missingAction == "dlss") _lblHeroStatus.Text = "Missing bin\\dlss\\nvngx_dlss.dll — click Download DLSS.";
-            else if (_missingAction == "fsr") _lblHeroStatus.Text = "Missing bin\\fsr\\ DLLs — click Download FSR.";
-            else if (_missingAction == "dlss_fg") _lblHeroStatus.Text = "Missing Frame Gen DLLs in bin\\ — click " + _btnMissingFix.Text + ".";
+            else if (_missingAction == "dlss") _lblHeroStatus.Text = "Missing bin\\dlss\\nvngx_dlss.dll \u2014 click Download DLSS.";
+            else if (_missingAction == "fsr") _lblHeroStatus.Text = "Missing bin\\fsr\\ DLLs \u2014 click Download FSR.";
+            else if (_missingAction == "dlss_fg") _lblHeroStatus.Text = "Missing Frame Gen DLLs in bin\\ \u2014 click " + _btnMissingFix.Text + ".";
             else if (_missingAction == "pagefile_missing" || _missingAction == "pagefile_low") _lblHeroStatus.Text = pfHeroMsg;
-            else if (_missingAction == "nv_heap") _lblHeroStatus.Text = "NVIDIA Shader Heap is 512 MiB (can cause 0x887A0005 crash) — click Fix Shader Heap.";
-            else if (_pendingUpdate != null) _lblHeroStatus.Text = "Update available: AMER " + _pendingUpdate.TagName + " — click Check Update in the sidebar.";
+            else if (_missingAction == "nv_heap") _lblHeroStatus.Text = "NVIDIA Shader Heap is 512 MiB (can cause 0x887A0005 crash) \u2014 click Fix Shader Heap.";
+            else if (_pendingUpdate != null) _lblHeroStatus.Text = "Update available: AMER " + _pendingUpdate.TagName + " \u2014 click Check Update in the sidebar.";
             else _lblHeroStatus.Text = _importedSaveNotice;
+        }
+
+        private void FixAllRecommendedSetup()
+        {
+            if (_downloadingRuntimes) return;
+            string larpExe = Path.Combine(_larpRoot, @"bin\larp.exe");
+            bool hasGame = !string.IsNullOrEmpty(_gameDir) && File.Exists(Path.Combine(_gameDir, "game_scarlett_master.exe"));
+            if (!hasGame) { BrowseGameFolder(); return; }
+            if (File.Exists(larpExe) && !HasHighPerfGpuPref(larpExe)) EnsureHighPerfGpuSilent(larpExe);
+            if (_gpu.IsNvidia && _nvShaderHeapMb.HasValue && _nvShaderHeapMb.Value < 1024) ApplyNvShaderHeap();
+            bool pfMissing, pfLowCommit; long a, b, c; string d, eMsg;
+            QueryPagefileStatus(out pfMissing, out pfLowCommit, out a, out b, out c, out d, out eMsg);
+            if (pfMissing || pfLowCommit) ApplyPagefileFix();
+            RefreshReadiness();
+            if (_missingAction == "dlss" || _missingAction == "dlss_fg" || _missingAction == "fsr") HandleMissingFixClick();
         }
 
         private void HandleMissingFixClick()
@@ -2368,7 +2572,7 @@ namespace AmerLauncher
             env["LARP_DSTORAGE_WORKERS"] = Math.Max(2, Math.Min(4, _logicalCores / 3)).ToString(CultureInfo.InvariantCulture);
             env["LARP_DSTORAGE_STAGING_MB"] = "32";
             env["LARP_KEEP_WORLD_LOAD"] = "1";
-            env["LARP_XMA_PRIORITY"] = "0";
+            env["LARP_XMA_PRIORITY"] = "1";
             env["LARP_TITLE_WATCHDOG"] = "0";
             env["LARP_SEND_AS_PREPARED"] = "0";
             env["LARP_HOST_FLOAT"] = "1";
@@ -2385,6 +2589,7 @@ namespace AmerLauncher
             }
             if (_cfg.StrictTiledAlias) env["LARP_TILED_STRICT_ALIAS"] = "1";
             if (_cfg.HdrOutput) env["LARP_HDR"] = "1";
+            if (_cfg.NoTearing) env["LARP_NO_TEARING"] = "1";
             if (_cfg.Trainer) env["LARP_TRAINER"] = "1";
 
             int af;
@@ -2559,8 +2764,10 @@ namespace AmerLauncher
         private void SetRunningUiState(bool running, bool precompile)
         {
             _btnPlay.Enabled = !running;
+            _btnPlay.Visible = !running;
             _btnPreload.Enabled = !running;
             _btnStop.Visible = running;
+            if (running) _btnStop.BringToFront();
             _progPreload.Visible = running && precompile;
             _lblPreloadStat.Visible = running && precompile;
             if (running) { _progPreload.Value = 0; _lblHeroStatus.Text = precompile ? "Compiling shaders..." : "Running..."; }
@@ -2583,6 +2790,7 @@ namespace AmerLauncher
         private void ApplyWindowsHighPerfGpuPref()
         {
             EnsureHighPerfGpuSilent(Path.Combine(_larpRoot, @"bin\larp.exe"));
+            RefreshReadiness();
             MessageBox.Show("Windows High-Performance GPU preference applied for larp.exe.", "AMER", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
@@ -3055,6 +3263,7 @@ namespace AmerLauncher
                         backupNote = "\nPrevious saves backed up to:\n" + bak;
                     }
                     CopyDirectory(srcSaves, localSaves);
+                    RefreshReadiness();
                     MessageBox.Show("Saves imported successfully from:\n" + srcSaves + backupNote, "AMER", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
                 catch (Exception ex)
@@ -3083,6 +3292,7 @@ namespace AmerLauncher
             _btnPreload.Enabled = !active;
             if (_btnDlDlss != null) _btnDlDlss.Enabled = !active;
             if (_btnDlFsr != null) _btnDlFsr.Enabled = !active;
+            if (_btnFixAllSetup != null && active) _btnFixAllSetup.Enabled = false;
             if (_btnCheckUpdate != null) _btnCheckUpdate.Enabled = !active;
             if (_btnAdvCheckUpdate != null) _btnAdvCheckUpdate.Enabled = !active;
             _progPreload.Visible = active;
