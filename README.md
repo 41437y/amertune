@@ -40,7 +40,19 @@
 | RAM | 16 GB dual-channel + SSD pagefile | 16-32 GB |
 | Disk | SSD (~20 GB free for shader cache) | NVMe SSD |
 
-NVIDIA note: driver **616.92** is the most stable version tested so far (**621.x** currently has known DXGI crash and Frame Generation issues). **GTX 1660 / 1660S / 1660Ti (6 GB)** can run with host RT disabled (darker indirect lighting/interiors); **GTX 10-series** is not supported (no Mesh Shaders).
+NVIDIA note: driver **616.92** is the most stable version tested so far (**621.x** currently has known DXGI crash and Frame Generation issues).
+
+### GPU Modes (new in v5.2.5)
+
+The **GPU Mode** dropdown on the **Play** page (default **Auto**, detected from your GPU) picks the runtime:
+
+| Mode | For | What it runs | Status |
+| :--- | :--- | :--- | :--- |
+| `Standard (RTX / RX 6000+)` | RTX 20/30/40/50, RX 6000+ | `bin\larp.exe`, full ray tracing + mesh shaders | Tested on RTX 4050 |
+| `No-RT (GTX 16xx)` | GTX 1650 / 1660 family (mesh shaders, no RT) | `bin\legacy\larp-legacy.exe`, ray queries miss cleanly + ambient-light stand-in (darker indirect lighting than RT) | Boots and runs on RTX 4050 with `LARP_RT_MISS=1` forced; **not yet tested on a real GTX 16xx** |
+| `Legacy (GTX 10xx)` | GTX 9xx/10xx, Pascal/Maxwell/Volta | Same as No-RT plus the `meshemu` mesh-shader proxy (`d3d12.dll`) | **Untested on real hardware**; slow (mesh draws emulated), needs community reports |
+
+Each mode keeps its own shader/pipeline cache (`cache\` vs `cache\legacy\`), so switching modes never invalidates the other. Standard-mode players are unaffected by the legacy files. AMD RX 5000 and older are unverified. Report results in Issues.
 
 ## Setup Guide
 
@@ -117,7 +129,19 @@ Recommended on 12-16 GB RAM PCs before compiling shaders or playing, to prevent 
 | RAM | 16 GB dual-channel + pagefile SSD | 16-32 GB |
 | Disk | SSD (sisa ~20 GB buat cache shader) | NVMe SSD |
 
-Catatan NVIDIA: driver **616.92** paling stabil sejauh ini (**621.x** masih sering kena crash DXGI dan masalah Frame Generation). **GTX 1660 / 1660S / 1660Ti (6 GB)** bisa jalan dengan RT mati (pencahayaan interior lebih gelap); **GTX 10-series** tidak didukung karena tidak punya Mesh Shaders.
+Catatan NVIDIA: driver **616.92** paling stabil sejauh ini (**621.x** masih sering kena crash DXGI dan masalah Frame Generation).
+
+### Mode GPU (baru di v5.2.5)
+
+Dropdown **GPU Mode** di halaman **Play** (default **Auto**, dideteksi dari GPU kamu):
+
+| Mode | Untuk | Menjalankan | Status |
+| :--- | :--- | :--- | :--- |
+| `Standard (RTX / RX 6000+)` | RTX 20/30/40/50, RX 6000+ | `bin\larp.exe`, ray tracing penuh | Teruji di RTX 4050 |
+| `No-RT (GTX 16xx)` | GTX 1650 / 1660 | `bin\legacy\larp-legacy.exe`, RT dimatikan + ambient pengganti (cahaya tidak langsung lebih gelap) | Jalan di RTX 4050 dengan `LARP_RT_MISS=1` dipaksa; **belum dites di GTX 16xx asli** |
+| `Legacy (GTX 10xx)` | GTX 9xx/10xx | Sama dengan No-RT + proxy `meshemu` (`d3d12.dll`) | **Belum dites di hardware asli**, lambat, butuh laporan komunitas |
+
+Cache tiap mode terpisah (`cache\` vs `cache\legacy\`), jadi pindah mode tidak merusak cache mode lain. Pemakai Standard tidak terpengaruh file legacy.
 
 ## Tutorial Instalasi & Pemakaian
 

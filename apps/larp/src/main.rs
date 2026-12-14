@@ -262,6 +262,8 @@ fn main() -> Result<()> {
         } => {
             // The log's first lines: which larp this is and what it runs on.
             header::print(&run_options(unimplemented, strict, execute, console, stream_budget, card_budget, title_args.len()));
+            // Local build switches (`upgrades.ini` beside larp.exe): one log line.
+            larp_gpu::upgrades::get();
             // Save the real profile name, then apply the mod alias before
             // querying the driver. Loading `nvapi64.dll` can pull in a
             // `winmm.dll` proxy beside larp.exe as its own dependency.

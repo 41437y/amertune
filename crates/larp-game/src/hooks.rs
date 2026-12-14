@@ -402,6 +402,20 @@ pub struct UpscalerMode {
     /// (after the one that commits the settings), called only by the
     /// reset.
     pub reset_sizes: Function,
+    /// The title's own temporal upscaler's (TAA2, pick 6) render size, its
+    /// object's slot 0x50: `(this, *width, *height, output width, output
+    /// height)`, the output size times its scale clamped to 0.2..1, a
+    /// scale its slot 0x48 sets to 0.6667 just before. The frame reset has
+    /// just put the output size times the title's render scale
+    /// (`advancedGraphics.scalingMode`) in `*width` and `*height`, and this
+    /// writes over them: on this path the render scale has no effect.
+    pub own_render_size: Function,
+    /// The same object's size it resolves to, its slot 0x58, with the same
+    /// arguments: the output size times the larger of 0.6667 and its
+    /// scale on a Series X (1.0 in place of 0.6667 on a Series S), so that a
+    /// Series X's picture is resolved at two thirds of the output and
+    /// stretched to it. FidelityFX's slot 0x58 gives the output size.
+    pub own_resolve_size: Function,
     /// Offset in the image of `g_frame_reset_request`, the byte the
     /// title's settings set to 1 to have the frame reset run.
     pub reset_request: usize,
@@ -1615,6 +1629,7 @@ const HOOKS: &[Hooks] = &[Hooks {
             (33, "terrain virtual texture"),
             (34, "height map"),
             (35, "g-buffer"),
+            (36, "sky and environment prepass"),
             (38, "ped damage"),
             (40, "rain update"),
             (41, "rain collision map"),
@@ -1629,12 +1644,14 @@ const HOOKS: &[Hooks] = &[Hooks {
             (64, "end of the frame's draws"),
             (65, "g-buffer, depth prepass"),
             (66, "g-buffer, first"),
+            (67, "g-buffer, opaque"),
             (69, "g-buffer, batch lod"),
             (70, "g-buffer, lod"),
             (73, "g-buffer, cutout"),
             (74, "g-buffer, decals"),
             (76, "g-buffer, trees"),
             (77, "g-buffer, grass"),
+            (78, "g-buffer, ray-tracing structures"),
             (79, "g-buffer, hair"),
             (82, "g-buffer, last"),
         ],
@@ -1814,6 +1831,18 @@ const HOOKS: &[Hooks] = &[Hooks {
             rva: 0x261_92A0,
             // push rsi; sub rsp, 0x210.
             entry: &[0x56, 0x48, 0x81, 0xEC, 0x10, 0x02, 0x00, 0x00],
+            rip_relative: &[],
+        },
+        // vmovss xmm0, [rcx+0x90].
+        own_render_size: Function {
+            rva: 0x7E_9440,
+            entry: &[0xC5, 0xFA, 0x10, 0x81, 0x90, 0x00, 0x00, 0x00],
+            rip_relative: &[],
+        },
+        // vmovss xmm1, [rcx+0x94].
+        own_resolve_size: Function {
+            rva: 0x7E_9380,
+            entry: &[0xC5, 0xFA, 0x10, 0x89, 0x94, 0x00, 0x00, 0x00],
             rip_relative: &[],
         },
         reset_request: 0x75D_E420,
@@ -2237,5 +2266,18 @@ mod tests {
             .expect("1.0.2.1 turn_limit entry");
         assert_eq!(l.rva, 0x87_52D4);
         assert_eq!(l.old, [0x0F, 0x87, 0x26, 0x03, 0x00, 0x00]);
+    }
+
+    #[test]
+    fn retail_render_phases_include_decoded_labels_in_sorted_order() {
+        let phases = hooks("b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93")
+            .and_then(|h| h.render_phases.as_ref())
+            .expect("build 1.0.2.1 render phases");
+        assert!(phases.names.contains(&(36, "sky and environment prepass")));
+        assert!(phases.names.contains(&(67, "g-buffer, opaque")));
+        assert!(phases.names.contains(&(78, "g-buffer, ray-tracing structures")));
+        for pair in phases.names.windows(2) {
+            assert!(pair[0].0 < pair[1].0, "phase IDs must stay strictly sorted and unique");
+        }
     }
 }

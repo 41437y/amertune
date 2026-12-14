@@ -309,6 +309,10 @@ fn lower_budget() {
     unsafe { (t.budget as *mut u64).write_volatile(asked) };
     BUDGET_FROM.store(from, Relaxed);
     if from == BUDGET_AUTO {
+        TITLE_OWN_BUDGET.store(own, Relaxed);
+        for (i, c) in categories.iter().enumerate() {
+            TITLE_CATEGORIES[i].store(c[0], Relaxed);
+        }
         let arena = (ARENA[1].load(Relaxed) as u64) & !0xFFFF;
         ELASTIC_MOST.store(own.min(arena).max(asked), Relaxed);
         ELASTIC_BASE.store(asked, Relaxed);
@@ -1438,6 +1442,8 @@ static REFUSED_FOR_BUDGET: AtomicU64 = AtomicU64::new(0);
 /// title's own, within the arena); 0: none set, nothing moves.
 static ELASTIC_BASE: AtomicU64 = AtomicU64::new(0);
 static ELASTIC_MOST: AtomicU64 = AtomicU64::new(0);
+static TITLE_OWN_BUDGET: AtomicU64 = AtomicU64::new(0);
+static TITLE_CATEGORIES: [AtomicU64; CATEGORIES] = [const { AtomicU64::new(0) }; CATEGORIES];
 /// Refusals for the budget at the last step, and frames since one.
 static ELASTIC_SEEN: AtomicU64 = AtomicU64::new(0);
 static ELASTIC_CALM_FRAMES: AtomicU64 = AtomicU64::new(0);
@@ -1461,6 +1467,17 @@ fn elastic_next(budget: u64, base: u64, most: u64, used: u64, refused: u64, calm
         return budget.saturating_sub(ELASTIC_STEP).max(floor).min(budget);
     }
     budget
+}
+
+fn rescale_large_categories(dst: &mut [u64; CATEGORIES], orig: &[u64; CATEGORIES], target_pool: u64, own_pool: u64) {
+    if own_pool == 0 {
+        return;
+    }
+    for i in 0..CATEGORIES {
+        if orig[i] > KEEP_CATEGORY_AT_OR_UNDER {
+            dst[i] = scaled_category_budget(orig[i], target_pool, own_pool);
+        }
+    }
 }
 
 /// One frame's step of the elastic budget (comment above), with the card's
@@ -1495,6 +1512,20 @@ pub(crate) fn elastic_tick(card: u64, target: u64) -> Option<u64> {
     // SAFETY: the title's pool budget, eight bytes in its image, written
     // under its lock as its pager reads it.
     unsafe { (l.0.budget as *mut u64).write_volatile(next) };
+    let own = TITLE_OWN_BUDGET.load(Relaxed);
+    if own > 0 && l.0.categories != 0 {
+        let orig = std::array::from_fn(|i| TITLE_CATEGORIES[i].load(Relaxed));
+        let mut next_cats = orig;
+        rescale_large_categories(&mut next_cats, &orig, next, own);
+        for i in 0..CATEGORIES {
+            if orig[i] > KEEP_CATEGORY_AT_OR_UNDER {
+                let at = (l.0.categories + i * 8) as *mut u64;
+                // SAFETY: `l` holds the title's pager lock across all `CATEGORIES`
+                // eight-byte slots inside its mapped image.
+                unsafe { at.write_volatile(next_cats[i]) };
+            }
+        }
+    }
     drop(l);
     Some(next)
 }
@@ -1951,6 +1982,27 @@ mod tests {
         let scaled = scaled_category_budget(128 * MIB, asked, own);
         assert_eq!(scaled, 90 * MIB);
         assert_eq!(scaled & 0xFFFF, 0);
+    }
+
+    #[test]
+    fn elastic_rescale_moves_large_categories_with_pool_leaving_small_untouched() {
+        const MIB: u64 = 1 << 20;
+        let own = 3977 * MIB;
+        let orig = [
+            1029 * MIB, 96 * MIB, 100 * MIB, 80 * MIB, 100 * MIB,
+            16 * MIB, 8 * MIB, 16 * MIB, 1 * MIB, 0,
+        ];
+        let mut live = orig;
+        rescale_large_categories(&mut live, &orig, 2880 * MIB, own);
+        assert!(live[0] < 760 * MIB && live[5] == 16 * MIB && live[8] == 1 * MIB);
+        // When elastic_tick expands pool toward 3328 MiB, large categories must rise too.
+        let lowered0 = live[0];
+        rescale_large_categories(&mut live, &orig, 3328 * MIB, own);
+        assert!(live[0] > lowered0 && live[0] < orig[0]);
+        assert_eq!(live[0] & 0xFFFF, 0);
+        assert_eq!(live[5], 16 * MIB);
+        assert_eq!(live[6], 8 * MIB);
+        assert_eq!(live[8], 1 * MIB);
     }
 
     #[test]

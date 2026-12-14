@@ -6,7 +6,7 @@
 //! in the timing run every submission is waited for, so CPU and GPU never
 //! overlap there.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Devices::Display::{
@@ -5230,7 +5230,7 @@ unsafe impl Send for Scratch {}
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        give_chunks(std::mem::take(&mut self.chunks));
+        give_chunks(&mut self.chunks);
     }
 }
 
@@ -5427,13 +5427,75 @@ impl<T> Spare<T> {
     }
 }
 
+/// Scratch chunks kept by size (`SCRATCH_FIRST`, `SCRATCH_MIDDLE`, `full_size`),
+/// sharing one byte limit (`spare_most()`).
+struct ScratchSpare<T> {
+    first: Vec<T>,
+    middle: Vec<T>,
+    full: Vec<T>,
+    full_size: u64,
+    most: u64,
+    bytes: u64,
+}
+
+impl<T> ScratchSpare<T> {
+    fn new(full_size: u64, most: u64) -> Self {
+        Self {
+            first: Vec::with_capacity((most / SCRATCH_FIRST) as usize),
+            middle: Vec::with_capacity((most / SCRATCH_MIDDLE) as usize),
+            full: Vec::with_capacity((most / full_size) as usize),
+            full_size,
+            most,
+            bytes: 0,
+        }
+    }
+
+    fn take(&mut self, size: u64) -> Option<T> {
+        let chunk = if size == SCRATCH_FIRST {
+            self.first.pop()?
+        } else if size == SCRATCH_MIDDLE {
+            self.middle.pop()?
+        } else if size == self.full_size {
+            self.full.pop()?
+        } else {
+            return None;
+        };
+        self.bytes -= size;
+        Some(chunk)
+    }
+
+    /// Admits chunks in return order up to `self.most`. Leaves rejected chunks in
+    /// `chunks` so their resources can be freed after unlocking the pool.
+    fn give(&mut self, chunks: &mut Vec<(T, u64)>) {
+        let full_size = self.full_size;
+        let most = self.most;
+        let kept = chunks.extract_if(.., |&mut (_, size)| {
+            let valid = size == SCRATCH_FIRST || size == SCRATCH_MIDDLE || size == full_size;
+            if !valid || size > most - self.bytes {
+                return false;
+            }
+            self.bytes += size;
+            true
+        });
+        for (chunk, size) in kept {
+            if size == SCRATCH_FIRST {
+                self.first.push(chunk);
+            } else if size == SCRATCH_MIDDLE {
+                self.middle.push(chunk);
+            } else {
+                self.full.push(chunk);
+            }
+        }
+    }
+}
+
 /// Scratch chunks no list holds.
-static SPARE: Mutex<Spare<Chunk>> = Mutex::new(Spare::new());
+static SPARE: std::sync::LazyLock<Mutex<ScratchSpare<Chunk>>> =
+    std::sync::LazyLock::new(|| Mutex::new(ScratchSpare::new(scratch_chunk_limit(), spare_most())));
 
 /// A scratch chunk of `size` bytes: one kept ([`SPARE`]) or a new one.
 fn take_chunk(host: &Host, size: u64) -> Option<Chunk> {
-    if let Some(chunk) = SPARE.lock().unwrap_or_else(|e| e.into_inner()).take(size)
-    {
+    if let Some(chunk) = SPARE.lock().unwrap_or_else(|e| e.into_inner()).take(size) {
         ALIVE[3].fetch_sub(1, Ordering::Relaxed);
         ALIVE[4].fetch_sub(size, Ordering::Relaxed);
         ALIVE[5].fetch_add(1, Ordering::Relaxed);
@@ -5454,31 +5516,30 @@ fn take_chunk(host: &Host, size: u64) -> Option<Chunk> {
 }
 
 /// A list is done with `chunks` (it was reset after its submissions ran,
-/// or dropped): kept for the next list, or freed past [`SPARE_MOST`] and
+/// or dropped): kept for the next list, or freed past [`spare_most()`] and
 /// without the pool.
-fn give_chunks(chunks: Vec<(Chunk, u64)>) {
-    if chunks.is_empty() {
-        return;
+fn give_chunks(chunks: &mut Vec<(Chunk, u64)>) {
+    if !chunks.is_empty() {
+        give_chunks_to(chunks, &SPARE, &ALIVE);
     }
-    let mut freed = Vec::new();
+}
+
+fn give_chunks_to<T>(chunks: &mut Vec<(T, u64)>, pool: &Mutex<ScratchSpare<T>>, alive: &[AtomicU64; 8]) {
     {
-        let mut spare = SPARE.lock().unwrap_or_else(|e| e.into_inner());
-        for (chunk, size) in chunks {
-            match spare.give(chunk, size, spare_most()) {
-                None => {
-                    ALIVE[3].fetch_add(1, Ordering::Relaxed);
-                    ALIVE[4].fetch_add(size, Ordering::Relaxed);
-                }
-                Some(chunk) => {
-                    ALIVE[1].fetch_sub(1, Ordering::Relaxed);
-                    ALIVE[2].fetch_sub(size, Ordering::Relaxed);
-                    freed.push(chunk);
-                }
-            }
+        let mut spare = pool.lock().unwrap_or_else(|e| e.into_inner());
+        let (count, bytes) = (chunks.len(), spare.bytes);
+        spare.give(chunks);
+        if chunks.len() != count {
+            alive[3].fetch_add((count - chunks.len()) as u64, Ordering::Relaxed);
+            alive[4].fetch_add(spare.bytes - bytes, Ordering::Relaxed);
         }
     }
-    // Freed outside the lock.
-    drop(freed);
+    if !chunks.is_empty() {
+        alive[1].fetch_sub(chunks.len() as u64, Ordering::Relaxed);
+        let released = chunks.iter().fold(0u64, |sum, c| sum.wrapping_add(c.1));
+        alive[2].fetch_sub(released, Ordering::Relaxed);
+        chunks.clear();
+    }
 }
 
 /// What the host keeps for copies in the card's own memory
@@ -6733,6 +6794,52 @@ struct TexUse {
     bracket: bool,
 }
 
+/// Keeps the first range for a host copy inline in the map; only a gap
+/// between ranges allocates a vector.
+enum TouchRanges {
+    One((usize, usize)),
+    Many(Vec<(usize, usize)>),
+}
+
+impl TouchRanges {
+    fn push(&mut self, (from, to): (usize, usize)) {
+        match self {
+            Self::One((a, b)) if from <= *b && *a <= to => {
+                *a = (*a).min(from);
+                *b = (*b).max(to);
+            }
+            Self::One(first) => {
+                let mut ranges = Vec::with_capacity(4);
+                ranges.extend([*first, (from, to)]);
+                *self = Self::Many(ranges);
+            }
+            Self::Many(ranges) => ranges.push((from, to)),
+        }
+    }
+
+    fn join(&mut self) {
+        if let Self::Many(ranges) = self {
+            *ranges = crate::shadow::joined(std::mem::take(ranges));
+            if let [one] = ranges.as_slice() {
+                *self = Self::One(*one);
+            } else {
+                ranges.shrink_to_fit();
+            }
+        }
+    }
+}
+
+impl std::ops::Deref for TouchRanges {
+    type Target = [(usize, usize)];
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::One(range) => std::slice::from_ref(range),
+            Self::Many(ranges) => ranges,
+        }
+    }
+}
+
 /// What a submission's lists and the layer's work in them touch, as far as
 /// the layer tracks it: the textures they name and those the layer takes
 /// to a copy layout, the ranges of host copies they bring up to date
@@ -6745,11 +6852,11 @@ struct TexUse {
 struct Touch {
     textures: FastMap<usize, TexUse>,
     /// By host copy (its pointer): title address ranges, sorted and joined.
-    reads: FastMap<usize, Vec<(usize, usize)>>,
-    writes: FastMap<usize, Vec<(usize, usize)>>,
+    reads: FastMap<usize, TouchRanges>,
+    writes: FastMap<usize, TouchRanges>,
     /// What the layer's copies on the card read ([`HostList::card_constants`],
     /// the card copies of [`refresh_late`]).
-    steps: FastMap<usize, Vec<(usize, usize)>>,
+    steps: FastMap<usize, TouchRanges>,
     /// Copies of memory the GPU owns and buffer objects the lists name
     /// (read or written: not told apart).
     held: FastSet<usize>,
@@ -6775,8 +6882,14 @@ impl Touch {
     fn of(runs: &[&HostList], card: Option<&CardPlan>, noted: &PreludeNotes, from: u64) -> Touch {
         use std::sync::Arc;
         let mut t = Touch { from, ..Touch::default() };
-        let add = |to: &mut FastMap<usize, Vec<(usize, usize)>>, shadow: usize, from: usize, end: usize| {
-            to.entry(shadow).or_default().push((from, end));
+        let add = |to: &mut FastMap<usize, TouchRanges>, shadow: usize, from: usize, end: usize| {
+            use std::collections::hash_map::Entry;
+            match to.entry(shadow) {
+                Entry::Occupied(mut e) => e.get_mut().push((from, end)),
+                Entry::Vacant(e) => {
+                    e.insert(TouchRanges::One((from, end)));
+                }
+            }
         };
         for list in runs {
             for (&key, n) in list.named.lock().unwrap_or_else(|e| e.into_inner()).iter() {
@@ -6821,7 +6934,7 @@ impl Touch {
             t.card.extend(plan.ranges.iter().map(|r| Arc::as_ptr(&r.shadow) as usize));
         }
         for ranges in t.reads.values_mut().chain(t.writes.values_mut()).chain(t.steps.values_mut()) {
-            *ranges = crate::shadow::joined(std::mem::take(ranges));
+            ranges.join();
         }
         t
     }
@@ -6999,10 +7112,29 @@ fn across(
     (shared, (latest > 0).then_some((latest, found)))
 }
 
-/// Whether `ranges` (sorted and joined, of one host copy) meet any of
-/// `other`'s.
-fn ranges_meet(ranges: &[(usize, usize)], other: &[(usize, usize)]) -> bool {
-    other.iter().any(|&(from, to)| touches(ranges, from, to))
+/// Whether `a` (sorted and joined, of one host copy) meets any of `b`'s.
+fn ranges_meet(mut a: &[(usize, usize)], mut b: &[(usize, usize)]) -> bool {
+    fn advance(ranges: &[(usize, usize)], start: usize) -> &[(usize, usize)] {
+        let rest = &ranges[1..];
+        if rest.first().is_some_and(|r| r.1 <= start) {
+            &rest[rest.partition_point(|r| r.1 <= start)..]
+        } else {
+            rest
+        }
+    }
+
+    while let (Some(&(start, end)), Some(&(from, to))) = (a.first(), b.first()) {
+        if from >= to {
+            b = &b[1..];
+        } else if end <= from {
+            a = advance(a, from);
+        } else if to <= start {
+            b = advance(b, start);
+        } else {
+            return true;
+        }
+    }
+    false
 }
 
 /// One thing in the line of what waits for the card, in order. (A few
@@ -13741,7 +13873,7 @@ impl HostList {
             (scratch.current, scratch.used) = (0, 0);
             // Every submission of the list has run: nothing reads its
             // scratch memory any more, and the next list to ask takes it.
-            give_chunks(std::mem::take(&mut scratch.chunks));
+            give_chunks(&mut scratch.chunks);
         }
     }
 
@@ -22071,5 +22203,65 @@ mod card_shader_compile_tests {
             // SAFETY: valid COM blob returned by D3DCompile.
             assert!(unsafe { blob.GetBufferSize() } > 0, "{name} produced empty DXBC");
         }
+    }
+}
+
+#[cfg(test)]
+mod scratch_and_touch_tests {
+    use super::*;
+
+    #[test]
+    fn scratch_spare_pools_all_tiers_and_drops_rejections_outside_lock() {
+        use std::sync::{Arc, Weak};
+        struct Probe(Weak<Mutex<ScratchSpare<Probe>>>);
+        impl Drop for Probe {
+            fn drop(&mut self) {
+                if let Some(pool) = self.0.upgrade() {
+                    assert!(pool.try_lock().is_ok());
+                }
+            }
+        }
+        let full_size = scratch_chunk_limit();
+        let most = spare_most();
+        let pool = Arc::new(Mutex::new(ScratchSpare::new(full_size, most)));
+        let alive = [const { AtomicU64::new(0) }; 8];
+        let full = most / full_size;
+        let mut chunks: Vec<_> = (0..=full).map(|_| (Probe(Arc::downgrade(&pool)), full_size)).collect();
+        alive[1].store(full + 1, Ordering::Relaxed);
+        alive[2].store(most + full_size, Ordering::Relaxed);
+        give_chunks_to(&mut chunks, &pool, &alive);
+        assert!(chunks.is_empty());
+        assert_eq!(alive[1].load(Ordering::Relaxed), full);
+        assert_eq!(alive[3].load(Ordering::Relaxed), full);
+        assert_eq!(alive[4].load(Ordering::Relaxed), most);
+        // Taking middle and first sizes works directly without full_size conflict.
+        let mut small_pool = ScratchSpare::new(full_size, most);
+        let mut mixed = vec![(1u32, SCRATCH_FIRST), (2, SCRATCH_MIDDLE), (3, full_size), (4, 12345)];
+        small_pool.give(&mut mixed);
+        assert_eq!(mixed, [(4, 12345)]);
+        assert_eq!(small_pool.take(SCRATCH_FIRST), Some(1));
+        assert_eq!(small_pool.take(SCRATCH_MIDDLE), Some(2));
+        assert_eq!(small_pool.take(full_size), Some(3));
+        assert_eq!(small_pool.bytes, 0);
+    }
+
+    #[test]
+    fn touch_ranges_keeps_single_span_inline_and_meets_sorted_intervals() {
+        let mut a = Touch::default();
+        let mut b = Touch::default();
+        a.writes.insert(1, TouchRanges::One((0, 8)));
+        b.reads.insert(1, TouchRanges::One((8, 16)));
+        assert!(!meet(&a, &b).order);
+
+        b.steps.insert(1, TouchRanges::One((7, 9)));
+        let shared = meet(&a, &b);
+        assert!(shared.order && !shared.ranges);
+
+        let mut merged = TouchRanges::One((10, 20));
+        merged.push((30, 40));
+        assert!(matches!(merged, TouchRanges::Many(_)));
+        merged.push((20, 30));
+        merged.join();
+        assert!(matches!(merged, TouchRanges::One((10, 40))));
     }
 }

@@ -276,7 +276,8 @@ fn taken() -> u64 {
 pub fn render_frame_begins() {
     let request = RESET_REQUEST.load(Relaxed);
     let taken = TAKEN.load(Relaxed);
-    if request != 0 && taken != NOT_TAKEN && taken != asked_for() {
+    let scale_waits = own_scale_waits(upscaler_of(taken), OWN_SCALE.load(Relaxed), OWN_TAKEN.load(Relaxed));
+    if request != 0 && taken != NOT_TAKEN && (taken != asked_for() || scale_waits) {
         // SAFETY: the title's global in its mapped image, a byte its own
         // code sets to 1 (`frame_reset_request`) and reads on its update
         // and render threads.
@@ -304,6 +305,7 @@ pub(crate) fn on() -> bool {
 /// first thing it makes again: what is asked is taken from here on.
 pub fn resetting() {
     crate::slotfree::frame_reset();
+    OWN_TAKEN.store(OWN_SCALE.load(Relaxed), Relaxed);
     let asked = asked_for();
     let was = TAKEN.swap(asked, Relaxed);
     if was != asked {
@@ -359,6 +361,74 @@ fn scaled_size(width: i32, height: i32, scale: f64) -> (i32, i32) {
         lines.min(output / GRID).max(1) * GRID
     };
     (side(width), side(height))
+}
+
+/// The title's render scale as the settings set it, for its own temporal
+/// upscaler (TAA2): the numerator in the high half, the denominator in the
+/// low; 0 while the settings leave it at the title's, which is two thirds
+/// of the output whatever the scale says.
+static OWN_SCALE: AtomicU64 = AtomicU64::new(0);
+/// [`OWN_SCALE`] as the title's last frame reset took it.
+static OWN_TAKEN: AtomicU64 = AtomicU64::new(0);
+
+/// Whether the title's own upscaler, answering, still has its sizes from
+/// another render scale than the settings ask: its frame reset is then
+/// asked for ([`render_frame_begins`]).
+fn own_scale_waits(upscaler: u32, scale: u64, taken: u64) -> bool {
+    upscaler == OWN && scale != taken
+}
+
+/// Asks for a render size of `numerator / denominator` of the output size
+/// on the title's own upscaler, or (`None`) for the title's own two thirds.
+/// From any thread, taken at the title's next frame reset.
+pub fn ask_own_scale(ratio: Option<(u32, u32)>) {
+    let packed = match ratio {
+        Some((n, d)) if n > 0 && d > 0 && n <= d => u64::from(n) << 32 | u64::from(d),
+        _ => 0,
+    };
+    OWN_SCALE.store(packed, Relaxed);
+}
+
+/// The render size and the size it resolves to for an output of `width` x
+/// `height` on the title's own upscaler, if the settings set its render
+/// scale (`#5288`).
+pub fn own_sizes(width: i32, height: i32) -> Option<((i32, i32), (i32, i32))> {
+    own_sizes_at(OWN_SCALE.load(Relaxed), width, height)
+}
+
+fn own_sizes_at(packed: u64, width: i32, height: i32) -> Option<((i32, i32), (i32, i32))> {
+    if packed == 0 || width <= 0 || height <= 0 {
+        return None;
+    }
+    let (n, d) = (i64::from((packed >> 32) as u32), i64::from(packed as u32));
+    let side = |output: i32| ((n * i64::from(output)) / d).clamp(1, i64::from(output)) as i32;
+    Some(((side(width), side(height)), (width, height)))
+}
+
+#[cfg(test)]
+mod own_scale_tests {
+    use super::{DLSS, OWN, own_scale_waits, own_sizes_at};
+
+    fn packed(n: u64, d: u64) -> u64 {
+        n << 32 | d
+    }
+
+    #[test]
+    fn a_scale_change_the_block_does_not_show_still_resets_the_frame() {
+        assert!(own_scale_waits(OWN, 0, packed(1, 1)));
+        assert!(own_scale_waits(OWN, packed(1, 1), 0));
+        assert!(!own_scale_waits(OWN, packed(1, 1), packed(1, 1)));
+        assert!(!own_scale_waits(DLSS, packed(1, 1), 0));
+    }
+
+    #[test]
+    fn one_to_one_and_fractions_scale_from_output_not_two_thirds() {
+        assert_eq!(own_sizes_at(0, 2560, 1440), None);
+        assert_eq!(own_sizes_at(packed(1, 1), 2560, 1440), Some(((2560, 1440), (2560, 1440))));
+        assert_eq!(own_sizes_at(packed(2, 3), 2560, 1440), Some(((1706, 960), (2560, 1440))));
+        assert_eq!(own_sizes_at(packed(1, 2), 2560, 1440), Some(((1280, 720), (2560, 1440))));
+        assert_eq!(own_sizes_at(packed(1, 1), 0, 1440), None);
+    }
 }
 
 // FidelityFX API constants (`ffx_api.h`, `ffx_upscale.h`).
@@ -1316,9 +1386,80 @@ pub extern "system" fn create_context(context: *mut *mut c_void, desc: *const u8
         max_upscale = format_args!("{}x{}", ctx.max_upscale[0], ctx.max_upscale[1]),
         "upscaler: the title made its FidelityFX context"
     );
+    if ctx.fsr.is_none() && crate::upgrades::get().dlss_prewarm {
+        prewarm(&ctx);
+    }
     // SAFETY: the title's slot for the context.
     unsafe { context.write(Box::into_raw(Box::new(ctx)).cast()) };
     code
+}
+
+/// `upgrades.ini` `dlss_prewarm`: makes the DLSS feature when the title
+/// makes its context (in its load), on a list and queue of our own waited
+/// for here, instead of on the title's list at the first dispatch in the
+/// world (a 0.5–0.8 s hitch there). Only when every parameter of the
+/// feature that dispatch would make is known now, so it is the same one:
+/// render size `max_render`, output `max_upscale`, auto exposure by the
+/// context's flag (a dispatch's missing exposure texture only asks for what
+/// the flag already gives). [`dispatch`]'s `fits` then takes it as made.
+/// Never while another feature lives: one feature at a time on 6 GB.
+fn prewarm(ctx: &Context) {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Graphics::Direct3D12::*;
+    let Some(ngx) = NGX.get() else { return };
+    if ctx.flags & FFX_AUTO_EXPOSURE == 0
+        || ctx.max_render.contains(&0)
+        || ctx.max_upscale.contains(&0)
+        || CREATED.load(Relaxed) != RELEASED.load(Relaxed)
+    {
+        return;
+    }
+    let Some(host) = crate::host::host() else { return };
+    let started = std::time::Instant::now();
+    let device = &host.device;
+    // SAFETY: plain creations on the live device; the list is recorded,
+    // closed, sent and waited for before any of them is dropped.
+    let made = unsafe {
+        (|| -> windows::core::Result<Option<Feature>> {
+            let desc = D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_DIRECT, ..Default::default() };
+            let queue: ID3D12CommandQueue = device.CreateCommandQueue(&desc)?;
+            let allocator: ID3D12CommandAllocator = device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)?;
+            let list: ID3D12GraphicsCommandList =
+                device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None)?;
+            let fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
+            let feature = {
+                let _held = lock();
+                make_feature(ngx, ctx, list.as_raw(), ctx.max_render, ctx.max_upscale, true)
+            };
+            list.Close()?;
+            queue.ExecuteCommandLists(&[Some(list.cast()?)]);
+            let waited = queue
+                .Signal(&fence, 1)
+                .and_then(|()| fence.SetEventOnCompletion(1, HANDLE::default()))
+                .and_then(|()| match fence.GetCompletedValue() {
+                    u64::MAX => Err(windows::Win32::Graphics::Dxgi::DXGI_ERROR_DEVICE_REMOVED.into()),
+                    _ => Ok(()),
+                });
+            if let Err(e) = waited {
+                // Sent and not seen finished: what it names is never freed.
+                std::mem::forget((queue, allocator, list, fence, feature));
+                return Err(e);
+            }
+            Ok(feature)
+        })()
+    };
+    match made {
+        Ok(Some(feature)) => {
+            tracing::info!(
+                ms = started.elapsed().as_millis() as u64,
+                "DLSS: feature made ahead (upgrades.ini dlss_prewarm), used by the first dispatch"
+            );
+            *ctx.feature.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(feature));
+        }
+        // Not made: the first dispatch makes it, as without the switch.
+        Ok(None) => {}
+        Err(e) => tracing::warn!(error = %e, "DLSS: the feature made ahead did not run; the first dispatch makes it"),
+    }
 }
 
 /// `ffxDestroyContext(context, allocator)`.

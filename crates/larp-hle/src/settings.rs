@@ -1033,6 +1033,51 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
     }
 }
 
+/// The render scale's choice of value `value` as a fraction (its text,
+/// `2/3`), if one is set: `None` leaves the title's own two thirds.
+fn render_scale(def: &Setting, value: Option<f64>) -> Option<(u32, u32)> {
+    let v = value?;
+    let text = def.choices.iter().find(|c| (c.value - v).abs() < 1e-4)?.text;
+    let (n, d) = text.split_once('/')?;
+    Some((n.trim().parse().ok()?, d.trim().parse().ok()?))
+}
+
+/// `LARP_RENDER_SCALE`, the title's own upscaler's render size as a part
+/// of the output: `1/1`, `2/3`, or a decimal (`0.5`). Unset leaves the
+/// title's own two thirds.
+fn env_render_scale() -> Option<(u32, u32)> {
+    let text = std::env::var("LARP_RENDER_SCALE").ok()?;
+    let t = text.trim();
+    if let Some((n, d)) = t.split_once('/') {
+        let n: u32 = n.trim().parse().ok()?;
+        let d: u32 = d.trim().parse().ok()?;
+        return (n > 0 && d > 0 && n <= d).then_some((n, d));
+    }
+    let v: f64 = t.parse().ok()?;
+    if !(v > 0.0 && v <= 1.0) {
+        return None;
+    }
+    let den = 1000u32;
+    let num = (v * f64::from(den)).round() as u32;
+    let g = gcd(num, den);
+    Some((num / g, den / g))
+}
+
+fn gcd(mut a: u32, mut b: u32) -> u32 {
+    while b != 0 {
+        let t = b;
+        b = a % b;
+        a = t;
+    }
+    a.max(1)
+}
+
+/// Asks the title's own upscaler for the render scale the environment or
+/// the settings set, or its own two thirds when neither does.
+fn ask_render_scale(o: &Opt) {
+    larp_gpu::dlss::ask_own_scale(env_render_scale().or_else(|| render_scale(o.def, o.written())));
+}
+
 /// At the entry of `frame_settings_mgr_apply(manager, block, flag)`: our
 /// values into `block`, which the title is about to make current; the
 /// title's own values read from it first where ours are not in it.
@@ -1068,6 +1113,9 @@ pub unsafe fn applying(block: *mut u8) {
         };
         if o.def.key == "object_detail_distance" {
             lod_want(eff_written);
+        }
+        if o.def.key == "scaling_mode" {
+            ask_render_scale(o);
         }
         // SAFETY: the caller's block.
         let Some(was) = (unsafe { get(block, o.def.target) }) else {
@@ -1213,6 +1261,9 @@ pub unsafe fn asking(manager: usize) {
             continue;
         };
         o.running = pick;
+        if o.def.key == "scaling_mode" {
+            ask_render_scale(o);
+        }
         if o.def.target.in_block()
             && let Some(v) = pick.map(|i| o.def.choices[i].value).or(o.title)
         {

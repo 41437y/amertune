@@ -370,6 +370,8 @@ static POOLS: Mutex<[Pool; KINDS]> = Mutex::new(
 /// misses wait and reuse the newly installed heap instead of stampeding into
 /// duplicate `CreateHeap` calls. Strict lock order: `MAKE_LOCK` -> `POOLS`.
 static MAKE_LOCK: [Mutex<()>; KINDS] = [const { Mutex::new(()) }; KINDS];
+static UPLOAD_GROWTH: crate::refill::Refill = crate::refill::Refill::new();
+const UPLOAD_WAIT: Duration = Duration::from_secs(2);
 
 static PRESSURE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -388,7 +390,7 @@ fn request_upload_growth(device: &ID3D12Device) {
         let work = move || {
             crate::host::background_thread();
             while rx.recv().is_ok() {
-                let _make_guard = MAKE_LOCK[Kind::Upload as usize].lock().unwrap_or_else(|e| e.into_inner());
+                let Some(_make_guard) = UPLOAD_GROWTH.begin(UPLOAD_WAIT) else { continue };
                 let needed = needs_upload_room(&pools()[Kind::Upload as usize]);
                 if needed {
                     let _ = grow_upload_spare(&device);
@@ -475,113 +477,127 @@ fn pools() -> std::sync::MutexGuard<'static, [Pool; KINDS]> {
 /// A heap is in `POOLS` only once installed, so nothing cuts from it or
 /// releases it before. Two takes short of room at once can make a heap each.
 /// Out of memory pauses growth of that kind and admits one retry at a time.
+fn take_or_grow<T>(
+    kind: Kind,
+    one: bool,
+    available: impl Fn() -> Option<Option<T>>,
+    make: impl FnOnce() -> Option<T>,
+) -> Option<T> {
+    if !one {
+        available().unwrap_or_else(make)
+    } else if kind == Kind::Upload {
+        UPLOAD_GROWTH.get_or_grow(UPLOAD_WAIT, available, make)
+    } else {
+        available().unwrap_or_else(|| {
+            let _growth = MAKE_LOCK[kind as usize].lock().unwrap_or_else(|e| e.into_inner());
+            available().unwrap_or_else(make)
+        })
+    }
+}
+
 #[track_caller]
 fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usize, u64)> {
-    let grow_one = kind == Kind::Upload && len >= MOST / 2 && crate::perf_flags::heap_grow_one();
-    // Fast path: check existing heaps under `POOLS` without touching `MAKE_LOCK`.
-    {
+    let one = crate::perf_flags::heap_grow_one();
+    let grow_one = kind == Kind::Upload && len >= MOST / 2 && one;
+    let available = || {
         let mut pools = pools();
         let pool = &mut pools[kind as usize];
         if let Some(hit) = try_take_locked(pool, len) {
             let ahead = grow_one && needs_upload_room(pool);
-            drop(pools);
-            if ahead {
-                request_upload_growth(device);
-            }
-            return Some(hit);
+            return Some(Some((hit, ahead)));
         }
-    }
-    // Slow path (PR #3571): serialize `CreateHeap` per kind and re-check `POOLS`
-    // in case another thread just installed a fresh heap.
-    let _make_guard = MAKE_LOCK[kind as usize].lock().unwrap_or_else(|e| e.into_inner());
-    let attempt = {
+        let blocked = match pool.creation {
+            HeapCreation::Ready(_) => false,
+            HeapCreation::Cooling(_, until) => Instant::now() < until,
+            HeapCreation::Retrying(_) | HeapCreation::Refused => true,
+        };
+        blocked.then_some(None)
+    };
+    let make = || {
+        let attempt = pools()[kind as usize].creation.begin(Instant::now)?;
+        let size = kind_heap_size(kind);
+        let not_zeroed = match kind {
+            Kind::Upload | Kind::ReadBack | Kind::CardSlabs => D3D12_HEAP_FLAG_CREATE_NOT_ZEROED,
+            _ => D3D12_HEAP_FLAG_NONE,
+        };
+        let desc = D3D12_HEAP_DESC {
+            SizeInBytes: size,
+            Properties: match kind {
+                Kind::Card | Kind::CardTiles | Kind::CardSlabs | Kind::CardRtTiles => {
+                    D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() }
+                }
+                Kind::Upload => D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_UPLOAD, ..Default::default() },
+                Kind::ReadBack => D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_READBACK, ..Default::default() },
+                Kind::Shared => D3D12_HEAP_PROPERTIES {
+                    Type: D3D12_HEAP_TYPE_CUSTOM,
+                    CPUPageProperty: D3D12_CPU_PAGE_PROPERTY_WRITE_BACK,
+                    MemoryPoolPreference: D3D12_MEMORY_POOL_L0,
+                    ..Default::default()
+                },
+            },
+            Alignment: 0,
+            Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS | not_zeroed,
+        };
+        let mut heap: Option<ID3D12Heap> = None;
+        // SAFETY: plain creation.
+        let made = unsafe { device.CreateHeap(&desc, &mut heap) };
+        let Some(heap) = made.as_ref().ok().and(heap) else {
+            let error = made.err().map(|err| err.code());
+            let notice = pools()[kind as usize].creation.failed(attempt, error, Instant::now);
+            match notice {
+                Some(CreationNotice::OutOfMemory) => tracing::warn!(
+                    kind = kind as usize,
+                    cooldown = ?HEAP_RETRY_DELAY,
+                    "out of memory creating a heap for placed buffers; pausing heap creation of this kind"
+                ),
+                Some(CreationNotice::Refused) => tracing::warn!(
+                    kind = kind as usize,
+                    ?error,
+                    "no heap for placed buffers; disabling heap creation of this kind"
+                ),
+                None => (),
+            }
+            return None;
+        };
+        crate::made::at("heap of placed buffers", size);
+        crate::hostmem::heap_of_pieces(kind.place(), size);
+        crate::residency::set_heap(
+            device,
+            &heap,
+            if kind.on_card() { crate::residency::Priority::Critical } else { crate::residency::Priority::Low },
+        );
+        crate::host::name(&heap, || "a heap of placed buffers".into());
+        let made = Heap {
+            heap: heap.clone(),
+            free: Free::first_taken(size, len),
+            size,
+            empty_since: None,
+        };
         let mut pools = pools();
         let pool = &mut pools[kind as usize];
-        if let Some(hit) = try_take_locked(pool, len) {
-            return Some(hit);
-        }
-        pool.creation.begin(Instant::now)?
-    };
-    let size = kind_heap_size(kind);
-    let not_zeroed = match kind {
-        Kind::Upload | Kind::ReadBack | Kind::CardSlabs => D3D12_HEAP_FLAG_CREATE_NOT_ZEROED,
-        _ => D3D12_HEAP_FLAG_NONE,
-    };
-    let desc = D3D12_HEAP_DESC {
-        SizeInBytes: size,
-        Properties: match kind {
-            Kind::Card | Kind::CardTiles | Kind::CardSlabs | Kind::CardRtTiles => {
-                D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() }
+        let number = match pool.heaps.iter().position(Option::is_none) {
+            Some(i) => {
+                pool.heaps[i] = Some(made);
+                i
             }
-            Kind::Upload => D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_UPLOAD, ..Default::default() },
-            Kind::ReadBack => D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_READBACK, ..Default::default() },
-            Kind::Shared => D3D12_HEAP_PROPERTIES {
-                Type: D3D12_HEAP_TYPE_CUSTOM,
-                CPUPageProperty: D3D12_CPU_PAGE_PROPERTY_WRITE_BACK,
-                MemoryPoolPreference: D3D12_MEMORY_POOL_L0,
-                ..Default::default()
-            },
-        },
-        Alignment: 0,
-        Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS | not_zeroed,
-    };
-    let mut heap: Option<ID3D12Heap> = None;
-    // SAFETY: plain creation.
-    let made = unsafe { device.CreateHeap(&desc, &mut heap) };
-    let Some(heap) = made.as_ref().ok().and(heap) else {
-        let error = made.err().map(|err| err.code());
-        let notice = pools()[kind as usize].creation.failed(attempt, error, Instant::now);
-        match notice {
-            Some(CreationNotice::OutOfMemory) => tracing::warn!(
-                kind = kind as usize,
-                cooldown = ?HEAP_RETRY_DELAY,
-                "out of memory creating a heap for placed buffers; pausing heap creation of this kind"
-            ),
-            Some(CreationNotice::Refused) => tracing::warn!(
-                kind = kind as usize,
-                ?error,
-                "no heap for placed buffers; disabling heap creation of this kind"
-            ),
-            None => (),
+            None => {
+                pool.heaps.push(Some(made));
+                pool.heaps.len() - 1
+            }
+        };
+        let recovered = pool.creation.succeeded(attempt);
+        let ahead = grow_one && needs_upload_room(pool);
+        drop(pools);
+        if recovered {
+            tracing::info!(kind = kind as usize, "heap creation for placed buffers resumed");
         }
-        return None;
+        Some(((heap, number, 0), ahead))
     };
-    crate::made::at("heap of placed buffers", size);
-    crate::hostmem::heap_of_pieces(kind.place(), size);
-    crate::residency::set_heap(
-        device,
-        &heap,
-        if kind.on_card() { crate::residency::Priority::Critical } else { crate::residency::Priority::Low },
-    );
-    crate::host::name(&heap, || "a heap of placed buffers".into());
-    let made = Heap {
-        heap: heap.clone(),
-        free: Free::first_taken(size, len),
-        size,
-        empty_since: None,
-    };
-    let mut pools = pools();
-    let pool = &mut pools[kind as usize];
-    let number = match pool.heaps.iter().position(Option::is_none) {
-        Some(i) => {
-            pool.heaps[i] = Some(made);
-            i
-        }
-        None => {
-            pool.heaps.push(Some(made));
-            pool.heaps.len() - 1
-        }
-    };
-    let recovered = pool.creation.succeeded(attempt);
-    let ahead = grow_one && needs_upload_room(pool);
-    drop(pools);
-    if recovered {
-        tracing::info!(kind = kind as usize, "heap creation for placed buffers resumed");
-    }
+    let (piece, ahead) = take_or_grow(kind, one, available, make)?;
     if ahead {
         request_upload_growth(device);
     }
-    Some((heap, number, 0))
+    Some(piece)
 }
 
 /// Gives a placed buffer's piece back ([`put_back`]), counted.
@@ -1164,6 +1180,19 @@ mod tests {
         assert!(TILE_HEAP >= 16 * (1 << 20) && TILE_HEAP.is_multiple_of(STEP));
         assert!(RT_TILE_HEAP >= 8 * (1 << 20) && RT_TILE_HEAP.is_multiple_of(STEP));
         assert!(SLAB_HEAP >= 4 * (2 << 20) && SLAB_HEAP.is_multiple_of(STEP));
+    }
+
+    #[test]
+    fn upload_growth_does_not_gate_other_heap_kinds_or_uncoordinated_requests() {
+        let result = take_or_grow(Kind::Upload, true, || None, || {
+            assert_eq!(take_or_grow(Kind::Upload, true, || None, || Some(0)), None);
+            assert_eq!(take_or_grow(Kind::Upload, false, || None, || Some(1)), Some(1));
+            for kind in [Kind::ReadBack, Kind::Card, Kind::Shared, Kind::CardTiles, Kind::CardSlabs, Kind::CardRtTiles] {
+                assert_eq!(take_or_grow(kind, true, || None, || Some(2)), Some(2));
+            }
+            Some(3)
+        });
+        assert_eq!(result, Some(3));
     }
 
     #[test]

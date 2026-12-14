@@ -391,6 +391,25 @@ pub fn slow_thread() {
     let _ = set(current_thread(), mask);
 }
 
+/// Match Xbox Series hardware's flush-to-zero and denormals-are-zero MXCSR mode
+/// on audio worker threads so subnormal convolution/Opus values do not stall the CPU.
+pub(super) fn console_float_mode() {
+    if std::env::var("LARP_DENORMALS").is_ok_and(|value| value.trim() == "keep") {
+        return;
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        let mut mxcsr = 0u32;
+        // SAFETY: x86-64 supports these instructions. Only this thread's
+        // flush-to-zero and denormals-are-zero bits are changed.
+        unsafe {
+            std::arch::asm!("stmxcsr [{ptr}]", ptr = in(reg) &mut mxcsr, options(nostack));
+            mxcsr |= 0x8040;
+            std::arch::asm!("ldmxcsr [{ptr}]", ptr = in(reg) &mxcsr, options(nostack, readonly));
+        }
+    }
+}
+
 /// The report's line, when threads were bound since the last one.
 #[cfg(feature = "diagnostics")]
 fn report() {

@@ -60,6 +60,18 @@ const RECORD_HEAD: usize = 4 + 4 + KEY;
 /// Decoded bytes waiting for the writer.
 const QUEUE_BYTES: u64 = 256 << 20;
 const DEFAULT_CAP_GB: u64 = 256;
+/// Entries at or below this payload size (menus, HUD, weapons, small props)
+/// are always admitted on first decode; larger entries (> 64 KiB) use a
+/// 2-hit ghost admission filter once the store reaches `ADAPTIVE_FILTER_PCT`.
+const LARGE_ADMISSION_BYTES: usize = 64 << 10;
+const ADAPTIVE_FILTER_PCT: u64 = 60;
+/// When startup load sees `data_end` at or above this percentage of `cap`,
+/// compact the store down to `AUTO_TRIM_TARGET_PCT` keeping small hot and
+/// newest entries so users never need manual cleanup and never hit `FULL`.
+const AUTO_TRIM_TRIGGER_PCT: u64 = 85;
+const AUTO_TRIM_TARGET_PCT: u64 = 50;
+/// Power-of-two slots for the in-RAM 2-hit ghost admission filter (512 KiB).
+const GHOST_SLOTS: usize = 65_536;
 /// Largest thread-local read/write scratch buffer retained between requests.
 const SCRATCH_RETAIN_CAP: usize = 8 << 20;
 /// Payloads up to this size are merged with their record header into one write.
@@ -127,6 +139,49 @@ impl Hasher for KeyHasher {
 
 type IndexMap = HashMap<Key, Loc, BuildHasherDefault<KeyHasher>>;
 
+/// Lock-free 2-way direct-mapped fingerprint table (~512 KiB RAM) used by
+/// adaptive 2-hit admission so one-hit large blocks never pollute the SSD once
+/// the cache fills past `ADAPTIVE_FILTER_PCT`.
+struct GhostFilter {
+    slots: Box<[AtomicU64]>,
+}
+
+impl GhostFilter {
+    fn new(enabled: bool) -> Self {
+        let count = if enabled { GHOST_SLOTS } else { 0 };
+        let slots = (0..count).map(|_| AtomicU64::new(0)).collect::<Vec<_>>().into_boxed_slice();
+        Self { slots }
+    }
+
+    /// Returns `true` if `key` was already seen in the filter (2nd+ hit),
+    /// otherwise records its fingerprint and returns `false`.
+    fn admit(&self, key: &Key) -> bool {
+        if self.slots.is_empty() {
+            return true;
+        }
+        let h1 = fnv(&key.0);
+        let mut h2_hasher = KeyHasher::default();
+        key.hash(&mut h2_hasher);
+        let h2 = h2_hasher.finish();
+        let tag = h2 | 1;
+        let mask = self.slots.len() - 1;
+        let i0 = (h1 as usize) & mask;
+        let i1 = i0 ^ 1;
+        if self.slots[i0].load(Relaxed) == tag || self.slots[i1].load(Relaxed) == tag {
+            return true;
+        }
+        if self.slots[i0].load(Relaxed) == 0 {
+            self.slots[i0].store(tag, Relaxed);
+        } else if self.slots[i1].load(Relaxed) == 0 {
+            self.slots[i1].store(tag, Relaxed);
+        } else {
+            let pick = if (h2 & 2) == 0 { i0 } else { i1 };
+            self.slots[pick].store(tag, Relaxed);
+        }
+        false
+    }
+}
+
 struct Store {
     data: PathBuf,
     cap: u64,
@@ -134,6 +189,7 @@ struct Store {
     index: RwLock<IndexMap>,
     queue: Mutex<VecDeque<Entry>>,
     wake: Condvar,
+    ghost: GhostFilter,
 }
 
 impl Store {
@@ -144,7 +200,24 @@ impl Store {
             index: RwLock::new(IndexMap::default()),
             queue: Mutex::new(VecDeque::new()),
             wake: Condvar::new(),
+            ghost: GhostFilter::new(cap > 0),
         }
+    }
+
+    /// Adaptive admission: keep <= 64 KiB entries immediately on 1st hit, keep
+    /// large entries on 1st hit while fill < 60%, and require a 2nd hit once
+    /// >= 60% full so one-hit open-world traversal blocks stay out of SSD.
+    fn allows_keep(&self, key: &Key, len: usize, data_end: u64) -> bool {
+        if self.cap == 0 {
+            return false;
+        }
+        if len <= LARGE_ADMISSION_BYTES {
+            return true;
+        }
+        if data_end.saturating_mul(100) < self.cap.saturating_mul(ADAPTIVE_FILTER_PCT) {
+            return true;
+        }
+        self.ghost.admit(key)
     }
 }
 
@@ -268,7 +341,7 @@ fn load(store: &Store, dir: &Path) -> std::io::Result<Files> {
             .share_mode(FILE_SHARE_READ)
             .open(dir.join(name))
     };
-    let (data, index) = (open("data.bin")?, open("index.bin")?);
+    let (mut data, mut index) = (open("data.bin")?, open("index.bin")?);
     let mut header = [0u8; HEADER as usize];
     header[..16].copy_from_slice(MAGIC);
     header[16..].copy_from_slice(&identity());
@@ -330,12 +403,30 @@ fn load(store: &Store, dir: &Path) -> std::io::Result<Files> {
         remaining -= take;
         at += bytes as u64;
     }
-    let index_end = HEADER + (whole * INDEX_RECORD) as u64;
+    let mut index_end = HEADER + (whole * INDEX_RECORD) as u64;
     if index_len > index_end {
         index.set_len(index_end)?;
     }
     if data_len > data_end {
         data.set_len(data_end)?;
+    }
+    if store.cap > HEADER * 2
+        && data_end.saturating_mul(100) >= store.cap.saturating_mul(AUTO_TRIM_TRIGGER_PCT)
+        && !map.is_empty()
+    {
+        match compact_keep_newest(dir, store.cap, &header, data, index, &mut map, data_end, index_end) {
+            Ok((trimmed_data, trimmed_index, new_data_end, new_index_end)) => {
+                data = trimmed_data;
+                index = trimmed_index;
+                data_end = new_data_end;
+                index_end = new_index_end;
+            }
+            Err((orig_data, orig_index, err)) => {
+                data = orig_data;
+                index = orig_index;
+                tracing::warn!(dir = %dir.display(), %err, "dstorage store: startup trim skipped; keeping existing entries");
+            }
+        }
     }
     ENTRIES.store(map.len() as u64, Relaxed);
     DATA_END.store(data_end, Relaxed);
@@ -346,7 +437,7 @@ fn load(store: &Store, dir: &Path) -> std::io::Result<Files> {
         cap_gb = store.cap >> 30,
         bad_records = bad,
         torn_index_bytes = index_len - index_end,
-        unindexed_data_bytes = data_len - data_end,
+        unindexed_data_bytes = data_len.saturating_sub(data_end),
         "dstorage store: read"
     );
     *store.index.write().unwrap_or_else(|e| e.into_inner()) = map;
@@ -356,6 +447,184 @@ fn load(store: &Store, dir: &Path) -> std::io::Result<Files> {
         data_end,
         index_end,
     })
+}
+
+fn select_kept_entries(map: &IndexMap, cap: u64) -> Vec<(Key, Loc)> {
+    let target_end = (cap.saturating_mul(AUTO_TRIM_TARGET_PCT) / 100).max(HEADER + 1);
+    let small_budget = HEADER + (target_end - HEADER) / 3;
+    let mut all: Vec<(Key, Loc)> = map.iter().map(|(&k, &v)| (k, v)).collect();
+    // Newest first by offset so recently used areas and recently written items survive.
+    all.sort_unstable_by(|a, b| b.1.offset.cmp(&a.1.offset));
+
+    let mut chosen = vec![false; all.len()];
+    let mut running = HEADER;
+    // Pass 1: preserve small hot entries (<= 64 KiB) up to 1/3 of target budget.
+    for (i, &(_, loc)) in all.iter().enumerate() {
+        if loc.len as usize > LARGE_ADMISSION_BYTES {
+            continue;
+        }
+        let next = running.saturating_add(loc.record_len());
+        if next <= small_budget {
+            chosen[i] = true;
+            running = next;
+        }
+    }
+    // Pass 2: fill the remaining budget with newest entries overall.
+    for (i, &(_, loc)) in all.iter().enumerate() {
+        if chosen[i] {
+            continue;
+        }
+        let next = running.saturating_add(loc.record_len());
+        if next <= target_end {
+            chosen[i] = true;
+            running = next;
+        }
+    }
+    let mut kept: Vec<(Key, Loc)> = all
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, item)| chosen[i].then_some(item))
+        .collect();
+    // Preserve ascending original offset order for sequential writes and reads.
+    kept.sort_unstable_by(|a, b| a.1.offset.cmp(&b.1.offset));
+    kept
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compact_keep_newest(
+    dir: &Path,
+    cap: u64,
+    header: &[u8; HEADER as usize],
+    data: std::fs::File,
+    index: std::fs::File,
+    map: &mut IndexMap,
+    data_end: u64,
+    index_end: u64,
+) -> Result<(std::fs::File, std::fs::File, u64, u64), (std::fs::File, std::fs::File, std::io::Error)> {
+    let kept = select_kept_entries(map, cap);
+    if kept.is_empty() || kept.len() == map.len() {
+        return Ok((data, index, data_end, index_end));
+    }
+
+    let data_tmp_path = dir.join("data.bin.tmp");
+    let index_tmp_path = dir.join("index.bin.tmp");
+    let write_res: std::io::Result<(IndexMap, u64, u64)> = (|| {
+        let data_tmp = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&data_tmp_path)?;
+        let index_tmp = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&index_tmp_path)?;
+        write_all_at(&data_tmp, header, 0)?;
+        write_all_at(&index_tmp, header, 0)?;
+
+        let mut new_map = IndexMap::with_capacity_and_hasher(kept.len(), Default::default());
+        let mut new_data_end = HEADER;
+        let mut new_index_end = HEADER;
+        let mut copy_buf = Vec::new();
+        let mut rec = [0u8; INDEX_RECORD];
+
+        for &(key, old_loc) in &kept {
+            let rec_len = old_loc.record_len() as usize;
+            if copy_buf.len() < rec_len {
+                copy_buf.resize(rec_len, 0);
+            }
+            read_all_at(&data, &mut copy_buf[..rec_len], old_loc.offset)?;
+            write_all_at(&data_tmp, &copy_buf[..rec_len], new_data_end)?;
+
+            let new_loc = Loc {
+                offset: new_data_end,
+                ..old_loc
+            };
+            rec[..KEY].copy_from_slice(&key.0);
+            rec[KEY..KEY + 8].copy_from_slice(&new_loc.offset.to_le_bytes());
+            rec[KEY + 8..KEY + 12].copy_from_slice(&new_loc.path_len.to_le_bytes());
+            rec[KEY + 12..KEY + 16].copy_from_slice(&new_loc.len.to_le_bytes());
+            rec[KEY + 16..KEY + 20].copy_from_slice(&new_loc.crc.to_le_bytes());
+            let own = zlib_rs::crc32::crc32(0, &rec[..INDEX_RECORD - 4]);
+            rec[INDEX_RECORD - 4..].copy_from_slice(&own.to_le_bytes());
+            write_all_at(&index_tmp, &rec, new_index_end)?;
+
+            new_data_end += rec_len as u64;
+            new_index_end += INDEX_RECORD as u64;
+            new_map.insert(key, new_loc);
+        }
+        Ok((new_map, new_data_end, new_index_end))
+    })();
+
+    let (new_map, new_data_end, new_index_end) = match write_res {
+        Ok(res) => res,
+        Err(err) => {
+            let _ = std::fs::remove_file(&data_tmp_path);
+            let _ = std::fs::remove_file(&index_tmp_path);
+            return Err((data, index, err));
+        }
+    };
+
+    let before_entries = map.len();
+    drop(data);
+    drop(index);
+
+    let data_path = dir.join("data.bin");
+    let index_path = dir.join("index.bin");
+    let replace_res: std::io::Result<()> = (|| {
+        std::fs::rename(&data_tmp_path, &data_path)?;
+        std::fs::rename(&index_tmp_path, &index_path)?;
+        Ok(())
+    })();
+    if let Err(err) = replace_res {
+        let _ = std::fs::remove_file(&data_tmp_path);
+        let _ = std::fs::remove_file(&index_tmp_path);
+        let reopen = |p: &Path| {
+            OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .share_mode(FILE_SHARE_READ)
+                .open(p)
+        };
+        if let (Ok(d), Ok(i)) = (reopen(&data_path), reopen(&index_path)) {
+            return Err((d, i, err));
+        }
+        panic!("dstorage store: failed to reopen store after trim rename failure: {err}");
+    }
+
+    let reopen = |p: &Path| {
+        OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .share_mode(FILE_SHARE_READ)
+            .open(p)
+    };
+    let (new_data, new_index) = match (reopen(&data_path), reopen(&index_path)) {
+        (Ok(d), Ok(i)) => (d, i),
+        (Ok(d), Err(err)) | (Err(err), Ok(d)) => {
+            drop(d);
+            panic!("dstorage store: failed to reopen trimmed files: {err}");
+        }
+        (Err(err), Err(_)) => panic!("dstorage store: failed to reopen trimmed files: {err}"),
+    };
+
+    *map = new_map;
+    tracing::info!(
+        dir = %dir.display(),
+        kept = map.len(),
+        dropped = before_entries.saturating_sub(map.len()),
+        before_mb = data_end >> 20,
+        after_mb = new_data_end >> 20,
+        cap_gb = cap >> 30,
+        "dstorage store: trimmed oldest entries to stay within cap"
+    );
+    Ok((new_data, new_index, new_data_end, new_index_end))
 }
 
 enum WriteOutcome {
@@ -491,6 +760,10 @@ pub(crate) struct FileId {
 }
 
 impl FileId {
+    pub(super) fn basename(&self) -> Option<&str> {
+        self.path.rsplit(['/', '\\']).next().filter(|name| !name.is_empty())
+    }
+
     pub(crate) fn of(path: &str, file: &std::fs::File) -> Option<FileId> {
         let meta = file.metadata().ok()?;
         let path: Box<str> = path.to_lowercase().into();
@@ -724,13 +997,19 @@ impl Wanted<'_> {
         }
     }
 
-    /// A copy of `bytes` for the writer, if its queue has room for them.
+    /// A copy of `bytes` for the writer, if its queue has room and the
+    /// adaptive admission policy accepts it.
     pub(crate) fn keep(&self, bytes: &[u8]) -> Option<Kept> {
         if !WRITING.load(Acquire) || STATE.load(Acquire) == FAILED {
             return None;
         }
         if FULL.load(Relaxed) {
             OVER_CAP.fetch_add(1, Relaxed);
+            return None;
+        }
+        if let Some(store) = STORE.get()
+            && !store.allows_keep(&self.key, bytes.len(), DATA_END.load(Relaxed))
+        {
             return None;
         }
         let n = bytes.len() as u64;
@@ -1048,6 +1327,78 @@ mod tests {
         assert!(w_a.get_from(&store).is_none());
         assert!(!store.index.read().unwrap().contains_key(&e_a.key));
         assert_eq!(w_b.get_from(&store).expect("b intact").bytes(), b.as_slice());
+    }
+
+    #[test]
+    fn adaptive_admission_admits_small_always_and_filters_large_past_threshold() {
+        let dir = TempDir::new("admit");
+        let cap = 100 << 20;
+        let zero_store = Store::new(&dir.0, 0);
+        let file = fake_file("G:\\data\\stream.rpf");
+        let k_small = fake_key(&file, 0x1000, 16 << 10);
+        assert!(!zero_store.allows_keep(&k_small, 16 << 10, 0));
+
+        let store = Store::new(&dir.0, cap);
+        let k_large_early = fake_key(&file, 0x2000, 256 << 10);
+        let k_large_late = fake_key(&file, 0x3000, 256 << 10);
+        let k_small_late = fake_key(&file, 0x4000, 32 << 10);
+
+        // Below 60% cap: large entries are admitted on 1st hit.
+        assert!(store.allows_keep(&k_large_early, 256 << 10, 40 << 20));
+        // At >= 60% cap: small entries (<= 64 KiB) remain 1-hit.
+        assert!(store.allows_keep(&k_small_late, 32 << 10, 70 << 20));
+        // At >= 60% cap: large entries (> 64 KiB) need 2 hits (1st filtered, 2nd admitted).
+        assert!(!store.allows_keep(&k_large_late, 256 << 10, 70 << 20));
+        assert!(store.allows_keep(&k_large_late, 256 << 10, 70 << 20));
+    }
+
+    #[test]
+    fn startup_load_trims_oldest_above_85_percent_keeping_small_and_newest() {
+        let dir = TempDir::new("trim");
+        let cap = 2 << 20; // 2 MiB store; trigger at 85% (~1.7 MiB), target 50% (1 MiB)
+        let store = Store::new(&dir.0, cap);
+        let mut files = load(&store, &dir.0).expect("init store");
+        let file = fake_file("G:\\data\\world.rpf");
+        let mut write_buf = Vec::new();
+
+        // 1. Write 4 early small entries (<= 64 KiB) and 10 large blocks (200 KiB each, ~2 MiB total).
+        let mut small_keys = Vec::new();
+        for i in 0..4u64 {
+            let data = vec![(0x10 + i) as u8; 16 << 10];
+            let e = make_entry(&file, 0x1000 + i * 0x1000, data);
+            small_keys.push((e.key, (0x10 + i) as u8));
+            append_entry(&store, &mut files, &e, &mut write_buf).expect("write small");
+        }
+        let mut large_keys = Vec::new();
+        for i in 0..9u64 {
+            let data = vec![(0xA0 + i) as u8; 200 << 10];
+            let e = make_entry(&file, 0x10_0000 + i * 0x10_0000, data);
+            large_keys.push((e.key, (0xA0 + i) as u8));
+            let res = append_entry(&store, &mut files, &e, &mut write_buf).expect("write large");
+            assert!(matches!(res, WriteOutcome::Stored));
+        }
+        assert!(files.data_end.saturating_mul(100) >= cap.saturating_mul(AUTO_TRIM_TRIGGER_PCT));
+        drop(files);
+        READER.with(|c| c.borrow_mut().open = None);
+
+        // 2. Reload -> automatic startup trim down to <= 50% cap.
+        let reloaded = Store::new(&dir.0, cap);
+        let reloaded_files = load(&reloaded, &dir.0).expect("reload and trim");
+        assert!(
+            reloaded_files.data_end <= cap / 2,
+            "expected data_end <= {}, got {}",
+            cap / 2,
+            reloaded_files.data_end
+        );
+        // Oldest large blocks must be dropped, newest large blocks & small hot entries preserved and readable.
+        assert!(Wanted { key: large_keys[0].0, file: &file }.get_from(&reloaded).is_none());
+        let newest = large_keys.last().unwrap();
+        let st_new = Wanted { key: newest.0, file: &file }.get_from(&reloaded).expect("newest large kept");
+        assert!(st_new.bytes().iter().all(|&b| b == newest.1));
+        for &(sk, sb) in &small_keys {
+            let st_s = Wanted { key: sk, file: &file }.get_from(&reloaded).expect("small hot kept");
+            assert!(st_s.bytes().iter().all(|&b| b == sb));
+        }
     }
 
     #[test]

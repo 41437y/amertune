@@ -1884,7 +1884,7 @@ struct Picks {
     /// (entry, slot) of the slots whose record names a table entry.
     by_entry: std::collections::BTreeSet<(u32, u32)>,
     /// The slots of each watched range.
-    by_watch: crate::host::FastMap<(u64, u64), std::collections::BTreeSet<u32>>,
+    by_watch: crate::host::FastMap<(u64, u64), WatchSlots>,
     /// Per host copy that slots' views read (by the copy's address): what
     /// they read of it ([`Span`]). Kept as slots are taken and put: a pass
     /// refreshes each copy over the span its views cover, and working the
@@ -1898,6 +1898,98 @@ struct Picks {
 /// The views of [`Picks`]' slots that read one host copy: where they begin
 /// and end in title memory, each with the number of views there. The span
 /// they cover is from the lowest beginning to the highest end.
+/// Seven sorted IDs fit in the watch itself (32 bytes on x64). Uses a
+/// contiguous list for moderate sharing and bounds shifts to 64 IDs;
+/// only widely shared ranges fall back to a `BTreeSet`.
+enum WatchSlots {
+    Inline { slots: [u32; 7], len: u8 },
+    Shared(Vec<u32>),
+    Tree(std::collections::BTreeSet<u32>),
+}
+
+impl WatchSlots {
+    fn new(slot: u32) -> Self {
+        Self::Inline { slots: [slot; 7], len: 1 }
+    }
+
+    fn insert(&mut self, slot: u32) {
+        match self {
+            Self::Inline { slots, len } => {
+                let n = usize::from(*len);
+                let i = if n != 0 && slot > slots[n - 1] {
+                    n
+                } else {
+                    let Err(i) = slots[..n].binary_search(&slot) else {
+                        return;
+                    };
+                    i
+                };
+                if n < slots.len() {
+                    slots.copy_within(i..n, i + 1);
+                    slots[i] = slot;
+                    *len += 1;
+                } else {
+                    let mut shared = Vec::with_capacity(8);
+                    shared.extend_from_slice(slots);
+                    shared.insert(i, slot);
+                    *self = Self::Shared(shared);
+                }
+            }
+            Self::Shared(slots) => {
+                if slots.len() < 64 && slot > *slots.last().unwrap() {
+                    slots.push(slot);
+                    return;
+                }
+                let Err(i) = slots.binary_search(&slot) else {
+                    return;
+                };
+                if slots.len() < 64 {
+                    slots.insert(i, slot);
+                } else {
+                    let mut tree: std::collections::BTreeSet<_> = std::mem::take(slots).into_iter().collect();
+                    tree.insert(slot);
+                    *self = Self::Tree(tree);
+                }
+            }
+            Self::Tree(slots) => {
+                slots.insert(slot);
+            }
+        }
+    }
+
+    /// Removes `slot` and returns true if this watch is now empty.
+    fn remove(&mut self, slot: u32) -> bool {
+        match self {
+            Self::Inline { slots, len } => {
+                let n = usize::from(*len);
+                if let Ok(i) = slots[..n].binary_search(&slot) {
+                    slots.copy_within(i + 1..n, i);
+                    *len -= 1;
+                }
+                *len == 0
+            }
+            Self::Shared(slots) => {
+                if let Ok(i) = slots.binary_search(&slot) {
+                    slots.remove(i);
+                }
+                slots.is_empty()
+            }
+            Self::Tree(slots) => {
+                slots.remove(&slot);
+                slots.is_empty()
+            }
+        }
+    }
+
+    fn append_to(&self, out: &mut Vec<u32>) {
+        match self {
+            Self::Inline { slots, len } => out.extend_from_slice(&slots[..usize::from(*len)]),
+            Self::Shared(slots) => out.extend_from_slice(slots),
+            Self::Tree(slots) => out.extend(slots.iter().copied()),
+        }
+    }
+}
+
 struct Span {
     shadow: std::sync::Arc<crate::shadow::Shadow>,
     from: std::collections::BTreeMap<u64, u32>,
@@ -2025,11 +2117,10 @@ impl Picks {
                 self.views -= 1;
             }
         }
-        if let Some(at) = self.by_watch.get_mut(&was.watch) {
-            at.remove(&slot);
-            if at.is_empty() {
-                self.by_watch.remove(&was.watch);
-            }
+        if let std::collections::hash_map::Entry::Occupied(mut watch) = self.by_watch.entry(was.watch)
+            && watch.get_mut().remove(slot)
+        {
+            watch.remove();
         }
         Some(was)
     }
@@ -2048,7 +2139,12 @@ impl Picks {
             *span.to.entry(*to).or_default() += 1;
             self.views += 1;
         }
-        self.by_watch.entry(picked.watch).or_default().insert(slot);
+        match self.by_watch.entry(picked.watch) {
+            std::collections::hash_map::Entry::Occupied(mut watch) => watch.get_mut().insert(slot),
+            std::collections::hash_map::Entry::Vacant(watch) => {
+                watch.insert(WatchSlots::new(slot));
+            }
+        }
         self.slots.insert(slot, picked);
     }
 
@@ -4531,7 +4627,7 @@ impl State {
                     let changes = joined(changes);
                     for (watch, at) in &picks.by_watch {
                         if meets(&changes, *watch) {
-                            slots.extend(at.iter().copied());
+                            at.append_to(&mut slots);
                         }
                     }
                 }

@@ -58,6 +58,7 @@ pub mod bvh;
 pub mod dlss;
 pub mod dlssfg;
 mod present_queue;
+mod refill;
 /// The programs of the title's depth of field, listed; nothing acts on them yet.
 pub mod dof;
 pub mod mfg;
@@ -88,6 +89,7 @@ pub mod fence;
 pub mod frame;
 mod finals;
 pub mod cardzones;
+pub mod upgrades;
 mod fillclose;
 mod formatviews;
 mod halves;

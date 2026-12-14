@@ -121,11 +121,60 @@ impl Fields {
     }
 }
 
+/// Whether secondary LOD bias (`words[12]`, where the title writes its
+/// upscaler's negative mip bias, Darp `acf12ab2`) is added to `words[11]`.
+/// Controlled by `LARP_SECONDARY_BIAS` (on by default; `0`/`off` keeps only
+/// `words[11]`).
+fn secondary_bias_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = !matches!(
+            std::env::var("LARP_SECONDARY_BIAS").ok().as_deref().map(str::trim),
+            Some("0" | "off" | "OFF" | "false" | "FALSE" | "no" | "NO")
+        );
+        if !on {
+            tracing::info!("samplers: secondary LOD bias (words[12]) disabled via LARP_SECONDARY_BIAS");
+        }
+        on
+    })
+}
+
+/// The host's level bias for the console description's two, its LOD bias
+/// (word 11) and its secondary LOD bias (word 12): their sum, within what
+/// the host takes.
+///
+/// The console's sampler has both: `LOD_BIAS` (bits 0-13 of word 2, signed
+/// 5.8) and `LOD_BIAS_SEC` (bits 14-19, signed 1.4), each added to the
+/// computed level. The second holds no more than -2 to 1.9375, so a larger
+/// one stops there as the hardware's field does. A word that is no number
+/// is no bias.
+///
+/// The second is where the title puts the bias of its upscaler. When that
+/// bias changes (`log2` of the render size over the output's, less one:
+/// -1.58 at the console's own two thirds, -2 at half), the title makes its
+/// samplers again, those it marks for the bias with the value in this word
+/// and nothing in the first (Darp `acf12ab2`).
+pub(crate) fn level_bias(first: f32, second: f32) -> f32 {
+    /// `LOD_BIAS_SEC`'s range: six bits, four of them fraction.
+    const SECOND: (f32, f32) = (-2.0, 31.0 / 16.0);
+    let number = |v: f32| if v.is_finite() { v } else { 0.0 };
+    let first = number(first);
+    let second = number(second).clamp(SECOND.0, SECOND.1);
+    // Nothing in the second field: the first is the whole bias, sign of zero
+    // included (a sum would turn -0.0 into +0.0).
+    let total = if second == 0.0 { first } else { first + second };
+    total.clamp(D3D12_MIP_LOD_BIAS_MIN, D3D12_MIP_LOD_BIAS_MAX)
+}
+
 /// The console's sampler description (27 words): flags, magnification,
 /// minification, mip and depth filters, filter mode, three address modes,
 /// minimum and maximum LOD, LOD bias, secondary bias, anisotropy, its bias
 /// and threshold, comparison, border color, then tuning words.
 pub(crate) fn console(words: &[u32; 27]) -> D3D12_SAMPLER_DESC {
+    console_with(words, secondary_bias_enabled())
+}
+
+fn console_with(words: &[u32; 27], with_secondary: bool) -> D3D12_SAMPLER_DESC {
     let f = |i: usize| f32::from_bits(words[i]);
     Fields {
         mag: words[1],
@@ -135,7 +184,7 @@ pub(crate) fn console(words: &[u32; 27]) -> D3D12_SAMPLER_DESC {
         address: [words[6], words[7], words[8]],
         min_lod: f(9),
         max_lod: f(10),
-        bias: f(11),
+        bias: if with_secondary { level_bias(f(11), f(12)) } else { f(11) },
         anisotropy: words[13],
         compare: words[16],
         border: [f(17), f(18), f(19), f(20)],
@@ -248,5 +297,24 @@ mod tests {
         assert_eq!(parse_force_af(Some("1")), Some(1));
         assert_eq!(parse_force_af(Some(" 8 ")), Some(8));
         assert_eq!(parse_force_af(Some("16")), Some(16));
+    }
+
+    #[test]
+    fn secondary_bias_reaches_host_sampler_and_preserves_negative_zero() {
+        let described = |first: f32, second: f32| {
+            let mut words = [0u32; 27];
+            words[11] = first.to_bits();
+            words[12] = second.to_bits();
+            words
+        };
+        assert_eq!(console_with(&described(0.0, -2.0), true).MipLODBias, -2.0);
+        assert_eq!(console_with(&described(0.0, -1.585), true).MipLODBias, -1.585);
+        assert_eq!(console_with(&described(0.5, -1.5), true).MipLODBias, -1.0);
+        assert_eq!(console_with(&described(0.25, 0.0), true).MipLODBias, 0.25);
+        assert_eq!(console_with(&described(-0.0, 0.0), true).MipLODBias.to_bits(), (-0.0f32).to_bits());
+        assert_eq!(console_with(&described(0.0, -1.585), false).MipLODBias, 0.0);
+        assert_eq!(level_bias(0.0, -10.0), -2.0);
+        assert_eq!(level_bias(0.0, 10.0), 31.0 / 16.0);
+        assert_eq!(level_bias(f32::NAN, f32::INFINITY), 0.0);
     }
 }

@@ -82,10 +82,13 @@ use windows::Win32::Graphics::Direct3D12::{
     D3D12_FEATURE_D3D12_OPTIONS, D3D12_FEATURE_DATA_D3D12_OPTIONS, D3D12_HEAP_DESC, D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS,
     D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES, D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES, D3D12_HEAP_FLAG_NONE,
     D3D12_HEAP_FLAGS, D3D12_HEAP_PROPERTIES, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_DESC, D3D12_RESOURCE_DIMENSION_BUFFER,
-    D3D12_RESOURCE_DIMENSION_TEXTURE3D, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
-    D3D12_RESOURCE_HEAP_TIER_2, D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE, D3D12_TILE_MAPPING_FLAG_NONE,
-    D3D12_TILE_REGION_SIZE, D3D12_TILED_RESOURCE_COORDINATE, D3D12_TILED_RESOURCES_TIER_2, D3D12_TILED_RESOURCES_TIER_3,
-    ID3D12Heap, ID3D12Resource,
+    D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_DIMENSION_TEXTURE3D, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
+    D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_HEAP_TIER_2,
+    D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE, D3D12_TILE_MAPPING_FLAG_NONE, D3D12_TILE_REGION_SIZE,
+    D3D12_TILED_RESOURCE_COORDINATE, D3D12_TILED_RESOURCES_TIER_2, D3D12_TILED_RESOURCES_TIER_3, ID3D12Heap, ID3D12Resource,
+};
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_FORMAT_R11G11B10_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R32G32B32A32_FLOAT,
 };
 
 const PAGE: usize = 64 << 10;
@@ -341,7 +344,7 @@ pub(crate) fn reserved_desc(desc: &D3D12_RESOURCE_DESC) -> D3D12_RESOURCE_DESC {
 struct Mapping {
     resource: ID3D12Resource,
     heap: ID3D12Heap,
-    ranges: Vec<(u32, u32)>,
+    ranges: TileRanges,
     tiles: u32,
 }
 // SAFETY: D3D12 objects are free-threaded.
@@ -350,14 +353,35 @@ unsafe impl Send for Mapping {}
 static MAPPINGS: Mutex<Vec<Mapping>> = Mutex::new(Vec::new());
 static MAPPINGS_DUE: AtomicBool = AtomicBool::new(false);
 
+// Keep short runs inline and build both D3D12 arrays before the
+// submission thread calls UpdateTileMappings.
+#[derive(Default)]
+struct TileRanges {
+    starts: smallvec::SmallVec<[u32; 4]>,
+    counts: smallvec::SmallVec<[u32; 4]>,
+}
+
 /// The heap tiles `tiles` names, as ranges of tiles next to each other.
-fn ranges(tiles: &[u32]) -> Vec<(u32, u32)> {
-    let mut out: Vec<(u32, u32)> = Vec::new();
-    for &t in tiles {
-        match out.last_mut() {
-            Some((first, count)) if *first + *count == t => *count += 1,
-            _ => out.push((t, 1)),
-        }
+fn ranges(tiles: &[u32]) -> TileRanges {
+    let mut out = TileRanges::default();
+    let adjacent = |a: &u32, b: &u32| a.checked_add(1) == Some(*b);
+    let mut runs = tiles.chunk_by(adjacent);
+    for run in runs.by_ref().take(out.starts.inline_size()) {
+        out.starts.push(run[0]);
+        out.counts.push(run.len() as u32);
+    }
+    // Count only the fragmented tail so both arrays can grow once.
+    let tail = &tiles[out.counts.iter().map(|&n| n as usize).sum::<usize>()..];
+    if tail.is_empty() {
+        return out;
+    }
+    let extra = tail.chunk_by(adjacent).count();
+    out.starts.reserve_exact(extra);
+    out.counts.reserve_exact(extra);
+    for run in tail.chunk_by(adjacent) {
+        out.starts.push(run[0]);
+        // map bounds the input by the resource's u32 tile count.
+        out.counts.push(run.len() as u32);
     }
     out
 }
@@ -398,8 +422,7 @@ pub(crate) fn send(host: &crate::host::Host) {
         for m in &mappings {
             let first = [D3D12_TILED_RESOURCE_COORDINATE::default()];
             let size = [D3D12_TILE_REGION_SIZE { NumTiles: m.tiles, UseBox: false.into(), ..Default::default() }];
-            let starts: Vec<u32> = m.ranges.iter().map(|r| r.0).collect();
-            let counts: Vec<u32> = m.ranges.iter().map(|r| r.1).collect();
+            let TileRanges { starts, counts } = &m.ranges;
             // SAFETY: our queue, a live reserved resource and heap; one
             // region of every tile of the resource, from its first, in the
             // resource's tile order; ranges as many as their arrays, inside
@@ -519,36 +542,44 @@ fn lay_out(members: &BTreeMap<usize, Member>, range: (usize, usize), placement: 
             }
         }
     }
-    // PR #443 (rison1337, issues #295 / #322 / #1816): even with exact guest page
-    // overlap, the shoreline RGBA32F UAV and R11G11B10_FLOAT RT+UAV have incompatible
-    // opaque native layouts when only partially overlapping — keep them disjoint on
-    // both the tiled (#5693) and placed packers (~0 MB VRAM overhead, 6-8 GB safe).
-    let mut isolate_tiled: Vec<usize> = Vec::new();
+    // PR #443 (rison1337, issues #295 / #322 / #1816) and VODKA #729 (adwen-007):
+    // even with exact guest page overlap, cross-format HDR float RW textures have
+    // incompatible opaque native layouts when only partially overlapping — keep them
+    // disjoint on both the tiled (#5693) and placed packers (~0 MB VRAM overhead).
+    let mut isolated = 0usize;
     for i in 0..ones.len() {
         for j in (i + 1)..ones.len() {
             if !shares[i][j] {
                 continue;
             }
-            if is_shoreline_float_pair(&ones[i].desc, &ones[j].desc) {
+            let common_bytes = || {
                 let common_pages = pages_of[i].iter().filter(|p| pages_of[j].contains(p)).count() as u64;
-                let common = common_pages * PAGE as u64;
-                let bytes_i = pages_of[i].len() as u64 * PAGE as u64;
-                let bytes_j = pages_of[j].len() as u64 * PAGE as u64;
-                if incompatible_float_alias((&ones[i].desc, bytes_i), (&ones[j].desc, bytes_j), common) {
-                    shares[i][j] = false;
-                    shares[j][i] = false;
-                    if tiled {
-                        let smaller = if ones[i].size <= ones[j].size { i } else { j };
-                        if !isolate_tiled.contains(&smaller) {
-                            isolate_tiled.push(smaller);
-                        }
-                    }
+                common_pages * PAGE as u64
+            };
+            let bytes_i = pages_of[i].len() as u64 * PAGE as u64;
+            let bytes_j = pages_of[j].len() as u64 * PAGE as u64;
+            let conflict = if tiled {
+                incompatible_tiled_2d_pair((&ones[i].desc, bytes_i), (&ones[j].desc, bytes_j), common_bytes)
+            } else {
+                is_shoreline_float_pair(&ones[i].desc, &ones[j].desc)
+                    && incompatible_float_alias((&ones[i].desc, bytes_i), (&ones[j].desc, bytes_j), common_bytes())
+            };
+            if !conflict {
+                continue;
+            }
+            shares[i][j] = false;
+            shares[j][i] = false;
+            if tiled {
+                let smaller = if ones[i].size <= ones[j].size { i } else { j };
+                if !pages_of[smaller].is_empty() {
+                    pages_of[smaller].clear();
+                    isolated += 1;
                 }
             }
         }
     }
-    for i in isolate_tiled {
-        pages_of[i].clear();
+    if isolated != 0 {
+        tracing::info!(isolated, "alias pool: separated partially overlapping HDR textures in the tiled heap");
     }
     let heaps_n = if one_heap { 1 } else { 3 };
     let mut tile_maps: Vec<Option<std::sync::Arc<[u32]>>> = vec![None; ones.len()];
@@ -892,15 +923,51 @@ fn incompatible_float_alias(
     is_shoreline_float_pair(a, b)
 }
 
+/// Cross-format HDR writes through partially shared tiles can leave bright
+/// fringes on foliage and water (VODKA #729, adwen-007). Check descriptors
+/// before walking page spans; only equal-sized allocations can fully overlap.
+fn incompatible_tiled_2d_pair(
+    (a, bytes_a): (&D3D12_RESOURCE_DESC, u64),
+    (b, bytes_b): (&D3D12_RESOURCE_DESC, u64),
+    common: impl FnOnce() -> u64,
+) -> bool {
+    if a.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || b.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D {
+        return false;
+    }
+    if a.Format == b.Format {
+        return false;
+    }
+    let rw = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    let is_hdr_float_rw = |d: &D3D12_RESOURCE_DESC| {
+        (d.Flags & rw).0 != 0
+            && matches!(
+                d.Format,
+                DXGI_FORMAT_R11G11B10_FLOAT
+                    | DXGI_FORMAT_R16G16B16A16_FLOAT
+                    | DXGI_FORMAT_R32G32B32A32_FLOAT
+            )
+    };
+    is_hdr_float_rw(a) && is_hdr_float_rw(b) && (bytes_a != bytes_b || common() < bytes_a)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn a_resources_tiles_go_to_the_heap_in_runs() {
-        assert_eq!(ranges(&[4, 5, 6, 0, 1, 9]), vec![(4, 3), (0, 2), (9, 1)]);
-        assert_eq!(ranges(&[]), vec![]);
-        assert_eq!(ranges(&[7, 7]), vec![(7, 1), (7, 1)]);
+        let short = ranges(&[4, 5, 6, 0, 1, 9]);
+        assert_eq!(short.starts.as_slice(), &[4, 0, 9]);
+        assert_eq!(short.counts.as_slice(), &[3, 2, 1]);
+        assert!(!short.starts.spilled() && !short.counts.spilled());
+        for tiles in [&[][..], &[7, 7], &[9, 3, 4, 3, 0, 6, 8, 9, 10], &[u32::MAX, 0]] {
+            let runs = ranges(tiles);
+            assert_eq!(runs.starts.len(), runs.counts.len());
+            let mapped: Vec<_> = runs.starts.iter().zip(&runs.counts)
+                .flat_map(|(&start, &count)| (0..count).map(move |offset| start + offset))
+                .collect();
+            assert_eq!(mapped, tiles);
+        }
     }
 
     #[test]
@@ -1127,10 +1194,43 @@ mod tests {
         assert!(incompatible_float_alias((&storage, full), (&target, part), part));
         assert!(incompatible_float_alias((&target, part), (&storage, full), part));
         assert!(!incompatible_float_alias((&storage, full), (&target, full), full));
+        assert!(incompatible_tiled_2d_pair((&storage, full), (&target, part), || part));
+        assert!(!incompatible_tiled_2d_pair((&storage, full), (&target, full), || full));
         let mask = D3D12_RESOURCE_DESC { Format: DXGI_FORMAT_R8_UNORM, ..target };
         assert!(!incompatible_float_alias((&storage, full), (&mask, part), part));
         let sampled = D3D12_RESOURCE_DESC { Flags: D3D12_RESOURCE_FLAG_NONE, ..target };
         assert!(!incompatible_float_alias((&storage, full), (&sampled, part), part));
+    }
+
+    #[test]
+    fn tiled_hdr_float_cross_format_pairs_cannot_partially_alias() {
+        use windows::Win32::Graphics::Direct3D12::*;
+        use windows::Win32::Graphics::Dxgi::Common::*;
+        let hdr16 = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+            Format: DXGI_FORMAT_R16G16B16A16_FLOAT,
+            Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+            ..Default::default()
+        };
+        let hdr11 = D3D12_RESOURCE_DESC {
+            Format: DXGI_FORMAT_R11G11B10_FLOAT,
+            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+            ..hdr16
+        };
+        let full = 4 << 20;
+        let part = 2 << 20;
+        assert!(incompatible_tiled_2d_pair((&hdr16, full), (&hdr11, full), || part));
+        assert!(!incompatible_tiled_2d_pair((&hdr16, full), (&hdr11, full), || full));
+        assert!(incompatible_tiled_2d_pair((&hdr16, full), (&hdr11, part), || part));
+        assert!(!incompatible_tiled_2d_pair((&hdr16, full), (&hdr16, part), || panic!("unneeded page scan")));
+        let volume = D3D12_RESOURCE_DESC { Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE3D, ..hdr11 };
+        let r8 = D3D12_RESOURCE_DESC { Format: DXGI_FORMAT_R8_UNORM, ..hdr11 };
+        let sampled = D3D12_RESOURCE_DESC { Flags: D3D12_RESOURCE_FLAG_NONE, ..hdr11 };
+        for other in [r8, sampled, volume] {
+            assert!(!incompatible_tiled_2d_pair((&hdr16, full), (&other, full), || panic!("unneeded page scan")));
+        }
+        // Placed heaps retain the narrower shoreline rule.
+        assert!(!incompatible_float_alias((&hdr16, full), (&hdr11, part), part));
     }
 
     #[test]

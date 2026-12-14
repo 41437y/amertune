@@ -157,6 +157,7 @@ fn install_console_ctrl_handler() {
     unsafe extern "system" fn on_ctrl(ctrl_type: u32) -> i32 {
         // CTRL_C_EVENT (0), CTRL_BREAK_EVENT (1), CTRL_CLOSE_EVENT (2).
         if ctrl_type <= 2 {
+            super::xgamesave::flush_on_console_event();
             shutdown();
         }
         0 // FALSE: continue to default handler after pads are released.
