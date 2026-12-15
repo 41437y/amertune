@@ -362,6 +362,12 @@ fn in_play(base: usize) -> bool {
     }
 }
 
+/// In play (no front end, pause or map), on a build we know.
+pub fn in_play_known() -> bool {
+    let base = BASE.load(Ordering::Acquire);
+    base != 0 && in_play(base)
+}
+
 /// The local player is on foot, in play (no front end, pause or map), and
 /// the title's build is one we know (`gameinput::fp_aim`).
 pub fn on_foot_in_play() -> bool {

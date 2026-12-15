@@ -176,7 +176,7 @@ static LOD_SAID: AtomicU8 = AtomicU8::new(0);
 /// Whether the F10 settings menu overlay is currently open (lock-free read).
 static MENU_OPEN: AtomicBool = AtomicBool::new(false);
 
-pub(super) fn menu_open() -> bool {
+pub(crate) fn menu_open() -> bool {
     MENU_OPEN.load(Ordering::Relaxed)
 }
 
@@ -303,7 +303,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         }
         // The levels down, 0 to 2 (0 or 1 for a switch), or one of the
         // option's own values.
-        Target::TextureDetail | Target::FirstPerson => match text.trim() {
+        Target::TextureDetail | Target::FirstPerson | Target::FirstPersonCycle => match text.trim() {
             "0" => Some(0.0),
             "1" => Some(1.0),
             "2" if s.target == Target::TextureDetail => Some(2.0),
@@ -372,6 +372,7 @@ fn ours(target: Target, value: Option<f64>) {
         Target::NvapiCvv => larp_gpu::nvapi::ask(value.is_some_and(|v| v >= 0.5)),
         Target::FirstPerson => crate::firstperson::set(value == Some(1.0)),
         Target::FirstPersonAim => crate::firstperson::set_aim(value.map_or(0, |v| v as u8)),
+        Target::FirstPersonCycle => crate::firstperson::set_cycle(value == Some(1.0)),
         Target::FirstPersonFov(kind) => {
             FIRST_PERSON_FOV[fov_slot(kind)].store(value.map_or(0, |v| v.clamp(0.0, 255.0) as u8), Ordering::Relaxed)
         }
@@ -453,7 +454,8 @@ fn ours_status(target: Target) -> String {
         Target::Language
         | Target::FirstPerson
         | Target::FirstPersonAim
-        | Target::FirstPersonFov(_)
+        | Target::FirstPersonCycle
+         | Target::FirstPersonFov(_)
         | Target::Field { .. }
         | Target::OutputSize { .. } => String::new(),
     }
@@ -1029,7 +1031,8 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::NvapiCvv
             | Target::FirstPerson
             | Target::FirstPersonAim
-            | Target::FirstPersonFov(_)
+            | Target::FirstPersonCycle
+             | Target::FirstPersonFov(_)
             | Target::Language => None,
         }
     }
@@ -1077,7 +1080,8 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::NvapiCvv
             | Target::FirstPerson
             | Target::FirstPersonAim
-            | Target::FirstPersonFov(_)
+            | Target::FirstPersonCycle
+             | Target::FirstPersonFov(_)
             | Target::Language => {}
         }
     }
