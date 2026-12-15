@@ -688,6 +688,9 @@ fn force_precise_state() {
     FORCED_N.fetch_add(1, Ordering::Relaxed);
 }
 
+const SCAN_FROM: usize = 0x1_0000_0000;
+const SCAN_TO: usize = 0x4_0000_0000;
+
 /// Every 8-byte-aligned place in committed writable memory holding `value`.
 fn scan_for(value: u64) -> Vec<u64> {
     use windows_sys::Win32::System::Memory::{
@@ -695,9 +698,12 @@ fn scan_for(value: u64) -> Vec<u64> {
         VirtualQuery,
     };
     let mut found = Vec::new();
-    let mut at: usize = 0x1_0000;
+    // The title's heap, where its objects live (its peds, components and
+    // aim states all lie between 4 and 16 GiB): the whole address space is
+    // far too large to read.
+    let mut at: usize = SCAN_FROM;
     let mut buf = vec![0u8; 4 << 20];
-    while at < 0x7fff_ffff_0000 {
+    while at < SCAN_TO {
         // SAFETY: a zeroed struct of ours, filled by the query.
         let mut mbi: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
         // SAFETY: as above.
@@ -712,7 +718,7 @@ fn scan_for(value: u64) -> Vec<u64> {
             break;
         }
         let start = mbi.BaseAddress as usize;
-        let size = mbi.RegionSize;
+        let size = mbi.RegionSize.min(SCAN_TO.saturating_sub(start));
         let writable = mbi.Protect & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE) != 0;
         if mbi.State == MEM_COMMIT && writable && mbi.Protect & PAGE_GUARD == 0 {
             let mut off = 0;
@@ -757,12 +763,21 @@ fn scan_loop() {
         seen = n;
         std::thread::sleep(Duration::from_millis(150));
         let to = TRANS_TO.load(Ordering::Relaxed);
-        let mut places = WHERE.lock().unwrap_or_else(|e| e.into_inner());
         if WHERE_ROUNDS.load(Ordering::Relaxed) == 0 {
-            *places = scan_for(to);
-            tracing::info!(found = places.len(), "aim probe: first scan for the aim state");
+            // Scanned without the lock: the hook and the keys only try it.
+            let start = std::time::Instant::now();
+            let found = scan_for(to);
+            tracing::info!(
+                found = found.len(),
+                ms = start.elapsed().as_millis() as u64,
+                "aim probe: first scan for the aim state"
+            );
+            *WHERE.lock().unwrap_or_else(|e| e.into_inner()) = found;
         } else {
-            places.retain(|&at| read_u64(at) == Some(to));
+            WHERE
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .retain(|&at| read_u64(at) == Some(to));
         }
         WHERE_ROUNDS.fetch_add(1, Ordering::Relaxed);
     }
@@ -1102,7 +1117,7 @@ fn hold_test(_base: usize) {
             let on = !HELD.fetch_xor(true, Ordering::AcqRel);
             tracing::info!(
                 on,
-                places = WHERE.lock().map(|p| p.len()).unwrap_or(0),
+                places = WHERE.try_lock().map(|p| p.len()).unwrap_or(0),
                 "aim probe: state test"
             );
             std::thread::spawn(move || beep(if on { 1 } else { 2 }, false));
