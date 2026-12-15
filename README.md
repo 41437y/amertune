@@ -1,7 +1,7 @@
 <div align="center">
   <img src="assets/amer-icon.png" alt="AMER" width="76" height="76" />
   <h1>AMER</h1>
-  <p>Custom D3D12 fork of <a href="https://github.com/larpcity/larp">larpcity/larp</a> and native Windows launcher by Moriz Brasco.<br/>Latest release: <a href="https://github.com/MorizBrasco/amer/releases/tag/v5.2.6"><strong>AMER v5.2.6</strong></a> ? tuned for 6 GB VRAM GPUs, faster on 8 GB+ too.</p>
+  <p>Custom D3D12 fork of <a href="https://github.com/larpcity/larp">larpcity/larp</a> and native Windows launcher by Moriz Brasco.<br/>Latest release: <a href="https://github.com/MorizBrasco/amer/releases/tag/v5.2.7"><strong>AMER v5.2.7</strong></a> ? tuned for 6 GB VRAM GPUs, faster on 8 GB+ too.</p>
   <p>
     <a href="#english">English</a> &nbsp;|&nbsp;
     <a href="#bahasa-indonesia">Bahasa Indonesia</a> &nbsp;|&nbsp;
@@ -42,7 +42,7 @@
 
 NVIDIA note: driver **616.92** is the most stable version tested so far (**621.x** currently has known DXGI crash and Frame Generation issues).
 
-### GPU Modes & Ray Tracing Toggle (updated in v5.2.6)
+### GPU Modes, Ray Tracing Toggle & RTX 30/20 MFG Unlocker (updated in v5.2.7)
 
 The **GPU Mode** dropdown on the **Play** page (default **Auto**, detected from your GPU) picks the runtime:
 
@@ -131,7 +131,7 @@ Recommended on 12-16 GB RAM PCs before compiling shaders or playing, to prevent 
 
 Catatan NVIDIA: driver **616.92** paling stabil sejauh ini (**621.x** masih sering kena crash DXGI dan masalah Frame Generation).
 
-### Mode GPU & Toggle Ray Tracing (diperbarui di v5.2.6)
+### Mode GPU, Toggle Ray Tracing & MFG Unlocker RTX 30/20 (diperbarui di v5.2.7)
 
 Dropdown **GPU Mode** di halaman **Play** (default **Auto**, dideteksi dari GPU kamu):
 
