@@ -108,7 +108,7 @@ pub fn install(blake3_hex: &str, base: usize) {
     BASE.store(base, Ordering::Release);
     let _ = std::thread::Builder::new()
         .name("aim-probe-auto".into())
-        .spawn(move || auto_test(base));
+        .spawn(move || hold_test(base));
     let _ = std::thread::Builder::new()
         .name("aim-probe-watch".into())
         .spawn(move || watch(base));
@@ -545,9 +545,9 @@ fn witness_precise(b: u64) -> Option<bool> {
 /// title applies and clears), the request applied (+0x340, a pointer: one
 /// value in assisted aim, another in precise aim), and the witness (+0x5dc).
 const WATCHES: [(u64, u64, u64, &str); 3] = [
+    (0x0f, 0x182d, 1, "component 0x0f +0x182d (the clip choice's mode byte)"),
     (0x1c, 0x1c0, 4, "request id +0x1c0"),
     (0x1c, 0x340, 8, "request +0x340"),
-    (0x1c, 0x5dc, 4, "witness +0x5dc"),
 ];
 
 /// Writers seen: the watch, the address after the writing instruction, how
@@ -587,10 +587,10 @@ unsafe extern "system" fn on_watch(
     }
     // SAFETY: the watched word was just written by this thread, so it is mapped.
     let value = unsafe {
-        if WATCHES[w].2 == 8 {
-            (at as *const u64).read_volatile()
-        } else {
-            u64::from((at as *const u32).read_volatile())
+        match WATCHES[w].2 {
+            8 => (at as *const u64).read_volatile(),
+            4 => u64::from((at as *const u32).read_volatile()),
+            _ => u64::from((at as *const u8).read_volatile()),
         }
     };
     let key = (ctx.Rip << 2) | w as u64;
@@ -660,7 +660,11 @@ fn arm_all(addrs: &[u64; 3]) -> usize {
         if addrs[i] == 0 {
             continue;
         }
-        let len = if w.2 == 8 { 0b10 } else { 0b11 };
+        let len = match w.2 {
+            8 => 0b10,
+            4 => 0b11,
+            _ => 0b00,
+        };
         dr7 |= (1 << (2 * i)) | (0b01 << (16 + 4 * i)) | (len << (18 + 4 * i));
     }
     let mut armed = 0;
@@ -720,22 +724,29 @@ fn watch(base: usize) {
     let b = base as u64;
     loop {
         std::thread::sleep(Duration::from_secs(2));
-        let Some((comp, size)) = comp_at(b, 0x1c) else { continue };
         let mut addrs = [0u64; 3];
         for (i, w) in WATCHES.iter().enumerate() {
-            if w.1 + w.2 <= size {
+            if let Some((comp, size)) = comp_at(b, w.0)
+                && w.1 + w.2 <= size
+            {
                 addrs[i] = comp + w.1;
             }
+        }
+        if addrs == [0; 3] {
+            continue;
         }
         let mut moved = false;
         for i in 0..3 {
             moved |= WATCH_AT[i].swap(addrs[i], Ordering::AcqRel) != addrs[i];
         }
         if moved {
-            tracing::info!(component = format!("{comp:#x}"), "aim probe: watching component 0x1c");
+            tracing::info!(addrs = format!("{addrs:x?}"), "aim probe: watching");
         }
         let armed = arm_all(&addrs);
-        let mut text = format!("aim watch: component 0x1c at {comp:#x}, {armed} threads armed, image {b:#x}\n");
+        let mut text = format!(
+            "aim watch: {addrs:x?}, {armed} threads armed, image {b:#x}, held: {}\n",
+            HELD.load(Ordering::Relaxed)
+        );
         for i in 0..SLOTS {
             let key = KEYS[i].load(Ordering::Relaxed);
             if key == 0 {
@@ -766,6 +777,32 @@ fn watch(base: usize) {
     }
 }
 
+/// Insert switches holding component 0x0f +0x182d at 1 (every 2 ms): the
+/// byte the title's clip choice for the aim reads (title+0x110a270) before
+/// it picks the precise-aim clip set.
+static HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn hold_test(base: usize) {
+    let b = base as u64;
+    let mut down = false;
+    loop {
+        std::thread::sleep(Duration::from_millis(2));
+        let now = key_down(VK_INSERT);
+        if now && !down {
+            let on = !HELD.fetch_xor(true, Ordering::AcqRel);
+            tracing::info!(on, "aim probe: holding component 0x0f +0x182d at 1");
+            std::thread::spawn(move || beep(if on { 1 } else { 2 }, false));
+        }
+        down = now;
+        if HELD.load(Ordering::Relaxed)
+            && let Some((comp, size)) = comp_at(b, 0x0f)
+            && size > 0x182d
+        {
+            force(comp + 0x182d, 1, 0xff);
+        }
+    }
+}
+
 fn auto_path() -> std::path::PathBuf {
     report_path().with_file_name("aim-autotest.txt")
 }
@@ -775,6 +812,7 @@ fn auto_path() -> std::path::PathBuf {
 /// old value is put back. Each step is written to `aim-autotest.txt` before
 /// it is tried, so after a crash the next run skips the one that crashed
 /// and the ones done.
+#[allow(dead_code)]
 fn auto_test(base: usize) {
     const HOLD: Duration = Duration::from_millis(400);
     const REST: Duration = Duration::from_millis(250);
