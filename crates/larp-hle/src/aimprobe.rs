@@ -106,6 +106,23 @@ pub fn install(blake3_hex: &str, base: usize) {
         return;
     }
     BASE.store(base, Ordering::Release);
+    WATCH_BASE.store(base, Ordering::Release);
+    // push r15; push r14; push r13.
+    const STATE_ENTRY: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55];
+    // SAFETY: build 1.0.2.1 (its hash), mapped at `base`, no title thread runs yet; the hook
+    // keeps the method's registers and stack.
+    match unsafe {
+        larp_loader::detour(
+            base + 0x0110_9dd0,
+            STATE_ENTRY,
+            &[],
+            state_hook as *const () as usize,
+            &STATE_ORIGINAL,
+        )
+    } {
+        Ok(()) => tracing::info!("aim probe: aim state method hooked"),
+        Err(e) => tracing::warn!("aim probe: aim state method not hooked: {e}"),
+    }
     let _ = std::thread::Builder::new()
         .name("aim-probe-auto".into())
         .spawn(move || hold_test(base));
@@ -545,10 +562,79 @@ fn witness_precise(b: u64) -> Option<bool> {
 /// title applies and clears), the request applied (+0x340, a pointer: one
 /// value in assisted aim, another in precise aim), and the witness (+0x5dc).
 const WATCHES: [(u64, u64, u64, &str); 3] = [
-    (0x0f, 0x182d, 1, "component 0x0f +0x182d (the clip choice's mode byte)"),
+    (
+        STATE_DESC,
+        0x20,
+        8,
+        "aim state desc +0x20 (info whose flag picks the precise clip set)",
+    ),
+    (STATE_DESC, 0x10, 8, "aim state desc +0x10"),
     (0x1c, 0x1c0, 4, "request id +0x1c0"),
-    (0x1c, 0x340, 8, "request +0x340"),
 ];
+/// Not a component: the watch's "component" for the aim state descriptor the
+/// title's method at title+0x1109dd0 is given (its second argument) for the
+/// local player.
+const STATE_DESC: u64 = u64::MAX;
+/// That descriptor, seen by the hook ([`state_seen`]).
+static DESC: AtomicU64 = AtomicU64::new(0);
+static STATE_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+
+/// At the entry of title+0x1109dd0 (`this`, `desc`): keeps `desc` when
+/// `this` is the local player's (its ped at +0x10).
+extern "C" fn state_seen(this: usize, desc: usize) {
+    let b = WATCH_BASE.load(Ordering::Relaxed) as u64;
+    if b == 0 || this == 0 {
+        return;
+    }
+    let Some(player) = read_u64(b + LOCAL_PLAYER as u64) else {
+        return;
+    };
+    if read_u64(this as u64 + 0x10) == Some(player) && DESC.swap(desc as u64, Ordering::Relaxed) != desc as u64 {
+        // Said once in a while only: the watch thread logs the address it arms.
+    }
+}
+
+/// In place of title+0x1109dd0: every register a caller may pass something
+/// in is kept over [`state_seen`], then the method runs as it was.
+#[unsafe(naked)]
+extern "C" fn state_hook() {
+    core::arch::naked_asm!(
+        "pushfq",
+        "push rax",
+        "push rcx",
+        "push rdx",
+        "push r8",
+        "push r9",
+        "push r10",
+        "push r11",
+        "sub rsp, 0x88",
+        "movups [rsp + 0x20], xmm0",
+        "movups [rsp + 0x30], xmm1",
+        "movups [rsp + 0x40], xmm2",
+        "movups [rsp + 0x50], xmm3",
+        "movups [rsp + 0x60], xmm4",
+        "movups [rsp + 0x70], xmm5",
+        "call {seen}",
+        "movups xmm0, [rsp + 0x20]",
+        "movups xmm1, [rsp + 0x30]",
+        "movups xmm2, [rsp + 0x40]",
+        "movups xmm3, [rsp + 0x50]",
+        "movups xmm4, [rsp + 0x60]",
+        "movups xmm5, [rsp + 0x70]",
+        "add rsp, 0x88",
+        "pop r11",
+        "pop r10",
+        "pop r9",
+        "pop r8",
+        "pop rdx",
+        "pop rcx",
+        "pop rax",
+        "popfq",
+        "jmp qword ptr [rip + {original}]",
+        seen = sym state_seen,
+        original = sym STATE_ORIGINAL,
+    )
+}
 
 /// Writers seen: the watch, the address after the writing instruction, how
 /// many writes, the values written (up to four), and the writer's raw stack
@@ -593,7 +679,10 @@ unsafe extern "system" fn on_watch(
             _ => u64::from((at as *const u8).read_volatile()),
         }
     };
-    let key = (ctx.Rip << 2) | w as u64;
+    // One slot per writer and value written (low 16 bits), so each value's
+    // first writer keeps its stack.
+    let rva = ctx.Rip.wrapping_sub(WATCH_BASE.load(Ordering::Relaxed) as u64) & 0xfff_ffff_ffff;
+    let key = (rva << 20) | ((value & 0xffff) << 2) | w as u64;
     for i in 0..SLOTS {
         let cur = KEYS[i].load(Ordering::Relaxed);
         let fresh = cur == 0
@@ -726,7 +815,12 @@ fn watch(base: usize) {
         std::thread::sleep(Duration::from_secs(2));
         let mut addrs = [0u64; 3];
         for (i, w) in WATCHES.iter().enumerate() {
-            if let Some((comp, size)) = comp_at(b, w.0)
+            if w.0 == STATE_DESC {
+                let d = DESC.load(Ordering::Relaxed);
+                if ptr_ok(d) {
+                    addrs[i] = d + w.1;
+                }
+            } else if let Some((comp, size)) = comp_at(b, w.0)
                 && w.1 + w.2 <= size
             {
                 addrs[i] = comp + w.1;
@@ -752,7 +846,7 @@ fn watch(base: usize) {
             if key == 0 {
                 continue;
             }
-            let (rip, w) = (key >> 2, (key & 3) as usize);
+            let (rva, w) = (key >> 20, (key & 3) as usize);
             let values: Vec<String> = (0..VALUES)
                 .filter_map(|v| {
                     let x = VALS[i][v].load(Ordering::Relaxed);
@@ -763,7 +857,7 @@ fn watch(base: usize) {
                 text,
                 "\nwatch {} | after {:#x} | writes {} | values {}",
                 WATCHES[w].3,
-                rip.wrapping_sub(b),
+                rva,
                 COUNTS[i].load(Ordering::Relaxed),
                 values.join(" ")
             );
