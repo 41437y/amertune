@@ -24,14 +24,14 @@ use super::xasync::{E_INVALIDARG, E_NOTIMPL};
 use super::xgameruntime::{HRESULT, S_OK};
 use crate::{HleExport, HleModule};
 
-mod haptics;
 pub mod mouse;
+mod haptics;
+mod taps;
 mod playstation;
 mod ps5_trigger;
 mod script;
 mod sdl;
 mod stats;
-mod taps;
 #[cfg(any(windows, test))]
 mod touchpad;
 
@@ -149,7 +149,10 @@ fn install_console_ctrl_handler() {
     static INSTALLED: std::sync::Once = std::sync::Once::new();
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn SetConsoleCtrlHandler(handler: Option<unsafe extern "system" fn(u32) -> i32>, add: i32) -> i32;
+        fn SetConsoleCtrlHandler(
+            handler: Option<unsafe extern "system" fn(u32) -> i32>,
+            add: i32,
+        ) -> i32;
     }
     unsafe extern "system" fn on_ctrl(ctrl_type: u32) -> i32 {
         // CTRL_C_EVENT (0), CTRL_BREAK_EVENT (1), CTRL_CLOSE_EVENT (2).
@@ -243,16 +246,9 @@ impl PadState {
     /// Whether anything on the pad is pressed or held off its rest.
     fn pressed(&self) -> bool {
         self.buttons != 0
-            || [
-                self.left_trigger,
-                self.right_trigger,
-                self.left_x,
-                self.left_y,
-                self.right_x,
-                self.right_y,
-            ]
-            .iter()
-            .any(|v| v.abs() > 0.25)
+            || [self.left_trigger, self.right_trigger, self.left_x, self.left_y, self.right_x, self.right_y]
+                .iter()
+                .any(|v| v.abs() > 0.25)
     }
 }
 
@@ -263,9 +259,7 @@ static HOST_PAD_USED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 struct PadActivity([AtomicU64; PADS]);
 
 impl PadActivity {
-    const fn new() -> Self {
-        Self([const { AtomicU64::new(0) }; PADS])
-    }
+    const fn new() -> Self { Self([const { AtomicU64::new(0) }; PADS]) }
 
     fn observe(&self, slot: usize, pad: &PadState, now: u64) {
         if pad.pressed() {
@@ -273,9 +267,7 @@ impl PadActivity {
         }
     }
 
-    fn gone(&self, slot: usize) {
-        self.0[slot].store(0, Ordering::Relaxed);
-    }
+    fn gone(&self, slot: usize) { self.0[slot].store(0, Ordering::Relaxed); }
 
     fn maps_keys(&self, mode: mouse::ControlsMode, ever_used: bool, now: u64) -> bool {
         match mode {
@@ -298,18 +290,8 @@ fn maps_keys() -> bool {
 fn idle_or_disconnected_pads_hand_mapped_input_back_without_stealing_it_from_another_pad() {
     use mouse::ControlsMode::{Auto, Mnk, Pad};
     let activity = PadActivity::new();
-    let pressed = PadState {
-        buttons: A,
-        ..Default::default()
-    };
-    activity.observe(
-        0,
-        &PadState {
-            left_x: 0.1,
-            ..Default::default()
-        },
-        10,
-    );
+    let pressed = PadState { buttons: A, ..Default::default() };
+    activity.observe(0, &PadState { left_x: 0.1, ..Default::default() }, 10);
     assert!(activity.maps_keys(Auto, false, 10));
     activity.observe(0, &pressed, 100);
     assert!(!activity.maps_keys(Auto, true, 101));
@@ -378,9 +360,7 @@ impl Packets {
 
     /// `slot` was found empty: the next pad there starts a count of its own.
     fn gone(&mut self, slot: usize) {
-        if self.packet[slot].take().is_some() {
-            ACTIVITY.gone(slot);
-        }
+        if self.packet[slot].take().is_some() { ACTIVITY.gone(slot); }
     }
 }
 
@@ -483,12 +463,7 @@ fn record_keys(mut keys: Vec<KeyState>) -> Vec<KeyState> {
             }
         }
     }
-    keys.retain(|k| {
-        !KEYS
-            .iter()
-            .zip(taken)
-            .any(|(&key, taken)| taken && k.virtual_key == key)
-    });
+    keys.retain(|k| !KEYS.iter().zip(taken).any(|(&key, taken)| taken && k.virtual_key == key));
     keys
 }
 
@@ -543,17 +518,9 @@ fn menu_poll_state(pads: &[Option<PadState>; PADS], keys: &[KeyState]) -> (u32, 
         {
             held |= menu::TOGGLE;
         }
-        held |= BUTTONS
-            .iter()
-            .filter(|(bit, _)| pad.buttons & bit != 0)
-            .fold(0, |all, (_, action)| all | action);
+        held |= BUTTONS.iter().filter(|(bit, _)| pad.buttons & bit != 0).fold(0, |all, (_, action)| all | action);
         // The left stick as a d-pad.
-        for (on, action) in [
-            (pad.left_y > 0.5, menu::UP),
-            (pad.left_y < -0.5, menu::DOWN),
-            (pad.left_x < -0.5, menu::LEFT),
-            (pad.left_x > 0.5, menu::RIGHT),
-        ] {
+        for (on, action) in [(pad.left_y > 0.5, menu::UP), (pad.left_y < -0.5, menu::DOWN), (pad.left_x < -0.5, menu::LEFT), (pad.left_x > 0.5, menu::RIGHT)] {
             if on {
                 held |= action;
             }
@@ -620,28 +587,18 @@ fn menu_poll_state_boundary_between_analog_drift_and_digital_close_button() {
 
     // Exact 0.5 boundary still emits no direction; above 0.5 maps to RIGHT
     // without setting pad_buttons, and does not keep a B-close swallow active.
-    let at_half = PadState {
-        left_x: 0.5,
-        ..Default::default()
-    };
+    let at_half = PadState { left_x: 0.5, ..Default::default() };
     assert!(at_half.pressed());
     assert_eq!(menu_poll_state(&[Some(at_half), None, None, None], &[]).0, 0);
 
-    let past_half = PadState {
-        left_x: 0.55,
-        ..Default::default()
-    };
+    let past_half = PadState { left_x: 0.55, ..Default::default() };
     let (held_past, btns_past, vks_past) = menu_poll_state(&[Some(past_half), None, None, None], &[]);
     assert_eq!((held_past, btns_past), (menu::RIGHT, 0));
     assert!(!sw.active(held_past, btns_past, &vks_past, t1));
 
     // Even if the stick was deflected past 0.5 at the moment of close, the
     // swallow still clears cleanly at SWALLOW_MAX.
-    let held_past_close = PadState {
-        buttons: B,
-        left_x: 0.55,
-        ..Default::default()
-    };
+    let held_past_close = PadState { buttons: B, left_x: 0.55, ..Default::default() };
     let (h, b, v) = menu_poll_state(&[Some(held_past_close), None, None, None], &[]);
     assert_eq!((h, b), (menu::BACK | menu::RIGHT, B));
     let sw_deflected = menu::Swallow::start(h, b, &v, t0);
@@ -651,28 +608,16 @@ fn menu_poll_state_boundary_between_analog_drift_and_digital_close_button() {
     // Controller close chord (View+Menu) with analog drift stays swallowed
     // across a slow (~1 s) hold while either chord button is held, then
     // releases despite ongoing drift (or at SWALLOW_MAX if held past the cap).
-    let chord_close = PadState {
-        buttons: VIEW | MENU,
-        left_x: 0.35,
-        ..Default::default()
-    };
+    let chord_close = PadState { buttons: VIEW | MENU, left_x: 0.35, ..Default::default() };
     let (ch, cb, cv) = menu_poll_state(&[Some(chord_close), None, None, None], &[]);
     assert_eq!((ch, cb), (menu::TOGGLE, VIEW | MENU));
     let sw_chord = menu::Swallow::start(ch, cb, &cv, t0);
     let at_1s = t0 + Duration::from_secs(1);
     assert!(sw_chord.active(ch, cb, &cv, at_1s));
-    let view_only = PadState {
-        buttons: VIEW,
-        left_x: 0.35,
-        ..Default::default()
-    };
+    let view_only = PadState { buttons: VIEW, left_x: 0.35, ..Default::default() };
     let (vh, vb, vv) = menu_poll_state(&[Some(view_only), None, None, None], &[]);
     assert!(sw_chord.active(vh, vb, &vv, at_1s));
-    let menu_only = PadState {
-        buttons: MENU,
-        left_x: 0.35,
-        ..Default::default()
-    };
+    let menu_only = PadState { buttons: MENU, left_x: 0.35, ..Default::default() };
     let (mh, mb, mv) = menu_poll_state(&[Some(menu_only), None, None, None], &[]);
     assert!(sw_chord.active(mh, mb, &mv, at_1s));
     assert!(!sw_chord.active(held_drift, btns_drift, &vks_drift, at_1s + Duration::from_millis(50)));
@@ -726,7 +671,11 @@ struct DeviceInfo {
 const _: () = assert!(std::mem::offset_of!(DeviceInfo, id) == 0x20);
 
 fn kind(index: usize) -> u32 {
-    if index == KEYBOARD { KEYBOARD_KIND } else { GAMEPAD_KIND }
+    if index == KEYBOARD {
+        KEYBOARD_KIND
+    } else {
+        GAMEPAD_KIND
+    }
 }
 
 impl Device {
@@ -832,7 +781,8 @@ struct Registration {
 
 impl Registration {
     fn matches(&self, devices: &[Device; DEVICES], index: usize) -> bool {
-        kind(index) & self.kind != 0 && (self.device == 0 || self.device == &devices[index] as *const Device as usize)
+        kind(index) & self.kind != 0
+            && (self.device == 0 || self.device == &devices[index] as *const Device as usize)
     }
 
     fn event(&self, device: usize, timestamp: u64, current: u32, previous: u32) -> Event {
@@ -1207,11 +1157,21 @@ extern "system" fn timestamp(_: This) -> u64 {
     now()
 }
 
-extern "system" fn current_reading(this: This, kind: u32, device: *const Device, out: Out) -> HRESULT {
+extern "system" fn current_reading(
+    this: This,
+    kind: u32,
+    device: *const Device,
+    out: Out,
+) -> HRESULT {
     let hub = hub(this);
     stats::call(stats::Call::Current, hub.index(device));
     let mut state = hub.state();
-    let newest = |i: usize| state.slots[i].history.back().filter(|r| r.kind() & kind != 0);
+    let newest = |i: usize| {
+        state.slots[i]
+            .history
+            .back()
+            .filter(|r| r.kind() & kind != 0)
+    };
     let found = if device.is_null() {
         (0..DEVICES)
             .filter(|&i| state.slots[i].connected)
@@ -1236,11 +1196,7 @@ extern "system" fn current_reading(this: This, kind: u32, device: *const Device,
         _ => None,
     });
     let result = hand(out, found);
-    if result == S_OK
-        && let Some((slot, pad)) = seen
-    {
-        state.taps[slot].read(pad);
-    }
+    if result == S_OK && let Some((slot, pad)) = seen { state.taps[slot].read(pad); }
     result
 }
 
@@ -1299,7 +1255,10 @@ fn relative(
     }
     let wanted = |r: &&Ref| r.kind() & kind != 0;
     let found = if forward {
-        history.iter().filter(|r| r.sequence > reference.sequence).find(wanted)
+        history
+            .iter()
+            .filter(|r| r.sequence > reference.sequence)
+            .find(wanted)
     } else {
         history
             .iter()
@@ -1329,7 +1288,12 @@ extern "system" fn previous_reading(
     relative(this, reference, kind, device, out, false)
 }
 /// The device's reading at `time`, among those still kept.
-extern "system" fn temporal_reading(this: This, time: u64, device: *const Device, out: Out) -> HRESULT {
+extern "system" fn temporal_reading(
+    this: This,
+    time: u64,
+    device: *const Device,
+    out: Out,
+) -> HRESULT {
     let hub = hub(this);
     stats::call(stats::Call::Temporal, hub.index(device));
     let Some(index) = hub.index(device) else {
@@ -1499,7 +1463,13 @@ extern "system" fn find_by_id(this: This, id: *const [u8; 32], out: Out) -> HRES
 extern "system" fn find_device(_: This, _value: *const c_void, out: Out) -> HRESULT {
     fail(out, DEVICE_NOT_FOUND)
 }
-extern "system" fn enable_oem_device(_: This, _vendor: u16, _product: u16, _interface: u8, _collection: u8) -> HRESULT {
+extern "system" fn enable_oem_device(
+    _: This,
+    _vendor: u16,
+    _product: u16,
+    _interface: u8,
+    _collection: u8,
+) -> HRESULT {
     S_OK
 }
 extern "system" fn set_focus_policy(_: This, _policy: u32) {}
@@ -1573,7 +1543,10 @@ extern "system" fn set_rumble(this: *const Device, params: *const [f32; 4]) {
 
 const RUMBLE_SET: u64 = 1 << 32;
 extern "system" fn unsupported<const SLOT: usize>(_: *const c_void) -> HRESULT {
-    tracing::warn!(slot = format_args!("{SLOT:#x}"), "input device: method not implemented");
+    tracing::warn!(
+        slot = format_args!("{SLOT:#x}"),
+        "input device: method not implemented"
+    );
     E_NOTIMPL
 }
 
@@ -1714,14 +1687,20 @@ mod host {
     use std::time::{Duration, Instant};
 
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW};
-    use windows_sys::Win32::UI::Input::XboxController::{
-        XINPUT_GAMEPAD, XINPUT_GAMEPAD_A, XINPUT_GAMEPAD_B, XINPUT_GAMEPAD_BACK, XINPUT_GAMEPAD_DPAD_DOWN,
-        XINPUT_GAMEPAD_DPAD_LEFT, XINPUT_GAMEPAD_DPAD_RIGHT, XINPUT_GAMEPAD_DPAD_UP, XINPUT_GAMEPAD_LEFT_SHOULDER,
-        XINPUT_GAMEPAD_LEFT_THUMB, XINPUT_GAMEPAD_RIGHT_SHOULDER, XINPUT_GAMEPAD_RIGHT_THUMB, XINPUT_GAMEPAD_START,
-        XINPUT_GAMEPAD_X, XINPUT_GAMEPAD_Y, XINPUT_STATE, XINPUT_VIBRATION, XInputGetState, XInputSetState,
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW,
     };
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    use windows_sys::Win32::UI::Input::XboxController::{
+        XINPUT_GAMEPAD, XINPUT_GAMEPAD_A, XINPUT_GAMEPAD_B, XINPUT_GAMEPAD_BACK,
+        XINPUT_GAMEPAD_DPAD_DOWN, XINPUT_GAMEPAD_DPAD_LEFT, XINPUT_GAMEPAD_DPAD_RIGHT,
+        XINPUT_GAMEPAD_DPAD_UP, XINPUT_GAMEPAD_LEFT_SHOULDER, XINPUT_GAMEPAD_LEFT_THUMB,
+        XINPUT_GAMEPAD_RIGHT_SHOULDER, XINPUT_GAMEPAD_RIGHT_THUMB, XINPUT_GAMEPAD_START,
+        XINPUT_GAMEPAD_X, XINPUT_GAMEPAD_Y, XINPUT_STATE, XINPUT_VIBRATION, XInputGetState,
+        XInputSetState,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowThreadProcessId,
+    };
 
     use super::*;
 
@@ -1730,8 +1709,7 @@ mod host {
     /// ([`empty_slots`]); the poll thread asks only about slots with a pad.
     const EMPTY_SLOT_RECHECK: Duration = Duration::from_secs(1);
     /// Per host slot: a pad was there when it was last asked about.
-    static CONNECTED: [std::sync::atomic::AtomicBool; PADS] =
-        [const { std::sync::atomic::AtomicBool::new(false) }; PADS];
+    static CONNECTED: [std::sync::atomic::AtomicBool; PADS] = [const { std::sync::atomic::AtomicBool::new(false) }; PADS];
     /// A trigger pressed past this counts as down in the edge lines.
     const TRIGGER_DOWN: u8 = 128;
 
@@ -1786,10 +1764,7 @@ mod host {
 
     /// Our button bits as XInput's.
     pub(super) fn xinput_buttons(buttons: u32) -> u16 {
-        BUTTONS
-            .iter()
-            .filter(|(_, bit)| buttons & bit != 0)
-            .fold(0, |all, (host, _)| all | host)
+        BUTTONS.iter().filter(|(_, bit)| buttons & bit != 0).fold(0, |all, (host, _)| all | host)
     }
 
     /// Native PlayStation HID pad IDs currently assigned to each slot.
@@ -1849,7 +1824,9 @@ mod host {
                 self.packets.gone(slot);
             }
             // Fall back to native PlayStation HID pads (DualSense / DualShock 4) in empty slots.
-            let empty_before = (0..slot).filter(|&i| !CONNECTED[i].load(Ordering::Relaxed)).count();
+            let empty_before = (0..slot)
+                .filter(|&i| !CONNECTED[i].load(Ordering::Relaxed))
+                .count();
             if let Some(&(ps_id, ps_pad)) = self.ps_cache.get(empty_before) {
                 ps_slot(slot, ps_id);
                 ACTIVITY.observe(slot, &ps_pad, now());
@@ -1947,6 +1924,7 @@ mod host {
             process == GetCurrentProcessId()
         }
     }
+
 }
 
 /// `LARP_TRAINER=1` (off by default): a page shared with a mod menu running inside the title
@@ -1976,7 +1954,8 @@ mod menu_share {
         heartbeat: AtomicU32,
     }
 
-    static PAGE: LazyLock<Option<&'static Page>> = LazyLock::new(|| if super::super::trainer() { map() } else { None });
+    static PAGE: LazyLock<Option<&'static Page>> =
+        LazyLock::new(|| if super::super::trainer() { map() } else { None });
     static BEAT: Mutex<(u32, Option<Instant>)> = Mutex::new((0, None));
 
     #[cfg(windows)]

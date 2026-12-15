@@ -158,7 +158,11 @@ pub(super) fn encode(effect: Trigger) -> [u8; 11] {
             }
             zones(&mut out, 0x21, &s);
         }
-        Trigger::Weapon { start, end, strength } => {
+        Trigger::Weapon {
+            start,
+            end,
+            strength,
+        } => {
             let (start, end) = (start.clamp(2, 7), end.clamp(start.clamp(2, 7) + 1, 8));
             if strength == 0 {
                 out[0] = 0x05;
@@ -188,7 +192,10 @@ pub(super) fn encode(effect: Trigger) -> [u8; 11] {
             }
         }
         Trigger::MultiFeedback(s) => zones(&mut out, 0x21, &s),
-        Trigger::MultiVibration { frequency, amplitudes } => {
+        Trigger::MultiVibration {
+            frequency,
+            amplitudes,
+        } => {
             if frequency == 0 {
                 out[0] = 0x05;
             } else {
@@ -205,7 +212,8 @@ pub(super) fn encode(effect: Trigger) -> [u8; 11] {
             end_strength,
         } => {
             let (start, end) = (start.min(8), end.clamp(start.min(8) + 1, 9));
-            let slope = (f32::from(end_strength) - f32::from(start_strength)) / f32::from(end - start);
+            let slope =
+                (f32::from(end_strength) - f32::from(start_strength)) / f32::from(end - start);
             let mut s = [0u8; 10];
             for (i, z) in s.iter_mut().enumerate() {
                 let i = i as u8;
@@ -304,7 +312,10 @@ mod tests {
             amplitudes: [0, 0, 0, 0, 0, 0, 0, 2, 8, 0],
         });
         assert_eq!(mv[..3], [0x26, 0x80, 0x01]);
-        assert_eq!(u32::from_le_bytes(mv[3..7].try_into().unwrap()), (1 << 21) | (7 << 24));
+        assert_eq!(
+            u32::from_le_bytes(mv[3..7].try_into().unwrap()),
+            (1 << 21) | (7 << 24)
+        );
         assert_eq!(mv[9], 40);
         assert_eq!(
             encode(Trigger::MultiVibration {
@@ -330,11 +341,7 @@ mod tests {
         v[..3].copy_from_slice(&[2, 6, 8]);
         assert_eq!(
             decode(4, &v),
-            Some(Trigger::Weapon {
-                start: 2,
-                end: 6,
-                strength: 8
-            })
+            Some(Trigger::Weapon { start: 2, end: 6, strength: 8 })
         );
         let mut mv = [0u8; 16];
         mv[0] = 30;
@@ -362,11 +369,7 @@ mod tests {
         assert_eq!(Intensity::parse(Some("0 ")), Intensity::Off);
 
         // Weapon strength 8 (encoded 7): Strong=7, Medium=4 (strength 5), Weak=2 (strength 3), Off=released.
-        let weapon = encode(Trigger::Weapon {
-            start: 2,
-            end: 6,
-            strength: 8,
-        });
+        let weapon = encode(Trigger::Weapon { start: 2, end: 6, strength: 8 });
         assert_eq!(scale_encoded(weapon, Intensity::Strong), weapon);
         assert_eq!(scale_encoded(weapon, Intensity::Medium)[3], 4);
         assert_eq!(scale_encoded(weapon, Intensity::Weak)[3], 2);

@@ -37,18 +37,12 @@ impl Taps {
             }
         }
         keys.buttons |= u32::from(self.pending & 0x3fff);
-        if self.pending & (1 << 14) != 0 {
-            keys.left_trigger = 1.0;
-        }
-        if self.pending & (1 << 15) != 0 {
-            keys.right_trigger = 1.0;
-        }
+        if self.pending & (1 << 14) != 0 { keys.left_trigger = 1.0; }
+        if self.pending & (1 << 15) != 0 { keys.right_trigger = 1.0; }
         keys
     }
 
-    pub(super) fn read(&mut self, pad: PadState) {
-        self.pending &= !bits(pad);
-    }
+    pub(super) fn read(&mut self, pad: PadState) { self.pending &= !bits(pad); }
 }
 
 #[cfg(test)]
@@ -59,11 +53,7 @@ mod tests {
     #[test]
     fn a_16ms_press_reaches_a_30fps_reader_once_on_its_own_device() {
         let neutral = PadState::default();
-        let held = PadState {
-            buttons: A,
-            right_trigger: 1.,
-            ..neutral
-        };
+        let held = PadState { buttons: A, right_trigger: 1., ..neutral };
         let mut slots: [Taps; 2] = Default::default();
         for slot in &mut slots {
             slot.poll(held, true, 8_000);
@@ -81,15 +71,7 @@ mod tests {
     fn unread_edges_expire_independently_and_capture_changes_discard_them() {
         let mut t = Taps::default();
         let rest = PadState::default();
-        t.poll(
-            PadState {
-                left_trigger: 1.,
-                right_x: 0.8,
-                ..rest
-            },
-            true,
-            5,
-        );
+        t.poll(PadState { left_trigger: 1., right_x: 0.8, ..rest }, true, 5);
         let second = PadState { buttons: A, ..rest };
         t.poll(second, true, 80_005);
         assert_eq!(t.poll(rest, true, 100_005), second);
