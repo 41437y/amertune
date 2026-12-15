@@ -279,7 +279,7 @@
         "setting.first_person.label": "Vue à la première personne",
         "setting.first_person_aim.about": "Comment démarre chaque visée en vue à la première personne, à pied (gâchette gauche) : Classic, la visée assistée du jeu ; Ironsight, la visée précise (la couche clique le stick droit pour vous dès que la visée du jeu démarre) ; Remember, le mode dans lequel votre dernière visée s'est terminée. Le clic du stick droit bascule toujours pendant la visée. Jamais en véhicule. Version du jeu 1.0.2.1 uniquement.",
         "setting.first_person_aim.label": "Visée en première personne",
-        "setting.first_person_cycle.about": "Le bouton Vue (Back) passe par les caméras du jeu, puis la vue à la première personne, puis revient à la première caméra. Appris du jeu : faites d'abord un tour complet de ses caméras. Version du jeu 1.0.2.1 uniquement.",
+        "setting.first_person_cycle.about": "Le bouton Vue (Back) passe par les trois caméras du jeu, puis la vue à la première personne, puis revient à la première caméra. Pour le bouton Vue réglé sur le changement de caméra dans les options du jeu. Compte les appuis : en cas de décalage, sur la première caméra du jeu, appuyez deux fois sur F7. Version du jeu 1.0.2.1 uniquement.",
         "setting.first_person_cycle.label": "Première personne dans le cycle des caméras",
         "setting.first_person_fov.about": "Vue à la première personne, à pied : champ de vision horizontal de base en 16:9 ; par défaut, celui du jeu. Le zoom fonctionne toujours. Version du jeu 1.0.2.1 uniquement. D'après VODKA.",
         "setting.first_person_fov.label": "FOV général",

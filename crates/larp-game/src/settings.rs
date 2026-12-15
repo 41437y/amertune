@@ -499,7 +499,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "first_person_cycle",
         page: Page::Picture,
         label: "First person in the camera cycle",
-        about: "The view button (Back) goes through the game's cameras, then the first-person view, then back to the first camera. Learnt from the game: cycle once through its cameras first. Game build 1.0.2.1 only.",
+        about: "The view button (Back) goes through the game's three cameras, then the first-person view, then back to the first camera. For the view button set to change the camera in the game's options. Counts the presses: if it gets out of step, on the game's first camera press F7 twice. Game build 1.0.2.1 only.",
         target: Target::FirstPersonCycle,
         choices: SWITCH,
         when: When::Now,

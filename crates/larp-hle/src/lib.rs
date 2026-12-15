@@ -28,7 +28,6 @@ macro_rules! assert_layout {
     }};
 }
 
-pub mod cycleprobe;
 pub mod firstperson;
 mod host;
 pub mod mousehook;
