@@ -302,6 +302,8 @@ pub fn run(
     // Keyboard driving and the vehicle camera auto-center switch (both opt-in).
     // SAFETY: the mapped title image; no title thread runs yet.
     unsafe { larp_hle::vehicle::install(&hash, image.base()) };
+    // First-person aim (F10): the listener of the title's aim state changes.
+    larp_hle::modules::gameinput::install_first_person_aim(&hash, image.base());
     // Native AVX2 clzero / nop-pause monitorx-mwaitx fast paths on Intel CPUs,
     // native WaitOnAddress title fence wait (#4477), plus opt-out surgical
     // RAGE9 .data RTGI/reflection tuning.

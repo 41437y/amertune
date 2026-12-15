@@ -271,6 +271,8 @@
     "setting.exposure.label": "Экспозиция (EV)",
     "setting.first_person.about": "Вид от первого лица пешком и в авто (встроен в игру, но без штатной кнопки). Также переключается по F7. Только билд 1.0.2.1.",
     "setting.first_person.label": "Вид от 1-го лица",
+    "setting.first_person_aim.about": "How each aim starts in the first-person view, on foot (left trigger): Classic, the game's assisted aim; Ironsight, precise aim (the layer clicks the right stick for you the moment the game's aim starts); Remember, the mode your last aim ended in. The right stick click still switches during the aim. Never in a vehicle. Game build 1.0.2.1 only.",
+    "setting.first_person_aim.label": "First-person aim",
     "setting.frame_generation.about": "Дополнительные кадры между реальными: от 1 до 5 на каждый кадр (от 2x до 6x; FSR и DittoSR делают 1). Требует DLSS, FSR или DittoSR.",
     "setting.frame_generation.label": "Генерация кадров",
     "setting.frame_generator.about": "Чем генерировать кадры: NVIDIA DLSS FG, AMD FSR, MVFG (встроенный, любая карта, до 6x) или DittoSR (frame_gen=1 в ini). Работает с любым апскейлером.",

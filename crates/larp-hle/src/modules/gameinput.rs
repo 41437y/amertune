@@ -25,6 +25,7 @@ use super::xgameruntime::{HRESULT, S_OK};
 use crate::{HleExport, HleModule};
 
 pub mod mouse;
+mod fp_aim;
 mod haptics;
 mod taps;
 mod playstation;
@@ -953,6 +954,14 @@ impl Hub {
         // Neutralise mapped mouse buttons as well as host keys/pads while
         // the settings overlay or pipeline prewarm owns input.
         let blocked = menu_input(&pads, &keys) || larp_gpu::pipeline::holding_input();
+        // First-person aim (F10 > Controls): the first host pad's aim, on foot only.
+        let mut pads = pads;
+        match pads.iter_mut().flatten().next() {
+            Some(pad) => *pad = fp_aim::filter(*pad, blocked),
+            None => {
+                fp_aim::filter(PadState::default(), true);
+            }
+        }
         let events = self.state().poll(&self.devices, pads, keys, blocked);
         stats::polled();
         self.deliver(events);
@@ -1990,4 +1999,10 @@ mod menu_share {
         }
         MENU_BUTTONS
     }
+}
+
+/// Hooks the title's aim state listener for the first-person aim option
+/// (`fp_aim`), if the image is build 1.0.2.1. Call before the title runs.
+pub fn install_first_person_aim(blake3_hex: &str, base: usize) {
+    fp_aim::install(blake3_hex, base);
 }

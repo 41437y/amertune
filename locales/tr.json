@@ -274,6 +274,8 @@
         "setting.exposure.label": "Pozlama (EV)",
         "setting.first_person.about": "Karakterin gözünden görünüm, yürürken ve sürerken (oyunda var ama hiçbir kontrol açmıyor). F7 de değiştirir. Yalnızca oyun sürümü 1.0.2.1.",
         "setting.first_person.label": "Birinci şahıs görünümü",
+        "setting.first_person_aim.about": "How each aim starts in the first-person view, on foot (left trigger): Classic, the game's assisted aim; Ironsight, precise aim (the layer clicks the right stick for you the moment the game's aim starts); Remember, the mode your last aim ended in. The right stick click still switches during the aim. Never in a vehicle. Game build 1.0.2.1 only.",
+        "setting.first_person_aim.label": "First-person aim",
         "setting.frame_generation.about": "Oyun kareleri arasına eklenen kare sayısı: 1 ila 3 (2x–4x; FSR 1 kare üretir). DLSS veya FSR gerekir.",
         "setting.frame_generation.label": "Kare üretimi",
         "setting.frame_generator.about": "Ara kare üreteci: NVIDIA DLSS veya AMD FSR. Her iki ölçekleyiciyle de çalışır.",

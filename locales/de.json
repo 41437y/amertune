@@ -277,6 +277,8 @@
         "setting.exposure.label": "Belichtung (EV)",
         "setting.first_person.about": "Sicht aus den Augen der Figur, zu Fuß und im Fahrzeug (im Spiel vorhanden, aber ohne Taste). F7 schaltet sie ebenfalls um. Nur Spielversion 1.0.2.1.",
         "setting.first_person.label": "Ego-Perspektive",
+        "setting.first_person_aim.about": "How each aim starts in the first-person view, on foot (left trigger): Classic, the game's assisted aim; Ironsight, precise aim (the layer clicks the right stick for you the moment the game's aim starts); Remember, the mode your last aim ended in. The right stick click still switches during the aim. Never in a vehicle. Game build 1.0.2.1 only.",
+        "setting.first_person_aim.label": "First-person aim",
         "setting.frame_generation.about": "Zwischenbilder pro Titelframe: eins bis drei (2x bis 4x; FSR erzeugt eins). Benötigt DLSS oder FSR.",
         "setting.frame_generation.label": "Frame-Generierung",
         "setting.frame_generator.about": "Erzeuger für Zwischenbilder: NVIDIA DLSS oder AMD FSR. Beide funktionieren mit jedem Upscaler.",

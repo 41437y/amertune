@@ -8,8 +8,11 @@
 //! which runs on the title's camera thread; switched off, the value found
 //! there is put back. A short black cut, as when the title changes view.
 //! The hook: `apps/larp` `hooks.rs` `first_person`.
+//!
+//! Its aim (the settings' `first_person_aim`): how each on-foot aim starts
+//! while the view is on, applied to the pad by `gameinput::fp_aim`.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 const FIRST_PERSON: u32 = 2;
 
@@ -25,6 +28,26 @@ pub fn set(on: bool) {
 
 pub fn on() -> bool {
     ON.load(Ordering::Acquire)
+}
+
+/// How an aim starts in the first-person view: Classic, the title's own
+/// start (assisted aim); the layer presses nothing.
+pub const AIM_CLASSIC: u8 = 0;
+/// Ironsight: every aim starts precise.
+pub const AIM_IRONSIGHT: u8 = 1;
+/// Remember: each aim starts in the mode the last one ended in.
+pub const AIM_REMEMBER: u8 = 2;
+
+static AIM: AtomicU8 = AtomicU8::new(AIM_CLASSIC);
+
+/// The `first_person_aim` option's value (`crate::settings`): 0 to 2.
+pub fn set_aim(mode: u8) {
+    AIM.store(mode.min(AIM_REMEMBER), Ordering::Release);
+}
+
+/// How an aim starts while the view is on.
+pub fn aim() -> u8 {
+    AIM.load(Ordering::Acquire)
 }
 
 /// At the entry of the title's camera selector: the view mode at `mode`

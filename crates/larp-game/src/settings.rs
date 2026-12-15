@@ -57,6 +57,11 @@ pub enum Target {
     /// The title's first-person view (`larp_hle::firstperson`): 0 off,
     /// 1 on.
     FirstPerson,
+    /// How each on-foot aim starts in the first-person view
+    /// (`larp_hle::firstperson` aim): 0 Classic (the title's assisted
+    /// aim), 1 Ironsight (precise aim), 2 Remember (the mode the last aim
+    /// ended in).
+    FirstPersonAim,
     /// Display language for the layer's menu, overlay and advisor
     /// (`larp_core::i18n`): index into `LANGUAGE_TAGS`, or `None` for auto.
     Language,
@@ -86,6 +91,7 @@ impl Target {
             Target::NvapiCvv => Some("off"),
             Target::Language => Some("auto"),
             Target::FirstPerson => Some("off"),
+            Target::FirstPersonAim => Some("Classic"),
         }
     }
 
@@ -106,6 +112,7 @@ impl Target {
             | Target::TextureDetail
             | Target::NvapiCvv
             | Target::FirstPerson
+            | Target::FirstPersonAim
             | Target::Language => false,
         }
     }
@@ -459,6 +466,16 @@ pub const SETTINGS: &[Setting] = &[
         choices: SWITCH,
         when: When::Now,
         env: Some("LARP_FIRST_PERSON"),
+    },
+    Setting {
+        key: "first_person_aim",
+        page: Page::Picture,
+        label: "First-person aim",
+        about: "How each aim starts in the first-person view, on foot (left trigger): Classic, the game's assisted aim; Ironsight, precise aim (the layer clicks the right stick for you the moment the game's aim starts); Remember, the mode your last aim ended in. The right stick click still switches during the aim. Never in a vehicle. Game build 1.0.2.1 only.",
+        target: Target::FirstPersonAim,
+        choices: &[c("Classic", 0.0), c("Ironsight", 1.0), c("Remember", 2.0)],
+        when: When::Now,
+        env: Some("LARP_FIRST_PERSON_AIM"),
     },
     Setting {
         key: "scaling_mode",

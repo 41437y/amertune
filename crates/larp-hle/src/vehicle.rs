@@ -201,16 +201,22 @@ pub unsafe fn install(blake3_hex: &str, base: usize) {
     let hook_auto_center = ac_mode != AutoCenterMode::On || crate::mousehook::active();
     let weapon_read = mouse::weapon_read_wanted();
     let flight_keys = mouse::flight_keys_wanted();
+    let known = blake3_hex.to_ascii_lowercase().starts_with(BUILD_1_0_2_1);
+    // The seat is read for the first-person aim (`gameinput::fp_aim`) too,
+    // whose option can be switched on at any time: the image is kept for
+    // reads whenever the build is known.
+    if known {
+        BASE.store(base, Ordering::Release);
+    }
     if !driving && !hook_auto_center && !weapon_read && !flight_keys {
         return;
     }
-    if !blake3_hex.to_ascii_lowercase().starts_with(BUILD_1_0_2_1) {
+    if !known {
         tracing::warn!(
             "vehicle controls: not for this build, keyboard driving and the auto-center switch stay off"
         );
         return;
     }
-    BASE.store(base, Ordering::Release);
     AUTO_CENTER_MODE.store(ac_mode as u8, Ordering::Release);
     if driving {
         KEYBOARD_DRIVING.store(true, Ordering::Relaxed);
@@ -354,6 +360,13 @@ fn in_play(base: usize) -> bool {
             && *((base + SYS_PAUSE) as *const u8) == 0
             && ((base + LOCAL_PLAYER) as *const u64).read_unaligned() != 0
     }
+}
+
+/// The local player is on foot, in play (no front end, pause or map), and
+/// the title's build is one we know (`gameinput::fp_aim`).
+pub fn on_foot_in_play() -> bool {
+    let base = BASE.load(Ordering::Acquire);
+    base != 0 && in_play(base) && seat() == Seat::None
 }
 
 /// Where the local player sits: none on foot, out of play, or when neither
