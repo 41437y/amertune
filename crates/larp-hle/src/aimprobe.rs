@@ -1044,7 +1044,7 @@ fn watch(base: usize) {
             PRECISE_STATE.load(Ordering::Relaxed),
             WHERE_ROUNDS.load(Ordering::Relaxed),
             WHERE
-                .lock()
+                .try_lock()
                 .map(|p| p.iter().take(40).copied().collect::<Vec<_>>())
                 .unwrap_or_default()
         );
