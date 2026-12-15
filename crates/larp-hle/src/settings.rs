@@ -309,6 +309,14 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             "2" if s.target == Target::TextureDetail => Some(2.0),
             t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
         },
+        // Whole degrees (a trailing ° or "deg" allowed), to the nearest step.
+        Target::FirstPersonFov(_) => {
+            let t = text.trim().trim_end_matches("deg").trim_end_matches('°').trim();
+            // The nearest of the option's steps.
+            t.parse::<f64>().ok().filter(|v| v.is_finite()).and_then(|v| {
+                s.choices.iter().map(|c| c.value).min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs()))
+            })
+        }
         Target::FirstPersonAim => match text.trim() {
             "0" => Some(0.0),
             "1" => Some(1.0),
@@ -364,6 +372,9 @@ fn ours(target: Target, value: Option<f64>) {
         Target::NvapiCvv => larp_gpu::nvapi::ask(value.is_some_and(|v| v >= 0.5)),
         Target::FirstPerson => crate::firstperson::set(value == Some(1.0)),
         Target::FirstPersonAim => crate::firstperson::set_aim(value.map_or(0, |v| v as u8)),
+        Target::FirstPersonFov(kind) => {
+            FIRST_PERSON_FOV[fov_slot(kind)].store(value.map_or(0, |v| v.clamp(0.0, 255.0) as u8), Ordering::Relaxed)
+        }
         Target::Language => {
             const LANG_TAGS: [&str; 11] =
                 ["en", "de", "fr", "pl", "tr", "zh-CN", "zh-TW", "es", "pt-BR", "ru", "it"];
@@ -377,7 +388,29 @@ fn ours(target: Target, value: Option<f64>) {
     }
 }
 
+/// First-person fields of view in whole degrees (0: none set), general,
+/// ironsight and vehicle. Read on the camera's hot path (`apps/larp`
+/// `first_person_fov`).
+static FIRST_PERSON_FOV: [AtomicU8; 3] = [const { AtomicU8::new(0) }; 3];
+
+fn fov_slot(kind: larp_game::settings::FovKind) -> usize {
+    match kind {
+        larp_game::settings::FovKind::General => 0,
+        larp_game::settings::FovKind::Ironsight => 1,
+        larp_game::settings::FovKind::Vehicle => 2,
+    }
+}
+
+/// A first-person horizontal FOV at 16:9, or `None` where none is set.
+pub fn first_person_fov(kind: larp_game::settings::FovKind) -> Option<f32> {
+    let degrees = FIRST_PERSON_FOV[fov_slot(kind)].load(Ordering::Relaxed);
+    (degrees != 0).then_some(f32::from(degrees))
+}
+
 fn display_choice(target: Target, text: &str) -> String {
+    if matches!(target, Target::FirstPersonFov(_)) {
+        return format!("{text}°");
+    }
     if target == Target::Language {
         return larp_core::i18n::language_name(text).unwrap_or(text).to_owned();
     }
@@ -420,6 +453,7 @@ fn ours_status(target: Target) -> String {
         Target::Language
         | Target::FirstPerson
         | Target::FirstPersonAim
+        | Target::FirstPersonFov(_)
         | Target::Field { .. }
         | Target::OutputSize { .. } => String::new(),
     }
@@ -995,6 +1029,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::NvapiCvv
             | Target::FirstPerson
             | Target::FirstPersonAim
+            | Target::FirstPersonFov(_)
             | Target::Language => None,
         }
     }
@@ -1042,6 +1077,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::NvapiCvv
             | Target::FirstPerson
             | Target::FirstPersonAim
+            | Target::FirstPersonFov(_)
             | Target::Language => {}
         }
     }

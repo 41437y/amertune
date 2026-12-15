@@ -22,7 +22,7 @@ Ported or adapted from `larpcity/larp`:
 
 ## Community Forks
 
-- **[skuza-oss/vodka](https://github.com/skuza-oss/vodka)** (GNU GPL v3.0): Zero-GS `TOPO(19)` host expansion and vertex shaders, deferred thin command-list recording & COM pinning, waterfall eliminator ideas, DLSS-G `eWarnOutOfVRAM` handling, shader replacements, and launcher UX inspiration.
+- **[skuza-oss/vodka](https://github.com/skuza-oss/vodka)** (GNU GPL v3.0): Zero-GS `TOPO(19)` host expansion and vertex shaders, deferred thin command-list recording & COM pinning, waterfall eliminator ideas, DLSS-G `eWarnOutOfVRAM` handling, shader replacements, launcher UX inspiration, and the first-person field of view at the camera handoff (`apps/larp/src/first_person_fov.rs`, VODKA ad61e45; amertune adds the ironsight and vehicle fields of view).
 - **[flirsys/larp-fox](https://github.com/flirsys/larp-fox)** (GNU GPL v3.0): Hand-written shader replacements (`0184869d`, `3084ebdc`, `41a3abc0`).
 
 ## Legacy GPU Support (GTX 16xx / GTX 10xx)

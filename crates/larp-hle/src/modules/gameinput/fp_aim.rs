@@ -135,6 +135,8 @@ extern "C" fn state_event(this: usize, event: usize) {
         tracing::debug!("first-person aim: the aim's precise state learnt");
     }
     let precise = PRECISE.load(Ordering::Relaxed);
+    // For the ironsight field of view: whether the aim is precise now.
+    crate::firstperson::set_aim_precise(precise != 0 && to == precise);
     // An aim ends: its mode, for Remember.
     if to == idle && precise != 0 {
         if from == precise {

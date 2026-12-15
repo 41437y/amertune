@@ -22,6 +22,17 @@ pub enum Kind {
     F32,
 }
 
+/// Which first-person field of view a [`Target::FirstPersonFov`] sets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FovKind {
+    /// On foot, the base view (aims that are not precise included).
+    General,
+    /// In precise (ironsight) aim.
+    Ironsight,
+    /// In a vehicle.
+    Vehicle,
+}
+
 /// What an option sets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
@@ -62,6 +73,9 @@ pub enum Target {
     /// aim), 1 Ironsight (precise aim), 2 Remember (the mode the last aim
     /// ended in).
     FirstPersonAim,
+    /// A first-person horizontal field of view in whole degrees at 16:9
+    /// (`apps/larp` `first_person_fov`); none leaves the title's camera alone.
+    FirstPersonFov(FovKind),
     /// Display language for the layer's menu, overlay and advisor
     /// (`larp_core::i18n`): index into `LANGUAGE_TAGS`, or `None` for auto.
     Language,
@@ -92,6 +106,7 @@ impl Target {
             Target::Language => Some("auto"),
             Target::FirstPerson => Some("off"),
             Target::FirstPersonAim => Some("Classic"),
+            Target::FirstPersonFov(_) => Some("the game's"),
         }
     }
 
@@ -113,6 +128,7 @@ impl Target {
             | Target::NvapiCvv
             | Target::FirstPerson
             | Target::FirstPersonAim
+            | Target::FirstPersonFov(_)
             | Target::Language => false,
         }
     }
@@ -193,6 +209,13 @@ pub struct Setting {
 
 const fn c(text: &'static str, value: f64) -> Choice {
     Choice { text, value }
+}
+
+/// Whole degrees, each its own number as text.
+macro_rules! degrees {
+    ($($angle:literal),+ $(,)?) => {
+        &[$(c(stringify!($angle), $angle as f64)),+]
+    };
 }
 
 const SWITCH: &[Choice] = &[c("off", 0.0), c("on", 1.0)];
@@ -476,6 +499,53 @@ pub const SETTINGS: &[Setting] = &[
         choices: &[c("Classic", 0.0), c("Ironsight", 1.0), c("Remember", 2.0)],
         when: When::Now,
         env: Some("LARP_FIRST_PERSON_AIM"),
+    },
+    Setting {
+        key: "first_person_fov",
+        page: Page::Picture,
+        label: "General FOV",
+        about: "First-person view, on foot: base horizontal field of view at 16:9; default leaves the game's. Zoom still works. Game build 1.0.2.1 only. After VODKA.",
+        target: Target::FirstPersonFov(FovKind::General),
+        choices: degrees![
+            70, 71, 72, 73, 74, 75, 76, 77, 78, 79,
+            80, 81, 82, 83, 84, 85, 86, 87, 88, 89,
+            90, 91, 92, 93, 94, 95, 96, 97, 98, 99,
+            100, 101, 102, 103, 104, 105, 106, 107, 108, 109,
+            110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120,
+        ],
+        when: When::Now,
+        env: Some("LARP_FIRST_PERSON_FOV"),
+    },
+    Setting {
+        key: "first_person_fov_ironsight",
+        page: Page::Picture,
+        label: "Ironsight FOV",
+        about: "First-person view, in precise aim: the field of view the aim zooms from, horizontal at 16:9 (lower zooms in more); default follows the general FOV. The game's own zoom is kept on top. Game build 1.0.2.1 only.",
+        target: Target::FirstPersonFov(FovKind::Ironsight),
+        choices: degrees![
+            40, 42, 44, 46, 48, 50, 52, 54, 56, 58,
+            60, 62, 64, 66, 68, 70, 72, 74, 76, 78,
+            80, 82, 84, 86, 88, 90, 92, 94, 96, 98,
+            100, 102, 104, 106, 108, 110, 112, 114, 116, 118, 120,
+        ],
+        when: When::Now,
+        env: Some("LARP_FIRST_PERSON_FOV_IRONSIGHT"),
+    },
+    Setting {
+        key: "first_person_fov_vehicle",
+        page: Page::Picture,
+        label: "Vehicle FOV",
+        about: "First-person view, in a vehicle: base horizontal field of view at 16:9; default follows the general FOV. Game build 1.0.2.1 only.",
+        target: Target::FirstPersonFov(FovKind::Vehicle),
+        choices: degrees![
+            70, 71, 72, 73, 74, 75, 76, 77, 78, 79,
+            80, 81, 82, 83, 84, 85, 86, 87, 88, 89,
+            90, 91, 92, 93, 94, 95, 96, 97, 98, 99,
+            100, 101, 102, 103, 104, 105, 106, 107, 108, 109,
+            110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120,
+        ],
+        when: When::Now,
+        env: Some("LARP_FIRST_PERSON_FOV_VEHICLE"),
     },
     Setting {
         key: "scaling_mode",

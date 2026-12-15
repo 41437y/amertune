@@ -45,6 +45,26 @@ pub fn set_aim(mode: u8) {
     AIM.store(mode.min(AIM_REMEMBER), Ordering::Release);
 }
 
+/// The aim is in its precise state now (`gameinput::fp_aim` follows the
+/// title's aim state changes), and when that last changed (ms since start).
+static PRECISE_NOW: AtomicBool = AtomicBool::new(false);
+static PRECISE_CHANGED_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static START: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
+
+/// Notes whether the aim is precise now (`gameinput::fp_aim`).
+pub fn set_aim_precise(precise: bool) {
+    if PRECISE_NOW.swap(precise, Ordering::AcqRel) != precise {
+        PRECISE_CHANGED_MS.store(START.elapsed().as_millis() as u64, Ordering::Release);
+    }
+}
+
+/// Whether the aim is precise now, and how long since it last switched.
+pub fn aim_precise() -> (bool, std::time::Duration) {
+    let now = START.elapsed().as_millis() as u64;
+    let since = now.saturating_sub(PRECISE_CHANGED_MS.load(Ordering::Acquire));
+    (PRECISE_NOW.load(Ordering::Acquire), std::time::Duration::from_millis(since))
+}
+
 /// How an aim starts while the view is on.
 pub fn aim() -> u8 {
     AIM.load(Ordering::Acquire)
