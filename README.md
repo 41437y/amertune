@@ -13,16 +13,16 @@
 </div>
 
 <p align="center">
-  <img src="assets/launcher-dark.png" alt="AMER Launcher" width="840" />
+  <img src="assets/launcher-dark.png?v=5.2.6" alt="AMER Launcher" width="840" />
 </p>
 
 <details>
 <summary>More screenshots (Settings &amp; Light Theme)</summary>
 <br/>
 <p align="center">
-  <img src="assets/launcher-settings.png" alt="AMER Settings" width="820" />
+  <img src="assets/launcher-settings.png?v=5.2.6" alt="AMER Settings" width="820" />
   <br/><br/>
-  <img src="assets/launcher-light.png" alt="AMER Light Theme" width="820" />
+  <img src="assets/launcher-light.png?v=5.2.6" alt="AMER Light Theme" width="820" />
 </p>
 </details>
 
