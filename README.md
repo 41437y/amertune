@@ -1,7 +1,7 @@
 <div align="center">
   <img src="assets/amer-icon.png" alt="AMER" width="76" height="76" />
   <h1>AMER</h1>
-  <p>Custom D3D12 fork of <a href="https://github.com/larpcity/larp">larpcity/larp</a> and native Windows launcher by Moriz Brasco.<br/>Tuned for 6 GB VRAM GPUs, faster on 8 GB+ too.</p>
+  <p>Custom D3D12 fork of <a href="https://github.com/larpcity/larp">larpcity/larp</a> and native Windows launcher by Moriz Brasco.<br/>Latest release: <a href="https://github.com/MorizBrasco/amer/releases/tag/v5.2.6"><strong>AMER v5.2.6</strong></a> ? tuned for 6 GB VRAM GPUs, faster on 8 GB+ too.</p>
   <p>
     <a href="#english">English</a> &nbsp;|&nbsp;
     <a href="#bahasa-indonesia">Bahasa Indonesia</a> &nbsp;|&nbsp;
@@ -42,14 +42,14 @@
 
 NVIDIA note: driver **616.92** is the most stable version tested so far (**621.x** currently has known DXGI crash and Frame Generation issues).
 
-### GPU Modes (new in v5.2.5)
+### GPU Modes & Ray Tracing Toggle (updated in v5.2.6)
 
 The **GPU Mode** dropdown on the **Play** page (default **Auto**, detected from your GPU) picks the runtime:
 
 | Mode | For | What it runs | Status |
 | :--- | :--- | :--- | :--- |
 | `Standard (RTX / RX 6000+)` | RTX 20/30/40/50, RX 6000+ | `bin\larp.exe`, full ray tracing + mesh shaders | Tested on RTX 4050 |
-| `No-RT (GTX 16xx)` | GTX 1650 / 1660 family (mesh shaders, no RT) | `bin\legacy\larp-legacy.exe`, ray queries miss cleanly + ambient-light stand-in (darker indirect lighting than RT) | Boots and runs on RTX 4050 with `LARP_RT_MISS=1` forced; **not yet tested on a real GTX 16xx** |
+| `No-RT (GTX 16xx)` | GTX 1650 / 1660 family (or RTX cards with RT OFF) | `bin\legacy\larp-legacy.exe`, ray queries miss cleanly + tuned ambient/specular stand-in (higher FPS, lighter lighting) | Verified in-game on RTX 4050 (`avg 38.7 FPS` native; `136?144.5 FPS` XeSS FG 5x); community GTX 16xx reports welcome |
 | `Legacy (GTX 10xx)` | GTX 9xx/10xx, Pascal/Maxwell/Volta | Same as No-RT plus the `meshemu` mesh-shader proxy (`d3d12.dll`) | **Untested on real hardware**; slow (mesh draws emulated), needs community reports |
 
 Each mode keeps its own shader/pipeline cache (`cache\` vs `cache\legacy\`), so switching modes never invalidates the other. Standard-mode players are unaffected by the legacy files. AMD RX 5000 and older are unverified. Report results in Issues.
@@ -73,10 +73,10 @@ Recommended on 12-16 GB RAM PCs before compiling shaders or playing, to prevent 
    Get-FileHash -Algorithm SHA256 .\AMER-*-Win64.zip
    ```
 2. Extract to an SSD folder (e.g. `D:\AMER`).
-3. **DLSS / FSR:** NVIDIA DLSS and AMD FSR DLLs are not bundled in the ZIP. You can copy `bin\dlss\` and `bin\fsr\` from an existing install (for VODKA, copy its root `dlss\` and `fsr\` folders into `bin\`), or download official SHA-256 verified DLLs directly inside **`AmerLauncher.exe`** (**Play** prompt or **Setup -> Upscaler DLLs**).
+3. **DLSS / FSR / XeSS:** NVIDIA DLSS, AMD FSR, and Intel XeSS/XeLL DLLs are not bundled in the ZIP. You can copy `bin\dlss\`, `bin\fsr\`, and `bin\xess\` from an existing install, or download official SHA-256 verified DLLs directly inside **`AmerLauncher.exe`** (**Play** prompt or **Setup -> Upscaler DLLs**).
 
 ### 3. First Launch
-1. Run **`AmerLauncher.exe`** (~205 KB, `.NET 4.8` native, ~24 MB RAM, 0 MB VRAM).
+1. Run **`AmerLauncher.exe`** (~236 KB, `.NET 4.8` native, ~24 MB RAM, 0 MB VRAM).
    Because it is unsigned, Windows SmartScreen may ask first. Click **More info -> Run anyway**, or compile it yourself from `launcher/`.
 2. Click **Select Game Folder** (or open **Setup -> Fix Recommended**) and choose the folder containing `game_scarlett_master.exe`.
 3. Adjust your options on the **Play** tuning grid (everything auto-saves).
@@ -89,7 +89,7 @@ Recommended on 12-16 GB RAM PCs before compiling shaders or playing, to prevent 
 | Resolution | Native (1920x1080) | Native (1080p / 1440p) |
 | Frame Rate Cap | `30`, `60`, or `Uncap` | `60` or `Uncap` |
 | Upscaler & Scale | `dlss` / `fsr` at `0.50` (auto with 6 GB opt) | `dlss` / `fsr` at `0.58` - `0.667` |
-| Frame Generation | `off` (Native) or `2x` `dlss` (+224 MB VRAM) | `off` or `2x` `dlss` |
+| Frame Generation | `off` (Native), `2x` `xess` (smoothest on 6 GB), or `2x` `dlss` | `off`, `2x` `dlss`/`xess`, or `3x?6x` MFG |
 | NVIDIA Reflex (`Settings`) | `Auto` (ON with FG, OFF in Native) | `Auto` |
 | Texture Detail | `full` | `full` |
 | 6 GB VRAM Optimization | **ON** (auto on <= 6 GB) | **OFF** |
@@ -131,14 +131,14 @@ Recommended on 12-16 GB RAM PCs before compiling shaders or playing, to prevent 
 
 Catatan NVIDIA: driver **616.92** paling stabil sejauh ini (**621.x** masih sering kena crash DXGI dan masalah Frame Generation).
 
-### Mode GPU (baru di v5.2.5)
+### Mode GPU & Toggle Ray Tracing (diperbarui di v5.2.6)
 
 Dropdown **GPU Mode** di halaman **Play** (default **Auto**, dideteksi dari GPU kamu):
 
 | Mode | Untuk | Menjalankan | Status |
 | :--- | :--- | :--- | :--- |
 | `Standard (RTX / RX 6000+)` | RTX 20/30/40/50, RX 6000+ | `bin\larp.exe`, ray tracing penuh | Teruji di RTX 4050 |
-| `No-RT (GTX 16xx)` | GTX 1650 / 1660 | `bin\legacy\larp-legacy.exe`, RT dimatikan + ambient pengganti (cahaya tidak langsung lebih gelap) | Jalan di RTX 4050 dengan `LARP_RT_MISS=1` dipaksa; **belum dites di GTX 16xx asli** |
+| `No-RT (GTX 16xx)` | GTX 1650 / 1660 (atau RTX dengan RT OFF) | `bin\legacy\larp-legacy.exe`, RT dimatikan + ambient/specular stand-in bebas flicker (FPS lebih tinggi) | Teruji in-game di RTX 4050 (`avg 38.7 FPS` native; `136?144.5 FPS` XeSS FG 5x); butuh laporan GTX 16xx asli |
 | `Legacy (GTX 10xx)` | GTX 9xx/10xx | Sama dengan No-RT + proxy `meshemu` (`d3d12.dll`) | **Belum dites di hardware asli**, lambat, butuh laporan komunitas |
 
 Cache tiap mode terpisah (`cache\` vs `cache\legacy\`), jadi pindah mode tidak merusak cache mode lain. Pemakai Standard tidak terpengaruh file legacy.
@@ -162,10 +162,10 @@ Sangat disarankan untuk PC/laptop RAM 16 GB sebelum compile shader atau main, su
    Get-FileHash -Algorithm SHA256 .\AMER-*-Win64.zip
    ```
 2. Ekstrak ke folder di SSD (misal `D:\AMER`).
-3. **DLSS / FSR:** DLL resmi NVIDIA DLSS dan AMD FSR tidak ikut dibundel di ZIP. Kamu bisa menyalin folder `bin\dlss\` dan `bin\fsr\` dari instalasi Larp lama (kalau dari VODKA, salin folder `dlss\` dan `fsr\` ke dalam `bin\`), atau download langsung yang versi resmi terverifikasi SHA-256 lewat tombol di **`AmerLauncher.exe`** (tombol di **Play** atau **Setup -> Upscaler DLLs**).
+3. **DLSS / FSR / XeSS:** DLL resmi NVIDIA DLSS, AMD FSR, dan Intel XeSS/XeLL tidak ikut dibundel di ZIP. Kamu bisa menyalin folder `bin\dlss\`, `bin\fsr\`, dan `bin\xess\` dari instalasi lama, atau download langsung versi resmi terverifikasi SHA-256 lewat tombol di **`AmerLauncher.exe`** (tombol di **Play** atau **Setup -> Upscaler DLLs**).
 
 ### 3. Jalankan Pertama Kali
-1. Buka **`AmerLauncher.exe`** (~205 KB, native `.NET 4.8`, ~24 MB RAM, 0 MB VRAM).
+1. Buka **`AmerLauncher.exe`** (~236 KB, native `.NET 4.8`, ~24 MB RAM, 0 MB VRAM).
    Kalau Windows SmartScreen muncul karena file belum di-sign, klik **More info -> Run anyway**, atau compile sendiri dari `launcher/`.
 2. Klik **Select Game Folder** (atau buka **Setup -> Fix Recommended**), lalu pilih folder yang berisi `game_scarlett_master.exe`.
 3. Atur konfigurasi di grid **Play** (semua langsung tersimpan otomatis).
@@ -178,7 +178,7 @@ Sangat disarankan untuk PC/laptop RAM 16 GB sebelum compile shader atau main, su
 | Resolution | Resolusi asli (1920x1080) | Resolusi asli (1080p / 1440p) |
 | Frame Rate Cap | `30`, `60`, atau `Uncap` | `60` atau `Uncap` |
 | Upscaler & Scale | `dlss` / `fsr` di `0.50` (otomatis dengan opt 6 GB) | `dlss` / `fsr` di `0.58` - `0.667` |
-| Frame Generation | `off` (Native) atau `2x` `dlss` (+224 MB VRAM) | `off` atau `2x` `dlss` |
+| Frame Generation | `off` (Native), `2x` `xess` (paling mulus di 6 GB), atau `2x` `dlss` | `off`, `2x` `dlss`/`xess`, atau `3x?6x` MFG |
 | NVIDIA Reflex (`Settings`) | `Auto` (ON saat FG, OFF saat Native) | `Auto` |
 | Texture Detail | `full` | `full` |
 | 6 GB VRAM Optimization | **ON** (otomatis di <= 6 GB) | **OFF** |
@@ -207,7 +207,7 @@ Sangat disarankan untuk PC/laptop RAM 16 GB sebelum compile shader atau main, su
 
 ## Benchmark
 
-Measured on **RTX 4050 Laptop 6 GB** (`5,152 MB` Windows WDDM budget) + **i7-13620H** + **16 GB DDR4-3200**, **v5.2.1 - v5.2.3**, `1920x1080`, `DLSS Preset M`, `texture_detail = full`, `series-s`, `6 GB VRAM Optimization = ON`:
+Measured on **RTX 4050 Laptop 6 GB** (`5,152 MB` Windows WDDM budget) + **i7-13620H** + **16 GB DDR4-3200**, **v5.2.3 ? v5.2.6**, `1920x1080`, `DLSS Preset M`, `texture_detail = full`, `series-s`, `6 GB VRAM Optimization = ON`:
 
 | Mode | Scene Density (Draw Calls) | FPS | Notes |
 | :--- | :--- | :--- | :--- |
@@ -217,6 +217,8 @@ Measured on **RTX 4050 Laptop 6 GB** (`5,152 MB` Windows WDDM budget) + **i7-136
 | Native (`0.50`, FG OFF, Reflex `Auto` -> `off`) | 5,000 - 7,000 draws | `28.4 - 30.4 FPS` | Dense city (`~5,978` draws, peak `30.9`) |
 | DLSS FG `2x` (`v5.2.3`, `0.50`, Reflex `on`) | 3,500 - 5,000 draws | `~64.4 FPS` displayed | `32.2 FPS` base (`j95 = 5.27 ms`, `~4,868` draws) |
 | DLSS FG `2x` (`v5.2.3`, `0.50`, Reflex `on`) | 5,000 - 7,000 draws | `~61.7 FPS` displayed | `30.8 FPS` base (`j95 = 7.11 ms`, `~5,265` draws) |
+| No-RT Native (`v5.2.6`, `larp-legacy.exe`, `0.50`) | ~5,536 draws | `38.7 FPS` avg | Range `33.8 - 43.4 FPS`, GPU 93%, flicker-free |
+| No-RT + XeSS FG `5x` (`v5.2.6`, `larp-legacy.exe`, XeLL) | 4,600 - 5,850 draws | `136.0 - 144.5 FPS` displayed | `27.2 - 29.2 FPS` base (`0-1 without inputs`/5s, `0` errors) |
 
 - **VRAM 3D Peak (`v5.2.3`):** `4,509 / 5,152 MB` in Native (`643 MB` headroom) and `4,623 / 5,152 MB` with DLSS FG `2x` (`529 MB` headroom, `0` stream refusals, `0` PSO mid-play stalls, `0` errors)
 - **Full Ray Tracing active:** RTGI, RT Reflections, and RT Shadows run by default on all RTX/RX cards; 8 GB+ and desktop GPUs achieve higher base FPS and render scales.
