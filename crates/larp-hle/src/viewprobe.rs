@@ -112,9 +112,31 @@ struct Cand {
 
 const NONE: u8 = 0xff;
 
+/// The view button's setting, candidates of the first séance (image RVAs):
+/// 0 camera / 1 map, 0 / 1, 1 / 0.
+const SETTING: [usize; 3] = [0x9412ac6, 0x9414be3, 0x941b14e];
+
+fn watch_setting(last: &mut [u8; 3]) {
+    let base = crate::vehicle::base();
+    if base == 0 {
+        return;
+    }
+    let mut now = [NONE; 3];
+    for (i, rva) in SETTING.iter().enumerate() {
+        let mut b = [0u8; 1];
+        if read_into(base + rva, &mut b) {
+            now[i] = b[0];
+        }
+    }
+    if now != *last {
+        tracing::info!(values = ?now, "view probe: the view button's setting (candidates)");
+        *last = now;
+    }
+}
+
 fn name(at: usize) -> String {
     let base = crate::vehicle::base();
-    if base != 0 && at >= base && at < HEAP_FROM.min(base + (1 << 30)) {
+    if base != 0 && at >= base && at < base + (1 << 30) {
         format!("img+{:#x}", at - base)
     } else {
         format!("{at:#x}")
@@ -125,8 +147,10 @@ fn run() {
     let mut first: Option<(usize, Vec<(usize, Vec<u8>)>)> = None;
     let mut cands: Option<Vec<Cand>> = None;
     let mut down = [false; 5];
+    let mut setting = [0xfe; 3];
     loop {
         std::thread::sleep(Duration::from_millis(25));
+        watch_setting(&mut setting);
         let del = key_down(DELETE);
         if del && !down[4] {
             first = None;
