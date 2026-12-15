@@ -30,7 +30,7 @@ Ported or adapted from `larpcity/larp`:
 The `bin\legacy\` binary (`larp-legacy.exe`) is built from `larpcity/larp` plus work ported from these community projects (all GPL-3.0):
 
 - **[CheatoOfficial/pascalvodka](https://github.com/CheatoOfficial/pascalvodka)**: `LARP_RT_MISS` (substituted ray queries miss cleanly), `.miss.dxil` shader variants, the ambient-light stand-in (`ambient.rs`, credit to `beloooo`, `avatarmanz` and contributors named in its header), `meshemu.rs`, soft-shoulder exposure curve, and the no-RT skip list.
-- **[cicicitroen/pascal-gtx10](https://github.com/cicicitroen/pascal-gtx10)**: Pascal pack, `d3d12.dll` mesh-shader proxy build and settings.
+- **[cicicitroen/pascal-gtx10](https://github.com/cicicitroen/pascal-gtx10)** & **[DanShag/deVIant](https://github.com/DanShag/deVIant)**: Pascal pack, `d3d12.dll` mesh-shader proxy build/settings, and RT OFF daytime phone screen emissive shader fix (`909d7b7af414d9e0`, commit `e55e9739`, GPL-3.0-or-later).
 - **[paulotoddy234-coder/larp-pascal-gtx1050ti](https://github.com/paulotoddy234-coder/larp-pascal-gtx1050ti)** and **[cgz12345/larp-nomesh-patch](https://github.com/cgz12345/larp-nomesh-patch)**: GTX 10-series / no-mesh-shader research and reference configurations.
 - **meshemu** (`bin\legacy\meshemu\`): mesh-shader emulation `d3d12.dll` by **JamieTheAnything** (FF7 Rebirth mesh-shaderless patch) and **JimmyMcThiccus**, GPL-3.0. Includes Microsoft DirectX Shader Compiler (`dxcompiler.dll`, LLVM/MIT/MS licenses in `meshemu\tools\dxc-licenses\`). Source and licenses are shipped beside the binaries.
 - **Darp**: secondary LOD-bias research (`LARP_SECONDARY_BIAS`) used in the standard binary.
@@ -39,6 +39,7 @@ The `bin\legacy\` binary (`larp-legacy.exe`) is built from `larpcity/larp` plus 
 
 - **SDL3** (`SDL3.dll`) - zlib License (https://libsdl.org/)
 - **DirectX 12 Agility SDK** (`D3D12Core.dll`) - Microsoft Corporation
-- **NVIDIA DLSS / AMD FSR** - Proprietary libraries owned by NVIDIA / AMD; not redistributed in AMER release archives.
+- **NVIDIA DLSS / AMD FSR / Intel XeSS** - Proprietary/vendor libraries owned by NVIDIA / AMD / Intel; downloaded on demand by the launcher with SHA-256 verification and not redistributed in AMER release archives.
+- **[dashdogy/MFG-Unlocker](https://github.com/dashdogy/MFG-Unlocker)** (MIT License) - Optional Universal MFG Unlocker (`winmm.dll`) for RTX 30/20 DLSS Multi-Frame Generation; downloaded on demand by the launcher with SHA-256 verification and not redistributed in AMER release archives.
 
 If any attribution was missed, open an issue on [MorizBrasco/amer](https://github.com/MorizBrasco/amer) and it will be added right away.

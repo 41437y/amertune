@@ -1383,7 +1383,7 @@ namespace AmerLauncher
     // ========================================================================
     class LauncherForm : Form
     {
-        private const string AppVersion = "5.2.6";
+        private const string AppVersion = "5.2.7";
         private readonly string _larpRoot, _configPath;
         private readonly NativeApi.GpuInfo _gpu;
         private readonly Size _nativeRes;
@@ -1449,6 +1449,8 @@ namespace AmerLauncher
         // PC Setup Page
         private Label _lblSetupSummary, _lblGpuPrefVal, _lblSavesVal, _lblCacheVal;
         private AccentButton _btnFixAllSetup;
+        private Label _lblMfgVal;
+        private AccentButton _btnDlMfg;
 
         // Settings Sub-tabs (4 clean tabs: Display & Upscaling, Graphics, Controls, Engine INI)
         private AccentButton _subBtnGfx, _subBtnUp, _subBtnCtrl, _subBtnAdv;
@@ -1852,6 +1854,13 @@ namespace AmerLauncher
             _btnDlXess.Click += (s, e) => StartRuntimeDownload(false, false, false, true);
             rtBox.Controls.AddRange(new Control[] { _lblUpscalerRuntimeState, _btnDlDlss, _btnDlFsr, _btnDlXess });
 
+            Panel mfgBox = new Panel { Size = Z(290, 30), BackColor = Color.Transparent };
+            _lblMfgVal = new Label { Text = "Checking...", Location = P(0, 6), Size = Z(134, 20), AutoEllipsis = true, TextAlign = ContentAlignment.MiddleRight, Font = new Font("Segoe UI", 8.2f) };
+            _mutedLabels.Add(_lblMfgVal);
+            _btnDlMfg = new AccentButton("Download MFG") { Location = P(142, 0), Size = Z(148, 30) };
+            _btnDlMfg.Click += (s, e) => StartRuntimeDownload(!HasDlssCore(), !HasDlssFg() || !HasStreamline(), false, false, true);
+            mfgBox.Controls.AddRange(new Control[] { _lblMfgVal, _btnDlMfg });
+
             Panel gpuBox = new Panel { Size = Z(290, 30), BackColor = Color.Transparent };
             _lblGpuPrefVal = new Label { Text = "Checking...", Location = P(0, 6), Size = Z(134, 20), AutoEllipsis = true, TextAlign = ContentAlignment.MiddleRight, Font = new Font("Segoe UI", 8.2f) };
             _mutedLabels.Add(_lblGpuPrefVal);
@@ -1903,6 +1912,7 @@ namespace AmerLauncher
 
             AddRow(flp, "Game Directory", "Folder containing game_scarlett_master.exe.", folderBox);
             AddRow(flp, "Upscaler DLLs", "SHA-256 verified DLSS, FSR & XeSS DLLs in bin\\.", rtBox);
+            if (_gpu.IsNvidia && NeedsExternalMfg()) AddRow(flp, "MFG Unlocker (RTX 30/20)", "SHA-256 verified Universal MFG Unlocker (bin\\mfg\\winmm.dll).", mfgBox);
             AddRow(flp, "Windows GPU Preference", "Force discrete GPU (High Performance) for larp.exe.", gpuBox);
             if (_gpu.IsNvidia) AddRow(flp, "NVIDIA Shader Heap", "Raise driver shader heap (1024+ MiB) to prevent 0x887A0005 crashes.", nvHeapBox);
             AddRow(flp, "Windows Pagefile", "Virtual memory commit limit (>= 28 GB total recommended on <= 16 GB RAM).", pagefileBox);
@@ -2377,6 +2387,13 @@ namespace AmerLauncher
         private void NotifyMissingFgDlls()
         {
             string fb = EffectiveFgBackend();
+            if (fb == "dlss-mfg" && NeedsExternalMfg() && (!HasExternalMfgDll() || !HasDlssFg() || !HasStreamline()))
+            {
+                MessageBox.Show(
+                    "DLSS MFG on RTX 30/20 needs bin\\mfg\\winmm.dll + Streamline DLLs.\nUse the \"Download MFG Unlocker\" button on the Play page (1-click auto-install), or pick mvfg / fsr / xess.\n\n---\nDLSS MFG di RTX 30/20 butuh bin\\mfg\\winmm.dll + DLL Streamline. Tekan \"Download MFG Unlocker\" di halaman Play (otomatis 1 klik), atau pilih mvfg / fsr / xess.",
+                    "AMER ? Frame Generation", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
             if ((fb == "dlss" || fb == "dlss-mfg") && !HasDlssFg())
             {
                 MessageBox.Show(string.Format(
@@ -2577,7 +2594,13 @@ namespace AmerLauncher
             if (_cfg.FrameGen == "off") return "Off (Native FPS).";
             string b = EffectiveFgBackend();
             if (b == "dlss-mfg")
-                return string.Format("Active: DLSS FG {0} + built-in MFG Unlocker.", _cfg.FrameGen);
+            {
+                if (!NeedsExternalMfg())
+                    return string.Format("Active: DLSS FG {0} + built-in MFG Unlocker.", _cfg.FrameGen);
+                return HasExternalMfgDll()
+                    ? string.Format("Active: DLSS FG {0} + Universal MFG Unlocker (winmm.dll).", _cfg.FrameGen)
+                    : string.Format("DLSS FG {0} (RTX 30/20) \u2014 click Download MFG Unlocker.", _cfg.FrameGen);
+            }
             if (b == "xess")
                 return IsMultiFg(_cfg.FrameGen)
                     ? string.Format("Active: XeSS FG {0} + built-in XeSS MFG Unlocker (XeLL).", _cfg.FrameGen)
@@ -2684,6 +2707,14 @@ namespace AmerLauncher
             return File.Exists(Path.Combine(_larpRoot, @"bin\xess\libxess_fg.dll"))
                 && File.Exists(Path.Combine(_larpRoot, @"bin\xess\libxell.dll"));
         }
+        private bool HasExternalMfgDll()
+        {
+            return File.Exists(Path.Combine(_larpRoot, @"bin\mfg\winmm.dll"))
+                || File.Exists(Path.Combine(_larpRoot, @"bin\mfg\MFGUnlocker.dll"))
+                || File.Exists(Path.Combine(_larpRoot, @"mfg\winmm.dll"))
+                || File.Exists(Path.Combine(_larpRoot, @"bin\winmm.dll"));
+        }
+        private bool NeedsExternalMfg() { return !_gpu.IsNvidiaAdaOrNewer; }
 
         private string EffectiveFgBackend()
         {
@@ -2747,10 +2778,12 @@ namespace AmerLauncher
             bool hasFsr = HasFsr();
             bool hasXess = HasXessCore();
             bool hasXessFg = HasXessFg();
+            bool hasMfg = HasExternalMfgDll();
             bool hasGpuPref = hasExe && HasHighPerfGpuPref(larpExe);
 
             if (_lblGameDirVal != null) _lblGameDirVal.Text = hasGame ? _gameDir : "Not set";
             if (_lblGpuPrefVal != null) _lblGpuPrefVal.Text = hasGpuPref ? "High-Perf (OK)" : "Default (Not set)";
+            if (_lblMfgVal != null) _lblMfgVal.Text = hasMfg ? "Installed (OK)" : "Not installed";
             if (_lblUpscalerRuntimeState != null)
             {
                 _lblUpscalerRuntimeState.Text = string.Format("DLSS {0} \u00B7 FSR {1} \u00B7 XeSS {2}",
@@ -2793,15 +2826,16 @@ namespace AmerLauncher
             string fgBack = EffectiveFgBackend();
             bool needDlss = string.Equals(_cfg.Upscaler, "dlss", StringComparison.OrdinalIgnoreCase) && !hasDlss;
             bool needFsr = (string.Equals(_cfg.Upscaler, "fsr", StringComparison.OrdinalIgnoreCase) || fgBack == "fsr") && !hasFsr;
-            bool needFgDll = (fgBack == "dlss" || fgBack == "dlss-mfg") && !hasDlssFg; // mvfg = the layer's own FG (mvfg.rs): no vendor runtime
+            bool needMfg = fgBack == "dlss-mfg" && NeedsExternalMfg() && !hasMfg;
+            bool needFgDll = (fgBack == "dlss" || fgBack == "dlss-mfg") && (!hasDlssFg || (fgBack == "dlss-mfg" && NeedsExternalMfg() && !hasStreamline)); // mvfg = the layer's own FG (mvfg.rs): no vendor runtime
             bool needXess = string.Equals(_cfg.Upscaler, "xess", StringComparison.OrdinalIgnoreCase) && !hasXess;
             bool needXessFg = string.Equals(fgBack, "xess", StringComparison.OrdinalIgnoreCase) && !hasXessFg;
             bool needNvHeap = _gpu.IsNvidia && _nvShaderHeapMb.HasValue && _nvShaderHeapMb.Value < 1024;
 
             List<string> issueNames = new List<string>();
             if (!hasGame) issueNames.Add("Game Folder");
-            if (needDlss || needFsr || needFgDll || needXess || needXessFg)
-                issueNames.Add(needDlss ? "DLSS DLL" : (needFgDll ? "DLSS FG DLL" : (needFsr ? "FSR DLLs" : "XeSS DLLs")));
+            if (needDlss || needFsr || needFgDll || needXess || needXessFg || needMfg)
+                issueNames.Add(needDlss ? "DLSS DLL" : (needMfg ? "MFG Unlocker (winmm.dll)" : (needFgDll ? "DLSS FG DLL" : (needFsr ? "FSR DLLs" : "XeSS DLLs"))));
             if (!hasGpuPref) issueNames.Add("High-Perf GPU");
             if (needNvHeap) issueNames.Add("NVIDIA Shader Heap");
             if (pfMissing || pfLowCommit) issueNames.Add("Windows Pagefile");
@@ -2810,6 +2844,7 @@ namespace AmerLauncher
 
             SetSetupStatusTag(_lblGameDirVal, !hasGame);
             SetSetupStatusTag(_lblUpscalerRuntimeState, needDlss || needFsr || needFgDll || needXess || needXessFg);
+            SetSetupStatusTag(_lblMfgVal, needMfg ? (bool?)true : (hasMfg ? (bool?)false : null));
             SetSetupStatusTag(_lblGpuPrefVal, !hasGpuPref);
             SetSetupStatusTag(_lblNvHeapVal, _gpu.IsNvidia && _nvShaderHeapMb.HasValue ? (bool?)needNvHeap : null);
             SetSetupStatusTag(_lblPagefileVal, pfMissing || pfLowCommit);
@@ -2841,7 +2876,8 @@ namespace AmerLauncher
             else if (needDlss) { _missingAction = "dlss"; _btnMissingFix.Text = "Download DLSS"; }
             else if (string.Equals(_cfg.Upscaler, "fsr", StringComparison.OrdinalIgnoreCase) && !hasFsr) { _missingAction = "fsr"; _btnMissingFix.Text = "Download FSR"; }
             else if (needXess || needXessFg) { _missingAction = "xess"; _btnMissingFix.Text = "Download XeSS"; }
-            else if ((fgBack == "dlss" || fgBack == "dlss-mfg") && !hasDlssFg) { _missingAction = "dlss_fg"; _btnMissingFix.Text = "Download DLSS FG"; }
+            else if (needMfg) { _missingAction = "mfg_unlocker"; _btnMissingFix.Text = "Download MFG Unlocker"; }
+            else if (needFgDll) { _missingAction = "dlss_fg"; _btnMissingFix.Text = "Download DLSS FG"; }
             else if (fgBack == "fsr" && !hasFsr) { _missingAction = "fsr"; _btnMissingFix.Text = "Download FSR"; }
             else if (pfMissing) { _missingAction = "pagefile_missing"; _btnMissingFix.Text = "Fix Pagefile"; }
             else if (needNvHeap) { _missingAction = "nv_heap"; _btnMissingFix.Text = "Fix Shader Heap"; }
@@ -2858,6 +2894,7 @@ namespace AmerLauncher
             else if (_missingAction == "dlss") _lblHeroStatus.Text = "Missing bin\\dlss\\nvngx_dlss.dll \u2014 click Download DLSS.";
             else if (_missingAction == "fsr") _lblHeroStatus.Text = "Missing bin\\fsr\\ DLLs \u2014 click Download FSR.";
             else if (_missingAction == "xess") _lblHeroStatus.Text = "Missing bin\\xess\\ DLLs \u2014 click Download XeSS.";
+            else if (_missingAction == "mfg_unlocker") _lblHeroStatus.Text = "RTX 30/20 DLSS MFG needs bin\\mfg\\winmm.dll \u2014 click Download MFG Unlocker.";
             else if (_missingAction == "dlss_fg") _lblHeroStatus.Text = "Missing Frame Gen DLLs in bin\\ \u2014 click " + _btnMissingFix.Text + ".";
             else if (_missingAction == "pagefile_missing" || _missingAction == "pagefile_low") _lblHeroStatus.Text = pfHeroMsg;
             else if (_missingAction == "nv_heap") _lblHeroStatus.Text = "NVIDIA Shader Heap is 512 MiB (can cause 0x887A0005 crash) \u2014 click Fix Shader Heap.";
@@ -2880,14 +2917,15 @@ namespace AmerLauncher
             QueryPagefileStatus(out pfMissing, out pfLowCommit, out a, out b, out c, out d, out eMsg);
             if (pfMissing || pfLowCommit) ApplyPagefileFix();
             RefreshReadiness();
-            if (_missingAction == "dlss" || _missingAction == "dlss_fg" || _missingAction == "fsr" || _missingAction == "xess") HandleMissingFixClick();
+            if (_missingAction == "dlss" || _missingAction == "dlss_fg" || _missingAction == "mfg_unlocker" || _missingAction == "fsr" || _missingAction == "xess") HandleMissingFixClick();
         }
 
         private void HandleMissingFixClick()
         {
             if (_missingAction == "game") { BrowseGameFolder(); return; }
             if (_missingAction == "dlss") { PromptAndDownloadDlss(); return; }
-            if (_missingAction == "dlss_fg") { StartRuntimeDownload(!HasDlssCore(), true, false, false); return; }
+            if (_missingAction == "mfg_unlocker") { StartRuntimeDownload(!HasDlssCore(), !HasDlssFg() || !HasStreamline(), false, false, true); return; }
+            if (_missingAction == "dlss_fg") { StartRuntimeDownload(!HasDlssCore(), true, false, false, EffectiveFgBackend() == "dlss-mfg" && NeedsExternalMfg() && !HasExternalMfgDll()); return; }
             if (_missingAction == "fsr") { StartRuntimeDownload(false, false, true, false); return; }
             if (_missingAction == "xess") { StartRuntimeDownload(false, false, false, true); return; }
             if (_missingAction == "nv_heap") { ApplyNvShaderHeap(); return; }
@@ -2908,7 +2946,7 @@ namespace AmerLauncher
                 MessageBoxButtons.YesNoCancel,
                 MessageBoxIcon.Question);
             if (dr == DialogResult.Cancel) return;
-            StartRuntimeDownload(true, dr == DialogResult.Yes, false);
+            StartRuntimeDownload(true, dr == DialogResult.Yes, false, false, dr == DialogResult.Yes && NeedsExternalMfg() && !HasExternalMfgDll());
         }
 
         private void ApplyOptimize6GbToggle(bool enabled)
@@ -3195,10 +3233,30 @@ namespace AmerLauncher
                 if (_cfg.FrameGen != "2x" && (fgBack == "dlss" || fgBack == "dlss-mfg")) env["LARP_MFG_UNLOCKER"] = "1"; // mfg.rs only patches nvngx_dlssg
                 if (fgBack == "dlss-mfg")
                 {
-                    // DLSS FG over NGX with larp's built-in unlocker (log: "ngx_mfg_gate patched").
+                    // RTX 40/50: DLSS FG over NGX with larp's built-in unlocker (log: "ngx_mfg_gate patched").
+                    // RTX 30/20: Universal MFG Unlocker (bin\mfg\winmm.dll) via Streamline; sync Streamline DLLs into bin\dlss\ to prevent 0xBAD00004.
                     env["LARP_FRAME_GENERATOR"] = "dlss";
                     env["LARP_MFG_UNLOCKER"] = "1";
                     if (effReflex == "off") env["LARP_REFLEX"] = "on";
+                    if (NeedsExternalMfg() && HasExternalMfgDll())
+                    {
+                        string slSrcDir = Path.Combine(_larpRoot, @"bin\streamline");
+                        string dlssDir = Path.Combine(_larpRoot, @"bin\dlss");
+                        string[] slDlls = new[] { "sl.interposer.dll", "sl.common.dll", "sl.dlss_g.dll", "sl.reflex.dll", "sl.pcl.dll" };
+                        try
+                        {
+                            Directory.CreateDirectory(dlssDir);
+                            foreach (string dll in slDlls)
+                            {
+                                string srcDll = Path.Combine(slSrcDir, dll);
+                                string dstDll = Path.Combine(dlssDir, dll);
+                                if (File.Exists(srcDll) && !File.Exists(dstDll)) File.Copy(srcDll, dstDll, false);
+                            }
+                        }
+                        catch { }
+                        env["LARP_STREAMLINE_DIR"] = dlssDir;
+                        env["LARP_FG_BACKEND"] = "streamline";
+                    }
                 }
             }
             else { env["LARP_PRESENT_QUEUE"] = _gpu.IsNvidia ? "1" : "0"; }
@@ -4154,6 +4212,7 @@ namespace AmerLauncher
             if (_btnDlDlss != null) _btnDlDlss.Enabled = !active;
             if (_btnDlFsr != null) _btnDlFsr.Enabled = !active;
             if (_btnDlXess != null) _btnDlXess.Enabled = !active;
+            if (_btnDlMfg != null) _btnDlMfg.Enabled = !active;
             if (_btnFixAllSetup != null && active) _btnFixAllSetup.Enabled = false;
             if (_btnCheckUpdate != null) _btnCheckUpdate.Enabled = !active;
             if (_btnAdvCheckUpdate != null) _btnAdvCheckUpdate.Enabled = !active;
@@ -4372,7 +4431,7 @@ namespace AmerLauncher
             t.Start();
         }
 
-        private void StartRuntimeDownload(bool dlssCore, bool dlssFg, bool fsr, bool xess = false)
+        private void StartRuntimeDownload(bool dlssCore, bool dlssFg, bool fsr, bool xess = false, bool mfgUnlocker = false)
         {
             if (_downloadingRuntimes || (_activeProc != null && !_activeProc.HasExited)) return;
             SetDownloadUiState(true, "Preparing download...");
@@ -4397,7 +4456,7 @@ namespace AmerLauncher
                         }
                         catch { }
                     };
-                    installed = RuntimeDownloader.Install(_larpRoot, dlssCore, dlssFg, fsr, xess, report);
+                    installed = RuntimeDownloader.Install(_larpRoot, dlssCore, dlssFg, fsr, xess, mfgUnlocker, report);
                 }
                 catch (Exception ex) { err = ex.Message; }
 
@@ -4456,6 +4515,8 @@ namespace AmerLauncher
         private const string StreamlineZipSha = "32041E51DB0CAB709A271B72A352281B690C2ABBD669A827809401A5DD23956B";
         private const string XessUrl = "https://github.com/intel/xess/releases/download/v3.0.2/XeSS_SDK_3.0.2.zip";
         private const string XessZipSha = "88B8A373F30E33F3558A77A93E634F11B8132FC3047EA1A8EDEEAD32B8471990";
+        private const string MfgUnlockerUrl = "https://github.com/dashdogy/MFG-Unlocker/releases/download/v1.7.3/MFGUnlocker-v1.7.3.zip";
+        private const string MfgUnlockerZipSha = "004A22747FD00AA0EA906B5D9A6F2F7EF35578631B7F3849DA73CBA811CD1222";
 
         private static readonly FileItem[] DlssItems = new[]
         {
@@ -4490,7 +4551,12 @@ namespace AmerLauncher
             new ZipExtractItem("LICENSE.txt", @"bin\xess", "LICENSE.txt", "784BE42C39A4A4D03CF85D88E15E59D75828FCA773CE45B8DBFFFBD7EAF208DF")
         };
 
-        public static int Install(string larpRoot, bool dlssCore, bool dlssFg, bool fsr, bool xess, Action<int, string> report)
+        private static readonly ZipExtractItem[] MfgUnlockerItems = new[]
+        {
+            new ZipExtractItem("MFGUnlocker.dll", @"bin\mfg", "winmm.dll", "AE31D1D40AD47C017E7A61C94B40EE828475EBC544BF4A84711C70B7FA46DB7C")
+        };
+
+        public static int Install(string larpRoot, bool dlssCore, bool dlssFg, bool fsr, bool xess, bool mfgUnlocker, Action<int, string> report)
         {
             ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
             int updated = 0;
@@ -4526,7 +4592,17 @@ namespace AmerLauncher
                 }
             }
 
-            int totalSteps = pendingDirect.Count + (pendingZip.Count > 0 ? 1 : 0) + (pendingXess.Count > 0 ? 1 : 0);
+            List<ZipExtractItem> pendingMfg = new List<ZipExtractItem>();
+            if (mfgUnlocker)
+            {
+                foreach (ZipExtractItem item in MfgUnlockerItems)
+                {
+                    string dst = Path.Combine(larpRoot, Path.Combine(item.SubDir, item.FileName));
+                    if (!MatchesSha256(dst, item.Sha256)) pendingMfg.Add(item);
+                }
+            }
+
+            int totalSteps = pendingDirect.Count + (pendingZip.Count > 0 ? 1 : 0) + (pendingXess.Count > 0 ? 1 : 0) + (pendingMfg.Count > 0 ? 1 : 0);
             if (totalSteps == 0) { report(100, "All selected DLLs verified."); return 0; }
 
             int stepIdx = 0;
@@ -4611,6 +4687,53 @@ namespace AmerLauncher
                     using (ZipArchive zip = ZipFile.OpenRead(tmpZip))
                     {
                         foreach (ZipExtractItem item in pendingXess)
+                        {
+                            ZipArchiveEntry entry = zip.Entries.FirstOrDefault(e =>
+                            {
+                                string norm = e.FullName.Replace('\\', '/');
+                                return string.Equals(norm, item.EntryPath, StringComparison.OrdinalIgnoreCase)
+                                    || norm.EndsWith("/" + item.EntryPath, StringComparison.OrdinalIgnoreCase);
+                            });
+                            if (entry == null) throw new InvalidDataException("Missing archive entry: " + item.EntryPath);
+
+                            string dstDir = Path.Combine(larpRoot, item.SubDir);
+                            Directory.CreateDirectory(dstDir);
+                            string dst = Path.Combine(dstDir, item.FileName);
+                            string tmpFile = dst + ".extract.tmp";
+                            try
+                            {
+                                entry.ExtractToFile(tmpFile, true);
+                                string actual = ComputeSha256(tmpFile);
+                                if (!string.Equals(actual, item.Sha256, StringComparison.OrdinalIgnoreCase))
+                                    throw new InvalidDataException("SHA-256 mismatch for " + item.FileName);
+                                if (File.Exists(dst)) File.Delete(dst);
+                                File.Move(tmpFile, dst);
+                                updated++;
+                            }
+                            finally { SafeDelete(tmpFile); }
+                        }
+                    }
+                }
+                finally { SafeDelete(tmpZip); }
+                stepIdx++;
+            }
+
+            if (pendingMfg.Count > 0)
+            {
+                string tmpZip = Path.Combine(Path.GetTempPath(), "amer-mfg-" + Guid.NewGuid().ToString("N") + ".zip");
+                try
+                {
+                    int curStep = stepIdx;
+                    DownloadAndVerify(MfgUnlockerUrl, tmpZip, MfgUnlockerZipSha, (p, txt) =>
+                    {
+                        int overall = (int)Math.Round(((curStep + p / 100.0) / totalSteps) * 100.0);
+                        report(overall, "MFG Unlocker v1.7.3 " + txt);
+                    });
+
+                    report(98, "Extracting Universal MFG Unlocker (winmm.dll)...");
+                    using (ZipArchive zip = ZipFile.OpenRead(tmpZip))
+                    {
+                        foreach (ZipExtractItem item in pendingMfg)
                         {
                             ZipArchiveEntry entry = zip.Entries.FirstOrDefault(e =>
                             {
@@ -5083,7 +5206,7 @@ namespace AmerLauncher
             if (norm.StartsWith(@"logs\", StringComparison.OrdinalIgnoreCase) || norm.Equals("logs", StringComparison.OrdinalIgnoreCase)) return true;
             if (norm.StartsWith(@"mods\", StringComparison.OrdinalIgnoreCase) || norm.Equals("mods", StringComparison.OrdinalIgnoreCase)) return true;
             if (norm.StartsWith(@"cache\", StringComparison.OrdinalIgnoreCase) || norm.Equals("cache", StringComparison.OrdinalIgnoreCase)) return true;
-            if (norm.StartsWith(@"bin\dlss\", StringComparison.OrdinalIgnoreCase) || norm.StartsWith(@"bin\fsr\", StringComparison.OrdinalIgnoreCase) || norm.StartsWith(@"bin\xess\", StringComparison.OrdinalIgnoreCase) || norm.StartsWith(@"bin\streamline\", StringComparison.OrdinalIgnoreCase)) return true;
+            if (norm.StartsWith(@"bin\dlss\", StringComparison.OrdinalIgnoreCase) || norm.StartsWith(@"bin\fsr\", StringComparison.OrdinalIgnoreCase) || norm.StartsWith(@"bin\xess\", StringComparison.OrdinalIgnoreCase) || norm.StartsWith(@"bin\streamline\", StringComparison.OrdinalIgnoreCase) || norm.StartsWith(@"bin\mfg\", StringComparison.OrdinalIgnoreCase)) return true;
             if (norm.EndsWith(".ini", StringComparison.OrdinalIgnoreCase) || norm.EndsWith(".bak", StringComparison.OrdinalIgnoreCase) || norm.Equals("game-dir.txt", StringComparison.OrdinalIgnoreCase)) return true;
             return false;
         }
