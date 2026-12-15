@@ -12,11 +12,10 @@
 //! folder lists the bytes whose value has been the same in every assisted
 //! snapshot, the same in every precise one, and different between the two.
 //!
-//! Write test (second step): Insert picks the next candidate of the list
-//! [`FORCED`] (one beep per its number; after the last, a long beep: none),
-//! and the probe then holds that candidate at its precise-aim value, every
-//! 2 ms, until Insert picks the next. Aim in assisted mode and watch whether the
-//! aim turns precise: that candidate is the mode.
+//! Automatic test (Insert): while the player holds an assisted aim, each
+//! candidate of [`AUTO`] is held in turn at its precise-aim value and a
+//! witness of the mode is watched (see [`auto_test`]); the results go to
+//! `aim-autotest.txt`.
 //!
 //! Read: the local player's ped, its ECS components and the gameplay camera
 //! director, the objects they point to and the objects those point to (two
@@ -66,6 +65,7 @@ enum Root {
 
 /// The write test's candidates, in the order Insert walks them: where, the
 /// value of precise aim, and the bits written (the rest of the byte kept).
+#[allow(dead_code)]
 const FORCED: &[(Place, u8, u8)] = &[
     // Tried 2026-12-15, no effect: component 0x1c +0xec = 3, +0x104 = 3; component 0x0c +0x22a8 = 1,
     // +0x22af |= 0x80; .data 0x6add8a4 = 2, 0x6b4de94 = 2, 0x7c175ae = 1. Component 0x1c +0x13c = 0 crashed.
@@ -102,8 +102,8 @@ pub fn install(blake3_hex: &str, base: usize) {
     }
     BASE.store(base, Ordering::Release);
     let _ = std::thread::Builder::new()
-        .name("aim-probe-write".into())
-        .spawn(move || write_test(base));
+        .name("aim-probe-auto".into())
+        .spawn(move || auto_test(base));
     let spawned = std::thread::Builder::new().name("aim-probe".into()).spawn(run);
     match spawned {
         Ok(_) => tracing::info!("aim probe: on (F5 = assisted aim, F6 = precise aim; report in aim-probe.txt)"),
@@ -330,6 +330,7 @@ fn force(at: u64, value: u8, mask: u8) -> bool {
     }
 }
 
+#[allow(dead_code)]
 fn place_at(b: u64, place: Place) -> Option<u64> {
     match place {
         Place::Data(rva) => Some(b + rva as u64),
@@ -360,36 +361,271 @@ fn beep(times: usize, long: bool) {
     }
 }
 
-/// The write test: Insert walks [`FORCED`]; the one picked is held, every 2 ms.
-fn write_test(base: usize) {
+/// The automatic test's candidates: `.data` bytes (RVA) and their value in
+/// precise aim, from the two-level probe of 2026-12-15 (14 + 14 snapshots):
+/// every lone byte whose two values are both 0 to 8.
+const AUTO: &[(usize, u8)] = &[
+    (0x6add8a4, 0x02),
+    (0x6ade850, 0x02),
+    (0x6b4de94, 0x02),
+    (0x74dea94, 0x02),
+    (0x74deb94, 0x02),
+    (0x74decd4, 0x02),
+    (0x74dedd4, 0x02),
+    (0x765a1f4, 0x02),
+    (0x765ef24, 0x02),
+    (0x765f024, 0x02),
+    (0x765f164, 0x02),
+    (0x765f264, 0x02),
+    (0x76b8a74, 0x02),
+    (0x76b8ab4, 0x02),
+    (0x76b8c54, 0x02),
+    (0x76b8c94, 0x02),
+    (0x8091670, 0x00),
+    (0x8091674, 0x00),
+    (0x8091680, 0x00),
+    (0x8091690, 0x00),
+    (0x82fa96c, 0x00),
+    (0x82fa96e, 0x01),
+    (0x8300b23, 0x00),
+    (0x8300b25, 0x00),
+    (0x8300b27, 0x00),
+    (0x8300b29, 0x00),
+    (0x8300b2b, 0x00),
+    (0x8300b2d, 0x00),
+    (0x8300b2f, 0x00),
+    (0x8300b31, 0x00),
+    (0x8300b33, 0x00),
+    (0x8300b35, 0x00),
+    (0x8300b37, 0x00),
+    (0x8300b39, 0x00),
+    (0x8300b3b, 0x00),
+    (0x8300b3d, 0x00),
+    (0x8300b3f, 0x00),
+    (0x8300b41, 0x00),
+    (0x8300b43, 0x00),
+    (0x8300b45, 0x00),
+    (0x8301987, 0x00),
+    (0x83211a4, 0x00),
+    (0x83d0d43, 0x00),
+    (0x83d9083, 0x01),
+    (0x84ddfd4, 0x02),
+    (0x84de0d4, 0x02),
+    (0x84de214, 0x02),
+    (0x84de314, 0x02),
+    (0x8528b84, 0x02),
+    (0x852b8c4, 0x02),
+    (0x852dab4, 0x02),
+    (0x876eb84, 0x02),
+    (0x876ec84, 0x02),
+    (0x876edc4, 0x02),
+    (0x876eec4, 0x02),
+    (0x8982254, 0x01),
+    (0x9199b04, 0x01),
+    (0x91ab954, 0x01),
+    (0x9a62e34, 0x02),
+    (0x9dd8124, 0x02),
+    (0x9dd8224, 0x02),
+    (0x9dd8364, 0x02),
+    (0x9dd8464, 0x02),
+    (0x9e542f8, 0x01),
+    (0x9e54358, 0x02),
+    (0x9e68b10, 0x08),
+    (0x9e68b42, 0x01),
+    (0x9e68e25, 0x04),
+    (0x9e696a0, 0x03),
+    (0x9e696a4, 0x02),
+    (0x9e696b4, 0x01),
+    (0x9e69c40, 0x02),
+    (0x9e69c54, 0x01),
+    (0x9e69dc0, 0x00),
+    (0x9e69dc4, 0x00),
+    (0x9e69dd4, 0x00),
+    (0x9e6a745, 0x04),
+    (0x9e6af90, 0x03),
+    (0x9e6af94, 0x02),
+    (0x9e6afa4, 0x01),
+    (0x9e6b560, 0x02),
+    (0x9e6b574, 0x01),
+    (0x9e6b6e0, 0x00),
+    (0x9e6b6e4, 0x00),
+    (0x9e6b6f4, 0x00),
+    (0x9e6bdb0, 0x08),
+    (0x9e6bde2, 0x01),
+    (0x9e6c0c5, 0x04),
+    (0x9e6c940, 0x03),
+    (0x9e6c944, 0x02),
+    (0x9e6c954, 0x01),
+    (0x9e6cee0, 0x02),
+    (0x9e6cef4, 0x01),
+    (0x9e6d060, 0x00),
+    (0x9e6d064, 0x00),
+    (0x9e6d074, 0x00),
+    (0x9e6d9e5, 0x04),
+    (0x9e6e230, 0x03),
+    (0x9e6e234, 0x02),
+    (0x9e6e244, 0x01),
+    (0x9e6e800, 0x02),
+    (0x9e6e814, 0x01),
+    (0x9e6e980, 0x00),
+    (0x9e6e984, 0x00),
+    (0x9e6e994, 0x00),
+    (0x9e70ee4, 0x02),
+    (0x9e70ee8, 0x07),
+    (0x9e71052, 0x04),
+    (0x9e71064, 0x01),
+    (0x9e71068, 0x03),
+    (0x9e71124, 0x03),
+    (0x9e71128, 0x04),
+    (0x9ed9b55, 0x04),
+    (0x9edacde, 0x02),
+    (0x9edb315, 0x04),
+    (0x9edb715, 0x01),
+    (0xa0bfc74, 0x06),
+    (0xa145274, 0x04),
+    (0xa151b84, 0x02),
+    (0xa151c84, 0x02),
+    (0xa151dc4, 0x02),
+    (0xa151ec4, 0x02),
+    (0xa152238, 0x04),
+    (0xa210ca8, 0x01),
+    (0xa94bc44, 0x02),
+    (0xa94bd44, 0x02),
+    (0xa94be84, 0x02),
+    (0xa94bf84, 0x02),
+    (0xa94c374, 0x02),
+    (0xa94c474, 0x02),
+    (0xa94c5b4, 0x02),
+    (0xa94c6b4, 0x02),
+    (0xa94caa4, 0x02),
+    (0xa94cba4, 0x02),
+    (0xa94cce4, 0x02),
+    (0xa94cde4, 0x02),
+    (0xa94d1d4, 0x02),
+    (0xa94d2d4, 0x02),
+    (0xa94d414, 0x02),
+    (0xa94d514, 0x02),
+    (0xa94dac4, 0x02),
+    (0xa94dbc4, 0x02),
+    (0xa94dd04, 0x02),
+    (0xa94de04, 0x02),
+    (0xaab8bec, 0x03),
+    (0xab55254, 0x02),
+    (0xab55354, 0x02),
+    (0xab55494, 0x02),
+    (0xab55594, 0x02),
+    (0xab55984, 0x02),
+    (0xab55a84, 0x02),
+    (0xab55bc4, 0x02),
+    (0xab55cc4, 0x02),
+];
+
+/// The witness: in the local player's targeting component (0x1c), a float
+/// at +0x5dc that is 0.35 in assisted aim and 1.0 in precise aim (every
+/// snapshot of two probes). It follows the mode, it does not set it.
+fn witness_precise(b: u64) -> Option<bool> {
+    let (at, size) = comp_at(b, 0x1c)?;
+    if size < 0x5e0 {
+        return None;
+    }
+    let bits = read_u32(at + 0x5dc)?;
+    Some(f32::from_bits(bits) > 0.9)
+}
+
+fn auto_path() -> std::path::PathBuf {
+    report_path().with_file_name("aim-autotest.txt")
+}
+
+/// The automatic test, on Insert: each candidate of [`AUTO`] in turn is held
+/// at its precise value for `HOLD`, while the witness is watched; then its
+/// old value is put back. Each step is written to `aim-autotest.txt` before
+/// it is tried, so after a crash the next run skips the one that crashed
+/// and the ones done.
+fn auto_test(base: usize) {
+    const HOLD: Duration = Duration::from_millis(400);
+    const REST: Duration = Duration::from_millis(250);
     let b = base as u64;
-    let mut pick = 0usize; // 0: none
     let mut down = false;
-    let mut said = false;
     loop {
-        std::thread::sleep(Duration::from_millis(2));
+        std::thread::sleep(Duration::from_millis(10));
         let now = key_down(VK_INSERT);
-        if now && !down {
-            pick = (pick + 1) % (FORCED.len() + 1);
-            said = false;
-            if pick == 0 {
-                tracing::info!("aim probe: write test off");
-                std::thread::spawn(|| beep(1, true));
-            } else {
-                tracing::info!(candidate = pick, place = ?FORCED[pick - 1].0, "aim probe: write test, candidate held");
-                std::thread::spawn(move || beep(pick, false));
-            }
-        }
+        let pressed = now && !down;
         down = now;
-        if pick == 0 {
+        if !pressed {
             continue;
         }
-        let (place, value, mask) = FORCED[pick - 1];
-        let ok = place_at(b, place).is_some_and(|at| force(at, value, mask));
-        if !ok && !said {
-            tracing::warn!(candidate = pick, "aim probe: write test, candidate not reachable now");
-            said = true;
+        if witness_precise(b) != Some(false) {
+            tracing::warn!(
+                "aim probe: automatic test needs assisted aim held (witness: {:?})",
+                witness_precise(b)
+            );
+            beep(1, true);
+            continue;
         }
+        let path = auto_path();
+        let done: Vec<usize> = std::fs::read_to_string(&path)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| {
+                l.split_whitespace()
+                    .nth(1)
+                    .and_then(|t| usize::from_str_radix(t.trim_start_matches("0x"), 16).ok())
+            })
+            .collect();
+        let mut log = std::fs::OpenOptions::new().create(true).append(true).open(&path).ok();
+        let mut say = |line: String| {
+            if let Some(f) = log.as_mut() {
+                use std::io::Write as _;
+                let _ = writeln!(f, "{line}");
+                let _ = f.sync_data();
+            }
+        };
+        tracing::info!(
+            left = AUTO.len() - done.len().min(AUTO.len()),
+            "aim probe: automatic test starts"
+        );
+        beep(2, false);
+        let mut hits = 0;
+        for (i, &(rva, value)) in AUTO.iter().enumerate() {
+            if done.contains(&rva) {
+                continue;
+            }
+            if witness_precise(b) != Some(false) {
+                say(format!("stopped before {i} (aim no longer assisted: trigger let go?)"));
+                tracing::warn!("aim probe: automatic test stopped, aim no longer assisted");
+                break;
+            }
+            let at = b + rva as u64;
+            let Some(old) = read(at, 1).map(|v| v[0]) else { continue };
+            say(format!("try {rva:#x} {value:#04x} (was {old:#04x})"));
+            let start = std::time::Instant::now();
+            let mut turned = false;
+            while start.elapsed() < HOLD {
+                force(at, value, 0xff);
+                if witness_precise(b) == Some(true) {
+                    turned = true;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            force(at, old, 0xff);
+            say(format!("done {rva:#x} {}", if turned { "PRECISE" } else { "-" }));
+            if turned {
+                hits += 1;
+                tracing::info!(
+                    rva = format!("{rva:#x}"),
+                    "aim probe: automatic test, the aim turned precise"
+                );
+            }
+            std::thread::sleep(REST);
+            // A hit left the aim precise: wait for it to come back.
+            let wait = std::time::Instant::now();
+            while turned && witness_precise(b) == Some(true) && wait.elapsed() < Duration::from_secs(2) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        say(format!("end: {hits} hit(s)"));
+        tracing::info!(hits, "aim probe: automatic test ends");
+        if hits > 0 { beep(3, false) } else { beep(1, true) }
     }
 }
 
