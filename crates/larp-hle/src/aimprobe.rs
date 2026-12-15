@@ -263,40 +263,64 @@ impl Probe {
 
     fn report(&self, base: usize) -> String {
         let mut s = String::new();
-        let _ = writeln!(
-            s,
-            "aim probe: {} assisted (F5), {} precise (F6) snapshots",
-            self.counts[0], self.counts[1]
-        );
+        let _ = writeln!(s, "aim probe: {} assisted (F5), {} precise (F6) snapshots", self.counts[0], self.counts[1]);
         let total: usize = self.candidates.values().map(Vec::len).sum();
         let _ = writeln!(s, "{total} candidate bytes in {} regions", self.candidates.len());
         if self.counts[0] < 3 || self.counts[1] < 3 {
             let _ = writeln!(s, "(take at least 3 of each, alternating)");
         }
-        let (Some(a), Some(p)) = (&self.assisted, &self.precise) else {
-            return s;
+        let (Some(a), Some(p)) = (&self.assisted, &self.precise) else { return s };
+        let _ = writeln!(s, "\n== per region: candidate bytes, address");
+        for (name, offs) in &self.candidates {
+            let _ = writeln!(s, "{name}  {}  {:#x}", offs.len(), a[name].at);
+        }
+        // Flag-like first: a lone changed byte (its neighbours steady), both values small.
+        let _ = writeln!(s, "\n== flags: lone bytes, both values 0..=8 (region  offset  address  [rva]  assisted -> precise)");
+        let line = |s: &mut String, name: &str, i: usize| {
+            let (ra, rp) = (&a[name], &p[name]);
+            let addr = ra.at + i as u64;
+            let rva = if name == ".data" { format!(" [rva {:#x}]", addr - base as u64) } else { String::new() };
+            let _ = writeln!(s, "{name}  +{i:#x}  {addr:#x}{rva}  {:#04x} -> {:#04x}", ra.bytes[i], rp.bytes[i]);
         };
-        let _ = writeln!(s, "\nregion  offset  address  [rva]  assisted -> precise");
-        let mut written = 0;
+        let mut flags = 0;
+        for (name, offs) in &self.candidates {
+            let (ra, rp) = (&a[name], &p[name]);
+            for (k, &i) in offs.iter().enumerate() {
+                let lone = (k == 0 || offs[k - 1] + 1 != i) && offs.get(k + 1).is_none_or(|&n| n != i + 1);
+                if lone && ra.bytes[i] <= 8 && rp.bytes[i] <= 8 && flags < REPORT_MAX {
+                    line(&mut s, name, i);
+                    flags += 1;
+                }
+            }
+        }
+        let _ = writeln!(s, "\n== every candidate outside .data (at most {REPORT_MAX} per region)");
+        for (name, offs) in &self.candidates {
+            if name == ".data" {
+                continue;
+            }
+            for &i in offs.iter().take(REPORT_MAX) {
+                line(&mut s, name, i);
+            }
+        }
+        let _ = writeln!(s, "\n== .data (first {REPORT_MAX})");
+        if let Some(offs) = self.candidates.get(".data") {
+            for &i in offs.iter().take(REPORT_MAX) {
+                line(&mut s, ".data", i);
+            }
+        }
+        s
+    }
+}
+
+impl Probe {
+    /// Every candidate, one line each (region, offset, address, assisted, precise).
+    fn dump(&self) -> String {
+        let mut s = String::new();
+        let (Some(a), Some(p)) = (&self.assisted, &self.precise) else { return s };
         for (name, offs) in &self.candidates {
             let (ra, rp) = (&a[name], &p[name]);
             for &i in offs {
-                if written == REPORT_MAX {
-                    let _ = writeln!(s, "... (more)");
-                    return s;
-                }
-                let addr = ra.at + i as u64;
-                let rva = if name == ".data" {
-                    format!(" [rva {:#x}]", addr - base as u64)
-                } else {
-                    String::new()
-                };
-                let _ = writeln!(
-                    s,
-                    "{name}  +{i:#x}  {addr:#x}{rva}  {:#04x} -> {:#04x}",
-                    ra.bytes[i], rp.bytes[i]
-                );
-                written += 1;
+                let _ = writeln!(s, "{name} {i:#x} {:#x} {:#04x} {:#04x}", ra.at + i as u64, ra.bytes[i], rp.bytes[i]);
             }
         }
         s
@@ -336,6 +360,7 @@ fn run() {
             if let Err(e) = std::fs::write(report_path(), text) {
                 tracing::warn!(error = %e, "aim probe: report not written");
             }
+            let _ = std::fs::write(report_path().with_file_name("aim-probe-all.txt"), probe.dump());
         }
         held = now;
     }
@@ -364,6 +389,7 @@ mod tests {
         p.add(true, snap(&[1, 2, 9]));
         assert_eq!(p.candidates["r"], vec![0]);
         assert!(p.report(0).contains("r  +0x0  0x1000  0x00 -> 0x01"));
+        assert!(p.report(0).contains("== flags"));
     }
 
     #[test]
