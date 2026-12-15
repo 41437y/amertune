@@ -112,16 +112,16 @@ struct Cand {
 
 const NONE: u8 = 0xff;
 
-/// The view button's setting, candidates of the first séance (image RVAs):
-/// 0 camera / 1 map, 0 / 1, 1 / 0.
-const SETTING: [usize; 3] = [0x9412ac6, 0x9414be3, 0x941b14e];
+/// The title's camera in its cycle, candidates of the second séance (image
+/// RVAs; cameras 1/2/3: 0/2/1, 0/1/3, 0/2/3, 4/0/2, 0/2/1).
+const SETTING: [usize; 5] = [0x940e48a, 0x94127c3, 0x94127ca, 0x94398ce, 0x9aedebe];
 
-fn watch_setting(last: &mut [u8; 3]) {
+fn watch_setting(last: &mut [u8; 5]) {
     let base = crate::vehicle::base();
     if base == 0 {
         return;
     }
-    let mut now = [NONE; 3];
+    let mut now = [NONE; 5];
     for (i, rva) in SETTING.iter().enumerate() {
         let mut b = [0u8; 1];
         if read_into(base + rva, &mut b) {
@@ -129,7 +129,7 @@ fn watch_setting(last: &mut [u8; 3]) {
         }
     }
     if now != *last {
-        tracing::info!(values = ?now, "view probe: the view button's setting (candidates)");
+        tracing::info!(values = ?now, "view probe: camera (candidates)");
         *last = now;
     }
 }
@@ -147,7 +147,7 @@ fn run() {
     let mut first: Option<(usize, Vec<(usize, Vec<u8>)>)> = None;
     let mut cands: Option<Vec<Cand>> = None;
     let mut down = [false; 5];
-    let mut setting = [0xfe; 3];
+    let mut setting = [0xfe; 5];
     loop {
         std::thread::sleep(Duration::from_millis(25));
         watch_setting(&mut setting);
