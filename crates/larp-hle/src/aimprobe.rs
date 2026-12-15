@@ -12,10 +12,10 @@
 //! folder lists the bytes whose value has been the same in every assisted
 //! snapshot, the same in every precise one, and different between the two.
 //!
-//! Write test (second step): F9 picks the next candidate of the list
+//! Write test (second step): Insert picks the next candidate of the list
 //! [`FORCED`] (one beep per its number; after the last, a long beep: none),
 //! and the probe then holds that candidate at its precise-aim value, every
-//! 2 ms, until F9 picks the next. Aim in assisted mode and watch whether the
+//! 2 ms, until Insert picks the next. Aim in assisted mode and watch whether the
 //! aim turns precise: that candidate is the mode.
 //!
 //! Read: the local player's ped (and the objects its first bytes point to),
@@ -42,7 +42,7 @@ const DATA_SIZE: usize = 0x043e_c398;
 
 const VK_F5: i32 = 0x74;
 const VK_F6: i32 = 0x75;
-const VK_F9: i32 = 0x78;
+const VK_INSERT: i32 = 0x2d;
 
 /// Where a candidate lives: in the image's `.data` (an RVA) or in one of the
 /// local player's ECS components (its id, an offset in it).
@@ -52,7 +52,7 @@ enum Place {
     Comp(u64, u64),
 }
 
-/// The write test's candidates, in the order F9 walks them: where, the
+/// The write test's candidates, in the order Insert walks them: where, the
 /// value of precise aim, and the bits written (the rest of the byte kept).
 const FORCED: &[(Place, u8, u8)] = &[
     (Place::Comp(0x1c, 0xec), 0x03, 0xff),
@@ -302,7 +302,7 @@ fn beep(times: usize, long: bool) {
     }
 }
 
-/// The write test: F9 walks [`FORCED`]; the one picked is held, every 2 ms.
+/// The write test: Insert walks [`FORCED`]; the one picked is held, every 2 ms.
 fn write_test(base: usize) {
     let b = base as u64;
     let mut pick = 0usize; // 0: none
@@ -310,7 +310,7 @@ fn write_test(base: usize) {
     let mut said = false;
     loop {
         std::thread::sleep(Duration::from_millis(2));
-        let now = key_down(VK_F9);
+        let now = key_down(VK_INSERT);
         if now && !down {
             pick = (pick + 1) % (FORCED.len() + 1);
             said = false;
