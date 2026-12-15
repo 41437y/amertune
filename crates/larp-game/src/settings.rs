@@ -73,6 +73,9 @@ pub enum Target {
     /// aim), 1 Ironsight (precise aim), 2 Remember (the mode the last aim
     /// ended in).
     FirstPersonAim,
+    /// The first-person view in the title's camera cycle, after its last
+    /// camera (`larp_hle::firstperson` cycle): 0 off, 1 on.
+    FirstPersonCycle,
     /// A first-person horizontal field of view in whole degrees at 16:9
     /// (`apps/larp` `first_person_fov`); none leaves the title's camera alone.
     FirstPersonFov(FovKind),
@@ -106,6 +109,7 @@ impl Target {
             Target::Language => Some("auto"),
             Target::FirstPerson => Some("off"),
             Target::FirstPersonAim => Some("Classic"),
+            Target::FirstPersonCycle => Some("off"),
             Target::FirstPersonFov(_) => Some("the game's"),
         }
     }
@@ -128,6 +132,7 @@ impl Target {
             | Target::NvapiCvv
             | Target::FirstPerson
             | Target::FirstPersonAim
+            | Target::FirstPersonCycle
             | Target::FirstPersonFov(_)
             | Target::Language => false,
         }
@@ -489,6 +494,16 @@ pub const SETTINGS: &[Setting] = &[
         choices: SWITCH,
         when: When::Now,
         env: Some("LARP_FIRST_PERSON"),
+    },
+    Setting {
+        key: "first_person_cycle",
+        page: Page::Picture,
+        label: "First person in the camera cycle",
+        about: "The view button (Back) goes through the game's three cameras, then the first-person view, then back to the first camera. Warning: works as intended only with the View button set to change the camera in the game's options (not to open the map). Counts the presses: if it gets out of step, on the game's first camera press F7 twice. Game build 1.0.2.1 only.",
+        target: Target::FirstPersonCycle,
+        choices: SWITCH,
+        when: When::Now,
+        env: Some("LARP_FIRST_PERSON_CYCLE"),
     },
     Setting {
         key: "first_person_aim",

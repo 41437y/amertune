@@ -26,6 +26,7 @@ use crate::{HleExport, HleModule};
 
 pub mod mouse;
 mod fp_aim;
+mod fp_cycle;
 mod haptics;
 mod taps;
 mod playstation;
@@ -527,6 +528,10 @@ fn menu_poll_state(pads: &[Option<PadState>; PADS], keys: &[KeyState]) -> (u32, 
             }
         }
     }
+    // The camera cycle's switch of the first-person view, as F7 would.
+    if fp_cycle::take_switch() {
+        held |= menu::FIRST_PERSON;
+    }
     let raw_vks: Vec<u8> = keys.iter().map(|k| k.virtual_key).collect();
     let pad_buttons = pads.iter().flatten().fold(0u32, |all, p| all | p.buttons);
     (held, pad_buttons, raw_vks)
@@ -953,9 +958,14 @@ impl Hub {
         let keys = perf_key(keys);
         // Neutralise mapped mouse buttons as well as host keys/pads while
         // the settings overlay or pipeline prewarm owns input.
+        // The camera cycle with the first-person view (F10 > Controls): the
+        // view button, before the menu takes the poll (it switches the view).
+        let mut pads = pads;
+        if let Some(pad) = pads.iter_mut().flatten().next() {
+            fp_cycle::filter(pad);
+        }
         let blocked = menu_input(&pads, &keys) || larp_gpu::pipeline::holding_input();
         // First-person aim (F10 > Controls): the first host pad's aim, on foot only.
-        let mut pads = pads;
         match pads.iter_mut().flatten().next() {
             Some(pad) => *pad = fp_aim::filter(*pad, blocked),
             None => {

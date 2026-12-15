@@ -70,6 +70,18 @@ pub fn aim() -> u8 {
     AIM.load(Ordering::Acquire)
 }
 
+/// The first-person view in the title's camera cycle (F10, the settings'
+/// `first_person_cycle`; `gameinput::fp_cycle`).
+static CYCLE: AtomicBool = AtomicBool::new(false);
+
+pub fn set_cycle(on: bool) {
+    CYCLE.store(on, Ordering::Release);
+}
+
+pub fn cycle() -> bool {
+    CYCLE.load(Ordering::Acquire)
+}
+
 /// At the entry of the title's camera selector: the view mode at `mode`
 /// is made first person while the option is on, and the title's own again
 /// once it is off.
