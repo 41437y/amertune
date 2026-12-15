@@ -73,12 +73,14 @@ pub fn view_pressed() {
     VIEW_AT_MS.store(ms().max(1), Ordering::Release);
     TRACE_UNTIL_MS.store(ms() + 2000, Ordering::Release);
     TRACE_LINES.store(0, Ordering::Relaxed);
+    crate::cycleprobe::pressed(MODE_AT.load(Ordering::Acquire), on());
     tracing::info!(mode = TITLE_MODE.load(Ordering::Relaxed), steps = ?steps().collect::<Vec<_>>(), "first-person cycle: view pressed");
 }
 
 /// The cycle's trace: changes of the selector's mode (and the mode's
 /// address) for a while after a press of the view button, in play.log.
 static TRACE_UNTIL_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static MODE_AT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static TRACE_LINES: AtomicU32 = AtomicU32::new(0);
 static TRACE_LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
 
@@ -186,6 +188,7 @@ pub fn aim() -> u8 {
 pub unsafe fn selecting(mode: *mut u32) {
     // SAFETY: the caller's view mode.
     let now = unsafe { mode.read_unaligned() };
+    MODE_AT.store(mode as usize, Ordering::Release);
     trace(mode as usize, now);
     // The title's own mode, and its steps after the view button.
     if !HELD.load(Ordering::Relaxed) {
