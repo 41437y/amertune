@@ -540,24 +540,33 @@ fn witness_precise(b: u64) -> Option<bool> {
     Some(f32::from_bits(bits) > 0.9)
 }
 
-/// The image's code: `.text` (RVA, size).
-const TEXT_RVA: u64 = 0x1000;
-const TEXT_SIZE: u64 = 0x05f3_f366;
+/// What the hardware watch looks at (DR0 to DR2): in the local player's
+/// component 0x1c, the clip-set request the aim asks for (+0x1c0, an id the
+/// title applies and clears), the request applied (+0x340, a pointer: one
+/// value in assisted aim, another in precise aim), and the witness (+0x5dc).
+const WATCHES: [(u64, u64, u64, &str); 3] = [
+    (0x1c, 0x1c0, 4, "request id +0x1c0"),
+    (0x1c, 0x340, 8, "request +0x340"),
+    (0x1c, 0x5dc, 4, "witness +0x5dc"),
+];
 
-/// Writers of the witness seen so far: the address after the writing
-/// instruction, how many writes left it precise (> 0.9) or not, and the code
-/// addresses on the writer's stack at its first write.
-const SLOTS: usize = 32;
-const STACK: usize = 12;
+/// Writers seen: the watch, the address after the writing instruction, how
+/// many writes, the values written (up to four), and the writer's raw stack
+/// at its first write (for unwinding offline with the image's `.pdata`).
+const SLOTS: usize = 48;
+const RAW: usize = 192;
+const VALUES: usize = 4;
+use std::sync::atomic::{AtomicU32, AtomicU64};
 static WATCH_BASE: AtomicUsize = AtomicUsize::new(0);
-static WATCHED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static RIPS: [std::sync::atomic::AtomicU64; SLOTS] = [const { std::sync::atomic::AtomicU64::new(0) }; SLOTS];
-static HIGH: [std::sync::atomic::AtomicU32; SLOTS] = [const { std::sync::atomic::AtomicU32::new(0) }; SLOTS];
-static LOW: [std::sync::atomic::AtomicU32; SLOTS] = [const { std::sync::atomic::AtomicU32::new(0) }; SLOTS];
-static STACKS: [[std::sync::atomic::AtomicU64; STACK]; SLOTS] =
-    [const { [const { std::sync::atomic::AtomicU64::new(0) }; STACK] }; SLOTS];
+static WATCH_AT: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+static KEYS: [AtomicU64; SLOTS] = [const { AtomicU64::new(0) }; SLOTS];
+static COUNTS: [AtomicU32; SLOTS] = [const { AtomicU32::new(0) }; SLOTS];
+static VALS: [[AtomicU64; VALUES]; SLOTS] = [const { [const { AtomicU64::new(u64::MAX) }; VALUES] }; SLOTS];
+static VAL_COUNTS: [[AtomicU32; VALUES]; SLOTS] = [const { [const { AtomicU32::new(0) }; VALUES] }; SLOTS];
+static RSPS: [AtomicU64; SLOTS] = [const { AtomicU64::new(0) }; SLOTS];
+static STACKS: [[AtomicU64; RAW]; SLOTS] = [const { [const { AtomicU64::new(0) }; RAW] }; SLOTS];
 
-/// The vectored handler: a hit of our DR0 watchpoint is noted and the
+/// The vectored handler: a hit of one of our watchpoints is noted and the
 /// title goes on; anything else is someone else's.
 unsafe extern "system" fn on_watch(
     info: *mut windows_sys::Win32::System::Diagnostics::Debug::EXCEPTION_POINTERS,
@@ -566,49 +575,73 @@ unsafe extern "system" fn on_watch(
     use windows_sys::Win32::System::Diagnostics::Debug::{EXCEPTION_CONTINUE_EXECUTION, EXCEPTION_CONTINUE_SEARCH};
     // SAFETY: the system passes the exception being dispatched and its context.
     let (rec, ctx) = unsafe { (&*(*info).ExceptionRecord, &mut *(*info).ContextRecord) };
-    if rec.ExceptionCode != EXCEPTION_SINGLE_STEP || ctx.Dr6 & 1 == 0 {
+    let hit = ctx.Dr6 & 0x7;
+    if rec.ExceptionCode != EXCEPTION_SINGLE_STEP || hit == 0 {
         return EXCEPTION_CONTINUE_SEARCH;
     }
     ctx.Dr6 = 0;
-    let rip = ctx.Rip;
-    let watched = WATCHED.load(Ordering::Relaxed);
+    let w = hit.trailing_zeros() as usize;
+    let at = WATCH_AT[w].load(Ordering::Relaxed);
+    if at == 0 {
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
     // SAFETY: the watched word was just written by this thread, so it is mapped.
-    let precise = watched != 0 && f32::from_bits(unsafe { (watched as *const u32).read_volatile() }) > 0.9;
+    let value = unsafe {
+        if WATCHES[w].2 == 8 {
+            (at as *const u64).read_volatile()
+        } else {
+            u64::from((at as *const u32).read_volatile())
+        }
+    };
+    let key = (ctx.Rip << 2) | w as u64;
     for i in 0..SLOTS {
-        let cur = RIPS[i].load(Ordering::Relaxed);
-        let mine = cur == rip
-            || (cur == 0
-                && RIPS[i]
-                    .compare_exchange(0, rip, Ordering::AcqRel, Ordering::Relaxed)
-                    .is_ok()
-                && {
-                    // First write by this instruction: the code addresses on the stack.
-                    let b = WATCH_BASE.load(Ordering::Relaxed) as u64;
-                    let (lo, hi) = (b + TEXT_RVA, b + TEXT_RVA + TEXT_SIZE);
-                    let mut n = 0;
-                    for k in 0..128u64 {
-                        // SAFETY: the faulting thread's own stack, above its stack pointer.
-                        let q = unsafe { ((ctx.Rsp + k * 8) as *const u64).read_unaligned() };
-                        if (lo..hi).contains(&q) {
-                            STACKS[i][n].store(q, Ordering::Relaxed);
-                            n += 1;
-                            if n == STACK {
-                                break;
-                            }
-                        }
-                    }
-                    true
-                });
-        if mine || RIPS[i].load(Ordering::Relaxed) == rip {
-            if precise { &HIGH[i] } else { &LOW[i] }.fetch_add(1, Ordering::Relaxed);
+        let cur = KEYS[i].load(Ordering::Relaxed);
+        let fresh = cur == 0
+            && KEYS[i]
+                .compare_exchange(0, key, Ordering::AcqRel, Ordering::Relaxed)
+                .is_ok();
+        if fresh {
+            RSPS[i].store(ctx.Rsp, Ordering::Relaxed);
+            // Copied by the system, which stops at the stack's end instead of faulting
+            // (no allocation here: the thread may hold the heap's lock).
+            let mut raw = [0u64; RAW];
+            let mut done = 0usize;
+            // SAFETY: `raw` has RAW words; the source is only read.
+            unsafe {
+                windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory(
+                    windows_sys::Win32::System::Threading::GetCurrentProcess(),
+                    ctx.Rsp as *const _,
+                    raw.as_mut_ptr().cast(),
+                    RAW * 8,
+                    &mut done,
+                )
+            };
+            for (slot, q) in STACKS[i].iter().zip(raw) {
+                slot.store(q, Ordering::Relaxed);
+            }
+        }
+        if fresh || KEYS[i].load(Ordering::Relaxed) == key {
+            COUNTS[i].fetch_add(1, Ordering::Relaxed);
+            for v in 0..VALUES {
+                let seen = VALS[i][v].load(Ordering::Relaxed);
+                if seen == value
+                    || (seen == u64::MAX
+                        && VALS[i][v]
+                            .compare_exchange(u64::MAX, value, Ordering::AcqRel, Ordering::Relaxed)
+                            .is_ok())
+                {
+                    VAL_COUNTS[i][v].fetch_add(1, Ordering::Relaxed);
+                    break;
+                }
+            }
             break;
         }
     }
     EXCEPTION_CONTINUE_EXECUTION
 }
 
-/// Sets DR0 on every thread of the process to a 4-byte write watch of `at`.
-fn arm_all(at: u64) -> usize {
+/// Sets DR0..DR2 on every thread of the process to the watches' addresses.
+fn arm_all(addrs: &[u64; 3]) -> usize {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::Debug::{
         CONTEXT, CONTEXT_DEBUG_REGISTERS_AMD64, GetThreadContext, SetThreadContext,
@@ -622,6 +655,14 @@ fn arm_all(at: u64) -> usize {
     };
     #[repr(C, align(16))]
     struct Aligned(CONTEXT);
+    let mut dr7: u64 = 0;
+    for (i, w) in WATCHES.iter().enumerate() {
+        if addrs[i] == 0 {
+            continue;
+        }
+        let len = if w.2 == 8 { 0b10 } else { 0b11 };
+        dr7 |= (1 << (2 * i)) | (0b01 << (16 + 4 * i)) | (len << (18 + 4 * i));
+    }
     let mut armed = 0;
     // SAFETY: plain Win32 calls on our own process's threads; every handle is closed, every
     // suspended thread resumed, and nothing is allocated while one is suspended.
@@ -646,9 +687,11 @@ fn arm_all(at: u64) -> usize {
                         let mut c: Aligned = std::mem::zeroed();
                         c.0.ContextFlags = CONTEXT_DEBUG_REGISTERS_AMD64;
                         if GetThreadContext(h, &mut c.0) != 0 {
-                            c.0.Dr0 = at;
-                            // L0 on, RW0 = write (01), LEN0 = 4 bytes (11).
-                            c.0.Dr7 = (c.0.Dr7 & !(0xf << 16) & !0x3) | 1 | (0b01 << 16) | (0b11 << 18);
+                            c.0.Dr0 = addrs[0];
+                            c.0.Dr1 = addrs[1];
+                            c.0.Dr2 = addrs[2];
+                            // Our three slots replaced, DR3 left as it was.
+                            c.0.Dr7 = (c.0.Dr7 & !0x00ff_f03f) | dr7;
                             c.0.ContextFlags = CONTEXT_DEBUG_REGISTERS_AMD64;
                             if SetThreadContext(h, &c.0) != 0 {
                                 armed += 1;
@@ -666,9 +709,9 @@ fn arm_all(at: u64) -> usize {
     armed
 }
 
-/// The watch: once the witness is found, DR0 on every thread (again every
-/// two seconds, for threads started since, or if the witness moved), and
-/// the writers seen written to `aim-watch.txt`.
+/// The watch: once component 0x1c is found, the watchpoints on every thread
+/// (again every two seconds, for threads started since, or if it moved),
+/// and the writers seen written to `aim-watch.txt`.
 fn watch(base: usize) {
     use windows_sys::Win32::System::Diagnostics::Debug::AddVectoredExceptionHandler;
     WATCH_BASE.store(base, Ordering::Release);
@@ -678,36 +721,46 @@ fn watch(base: usize) {
     loop {
         std::thread::sleep(Duration::from_secs(2));
         let Some((comp, size)) = comp_at(b, 0x1c) else { continue };
-        if size < 0x5e0 {
-            continue;
+        let mut addrs = [0u64; 3];
+        for (i, w) in WATCHES.iter().enumerate() {
+            if w.1 + w.2 <= size {
+                addrs[i] = comp + w.1;
+            }
         }
-        let at = comp + 0x5dc;
-        if WATCHED.swap(at, Ordering::AcqRel) != at {
-            tracing::info!(at = format!("{at:#x}"), "aim probe: watching the witness");
+        let mut moved = false;
+        for i in 0..3 {
+            moved |= WATCH_AT[i].swap(addrs[i], Ordering::AcqRel) != addrs[i];
         }
-        let armed = arm_all(at);
-        let mut text = format!(
-            "aim watch: witness at {at:#x}, {armed} threads armed\nrva after the write  precise  assisted  stack (rva)\n"
-        );
+        if moved {
+            tracing::info!(component = format!("{comp:#x}"), "aim probe: watching component 0x1c");
+        }
+        let armed = arm_all(&addrs);
+        let mut text = format!("aim watch: component 0x1c at {comp:#x}, {armed} threads armed, image {b:#x}\n");
         for i in 0..SLOTS {
-            let rip = RIPS[i].load(Ordering::Relaxed);
-            if rip == 0 {
+            let key = KEYS[i].load(Ordering::Relaxed);
+            if key == 0 {
                 continue;
             }
-            let stack: Vec<String> = STACKS[i]
-                .iter()
-                .map(|q| q.load(Ordering::Relaxed))
-                .filter(|&q| q != 0)
-                .map(|q| format!("{:#x}", q - b))
+            let (rip, w) = (key >> 2, (key & 3) as usize);
+            let values: Vec<String> = (0..VALUES)
+                .filter_map(|v| {
+                    let x = VALS[i][v].load(Ordering::Relaxed);
+                    (x != u64::MAX).then(|| format!("{x:#x}x{}", VAL_COUNTS[i][v].load(Ordering::Relaxed)))
+                })
                 .collect();
             let _ = writeln!(
                 text,
-                "{:#x}  {}  {}  {}",
+                "\nwatch {} | after {:#x} | writes {} | values {}",
+                WATCHES[w].3,
                 rip.wrapping_sub(b),
-                HIGH[i].load(Ordering::Relaxed),
-                LOW[i].load(Ordering::Relaxed),
-                stack.join(" ")
+                COUNTS[i].load(Ordering::Relaxed),
+                values.join(" ")
             );
+            let _ = write!(text, "rsp {:#x} stack", RSPS[i].load(Ordering::Relaxed));
+            for k in 0..RAW {
+                let _ = write!(text, " {:x}", STACKS[i][k].load(Ordering::Relaxed));
+            }
+            text.push('\n');
         }
         let _ = std::fs::write(report_path().with_file_name("aim-watch.txt"), text);
     }
