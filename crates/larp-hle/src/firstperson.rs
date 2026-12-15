@@ -71,6 +71,25 @@ fn ms() -> u64 {
 /// The view button was pressed (`gameinput::fp_cycle`).
 pub fn view_pressed() {
     VIEW_AT_MS.store(ms().max(1), Ordering::Release);
+    TRACE_UNTIL_MS.store(ms() + 2000, Ordering::Release);
+    TRACE_LINES.store(0, Ordering::Relaxed);
+    tracing::info!(mode = TITLE_MODE.load(Ordering::Relaxed), steps = ?steps().collect::<Vec<_>>(), "first-person cycle: view pressed");
+}
+
+/// The cycle's trace: changes of the selector's mode (and the mode's
+/// address) for a while after a press of the view button, in play.log.
+static TRACE_UNTIL_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static TRACE_LINES: AtomicU32 = AtomicU32::new(0);
+static TRACE_LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+
+fn trace(at: usize, now: u32) {
+    let key = (at as u64) << 8 ^ now as u64;
+    if TRACE_LAST.swap(key, Ordering::Relaxed) == key || ms() > TRACE_UNTIL_MS.load(Ordering::Acquire) {
+        return;
+    }
+    if TRACE_LINES.fetch_add(1, Ordering::Relaxed) < 24 {
+        tracing::info!(at = format_args!("{at:#x}"), mode = now, after_ms = ms().saturating_sub(VIEW_AT_MS.load(Ordering::Relaxed)), "first-person cycle: selector mode");
+    }
 }
 
 fn learn(from: u32, to: u32) {
@@ -99,6 +118,12 @@ fn first_mode() -> Option<u32> {
 /// The view button, pressed now, would wrap the title's cycle: the
 /// first-person view goes there instead.
 pub fn cycle_wraps_now() -> bool {
+    let wraps = cycle_wraps_now_();
+    tracing::info!(wraps, "first-person cycle: wrap?");
+    wraps
+}
+
+fn cycle_wraps_now_() -> bool {
     let now = TITLE_MODE.load(Ordering::Acquire);
     let Some(first) = first_mode() else { return false };
     now != UNKNOWN && steps().any(|(a, b)| a == now && b == first)
@@ -161,6 +186,7 @@ pub fn aim() -> u8 {
 pub unsafe fn selecting(mode: *mut u32) {
     // SAFETY: the caller's view mode.
     let now = unsafe { mode.read_unaligned() };
+    trace(mode as usize, now);
     // The title's own mode, and its steps after the view button.
     if !HELD.load(Ordering::Relaxed) {
         let was = TITLE_MODE.swap(now, Ordering::AcqRel);
@@ -168,7 +194,7 @@ pub unsafe fn selecting(mode: *mut u32) {
         if was != UNKNOWN && was != now && now != FIRST_PERSON && was != FIRST_PERSON && pressed != 0 {
             if ms().saturating_sub(pressed) <= STEP_WITHIN_MS {
                 learn(was, now);
-                tracing::debug!(from = was, to = now, "first-person view: a step of the title's camera cycle");
+                tracing::info!(from = was, to = now, "first-person view: a step of the title's camera cycle");
             }
             VIEW_AT_MS.store(0, Ordering::Release);
         }
