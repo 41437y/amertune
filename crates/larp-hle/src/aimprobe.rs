@@ -17,6 +17,11 @@
 //! witness of the mode is watched (see [`auto_test`]); the results go to
 //! `aim-autotest.txt`.
 //!
+//! Watch (always on with the probe): a hardware write watchpoint (DR0) on
+//! the witness of the mode (see [`witness_precise`]) names every title
+//! instruction that writes it, with the code addresses found on its stack;
+//! `aim-watch.txt` lists them (see [`watch`]).
+//!
 //! Read: the local player's ped, its ECS components and the gameplay camera
 //! director, the objects they point to and the objects those point to (two
 //! levels), and the image's `.data`. Every read goes through
@@ -104,6 +109,9 @@ pub fn install(blake3_hex: &str, base: usize) {
     let _ = std::thread::Builder::new()
         .name("aim-probe-auto".into())
         .spawn(move || auto_test(base));
+    let _ = std::thread::Builder::new()
+        .name("aim-probe-watch".into())
+        .spawn(move || watch(base));
     let spawned = std::thread::Builder::new().name("aim-probe".into()).spawn(run);
     match spawned {
         Ok(_) => tracing::info!("aim probe: on (F5 = assisted aim, F6 = precise aim; report in aim-probe.txt)"),
@@ -530,6 +538,179 @@ fn witness_precise(b: u64) -> Option<bool> {
     }
     let bits = read_u32(at + 0x5dc)?;
     Some(f32::from_bits(bits) > 0.9)
+}
+
+/// The image's code: `.text` (RVA, size).
+const TEXT_RVA: u64 = 0x1000;
+const TEXT_SIZE: u64 = 0x05f3_f366;
+
+/// Writers of the witness seen so far: the address after the writing
+/// instruction, how many writes left it precise (> 0.9) or not, and the code
+/// addresses on the writer's stack at its first write.
+const SLOTS: usize = 32;
+const STACK: usize = 12;
+static WATCH_BASE: AtomicUsize = AtomicUsize::new(0);
+static WATCHED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static RIPS: [std::sync::atomic::AtomicU64; SLOTS] = [const { std::sync::atomic::AtomicU64::new(0) }; SLOTS];
+static HIGH: [std::sync::atomic::AtomicU32; SLOTS] = [const { std::sync::atomic::AtomicU32::new(0) }; SLOTS];
+static LOW: [std::sync::atomic::AtomicU32; SLOTS] = [const { std::sync::atomic::AtomicU32::new(0) }; SLOTS];
+static STACKS: [[std::sync::atomic::AtomicU64; STACK]; SLOTS] =
+    [const { [const { std::sync::atomic::AtomicU64::new(0) }; STACK] }; SLOTS];
+
+/// The vectored handler: a hit of our DR0 watchpoint is noted and the
+/// title goes on; anything else is someone else's.
+unsafe extern "system" fn on_watch(
+    info: *mut windows_sys::Win32::System::Diagnostics::Debug::EXCEPTION_POINTERS,
+) -> i32 {
+    use windows_sys::Win32::Foundation::EXCEPTION_SINGLE_STEP;
+    use windows_sys::Win32::System::Diagnostics::Debug::{EXCEPTION_CONTINUE_EXECUTION, EXCEPTION_CONTINUE_SEARCH};
+    // SAFETY: the system passes the exception being dispatched and its context.
+    let (rec, ctx) = unsafe { (&*(*info).ExceptionRecord, &mut *(*info).ContextRecord) };
+    if rec.ExceptionCode != EXCEPTION_SINGLE_STEP || ctx.Dr6 & 1 == 0 {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    ctx.Dr6 = 0;
+    let rip = ctx.Rip;
+    let watched = WATCHED.load(Ordering::Relaxed);
+    // SAFETY: the watched word was just written by this thread, so it is mapped.
+    let precise = watched != 0 && f32::from_bits(unsafe { (watched as *const u32).read_volatile() }) > 0.9;
+    for i in 0..SLOTS {
+        let cur = RIPS[i].load(Ordering::Relaxed);
+        let mine = cur == rip
+            || (cur == 0
+                && RIPS[i]
+                    .compare_exchange(0, rip, Ordering::AcqRel, Ordering::Relaxed)
+                    .is_ok()
+                && {
+                    // First write by this instruction: the code addresses on the stack.
+                    let b = WATCH_BASE.load(Ordering::Relaxed) as u64;
+                    let (lo, hi) = (b + TEXT_RVA, b + TEXT_RVA + TEXT_SIZE);
+                    let mut n = 0;
+                    for k in 0..128u64 {
+                        // SAFETY: the faulting thread's own stack, above its stack pointer.
+                        let q = unsafe { ((ctx.Rsp + k * 8) as *const u64).read_unaligned() };
+                        if (lo..hi).contains(&q) {
+                            STACKS[i][n].store(q, Ordering::Relaxed);
+                            n += 1;
+                            if n == STACK {
+                                break;
+                            }
+                        }
+                    }
+                    true
+                });
+        if mine || RIPS[i].load(Ordering::Relaxed) == rip {
+            if precise { &HIGH[i] } else { &LOW[i] }.fetch_add(1, Ordering::Relaxed);
+            break;
+        }
+    }
+    EXCEPTION_CONTINUE_EXECUTION
+}
+
+/// Sets DR0 on every thread of the process to a 4-byte write watch of `at`.
+fn arm_all(at: u64) -> usize {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::Debug::{
+        CONTEXT, CONTEXT_DEBUG_REGISTERS_AMD64, GetThreadContext, SetThreadContext,
+    };
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+    };
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcessId, GetCurrentThreadId, OpenThread, ResumeThread, SuspendThread, THREAD_GET_CONTEXT,
+        THREAD_SET_CONTEXT, THREAD_SUSPEND_RESUME,
+    };
+    #[repr(C, align(16))]
+    struct Aligned(CONTEXT);
+    let mut armed = 0;
+    // SAFETY: plain Win32 calls on our own process's threads; every handle is closed, every
+    // suspended thread resumed, and nothing is allocated while one is suspended.
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        if snap == INVALID_HANDLE_VALUE {
+            return 0;
+        }
+        let (pid, me) = (GetCurrentProcessId(), GetCurrentThreadId());
+        let mut te: THREADENTRY32 = std::mem::zeroed();
+        te.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
+        let mut more = Thread32First(snap, &mut te) != 0;
+        while more {
+            if te.th32OwnerProcessID == pid && te.th32ThreadID != me {
+                let h = OpenThread(
+                    THREAD_GET_CONTEXT | THREAD_SET_CONTEXT | THREAD_SUSPEND_RESUME,
+                    0,
+                    te.th32ThreadID,
+                );
+                if !h.is_null() {
+                    if SuspendThread(h) != u32::MAX {
+                        let mut c: Aligned = std::mem::zeroed();
+                        c.0.ContextFlags = CONTEXT_DEBUG_REGISTERS_AMD64;
+                        if GetThreadContext(h, &mut c.0) != 0 {
+                            c.0.Dr0 = at;
+                            // L0 on, RW0 = write (01), LEN0 = 4 bytes (11).
+                            c.0.Dr7 = (c.0.Dr7 & !(0xf << 16) & !0x3) | 1 | (0b01 << 16) | (0b11 << 18);
+                            c.0.ContextFlags = CONTEXT_DEBUG_REGISTERS_AMD64;
+                            if SetThreadContext(h, &c.0) != 0 {
+                                armed += 1;
+                            }
+                        }
+                        ResumeThread(h);
+                    }
+                    CloseHandle(h);
+                }
+            }
+            more = Thread32Next(snap, &mut te) != 0;
+        }
+        CloseHandle(snap);
+    }
+    armed
+}
+
+/// The watch: once the witness is found, DR0 on every thread (again every
+/// two seconds, for threads started since, or if the witness moved), and
+/// the writers seen written to `aim-watch.txt`.
+fn watch(base: usize) {
+    use windows_sys::Win32::System::Diagnostics::Debug::AddVectoredExceptionHandler;
+    WATCH_BASE.store(base, Ordering::Release);
+    // SAFETY: the handler only reads the faulting thread's context and stack and our atomics.
+    unsafe { AddVectoredExceptionHandler(1, Some(on_watch)) };
+    let b = base as u64;
+    loop {
+        std::thread::sleep(Duration::from_secs(2));
+        let Some((comp, size)) = comp_at(b, 0x1c) else { continue };
+        if size < 0x5e0 {
+            continue;
+        }
+        let at = comp + 0x5dc;
+        if WATCHED.swap(at, Ordering::AcqRel) != at {
+            tracing::info!(at = format!("{at:#x}"), "aim probe: watching the witness");
+        }
+        let armed = arm_all(at);
+        let mut text = format!(
+            "aim watch: witness at {at:#x}, {armed} threads armed\nrva after the write  precise  assisted  stack (rva)\n"
+        );
+        for i in 0..SLOTS {
+            let rip = RIPS[i].load(Ordering::Relaxed);
+            if rip == 0 {
+                continue;
+            }
+            let stack: Vec<String> = STACKS[i]
+                .iter()
+                .map(|q| q.load(Ordering::Relaxed))
+                .filter(|&q| q != 0)
+                .map(|q| format!("{:#x}", q - b))
+                .collect();
+            let _ = writeln!(
+                text,
+                "{:#x}  {}  {}  {}",
+                rip.wrapping_sub(b),
+                HIGH[i].load(Ordering::Relaxed),
+                LOW[i].load(Ordering::Relaxed),
+                stack.join(" ")
+            );
+        }
+        let _ = std::fs::write(report_path().with_file_name("aim-watch.txt"), text);
+    }
 }
 
 fn auto_path() -> std::path::PathBuf {
