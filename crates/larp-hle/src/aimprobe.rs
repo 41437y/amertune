@@ -55,9 +55,7 @@ enum Place {
 /// The write test's candidates, in the order Insert walks them: where, the
 /// value of precise aim, and the bits written (the rest of the byte kept).
 const FORCED: &[(Place, u8, u8)] = &[
-    (Place::Comp(0x1c, 0xec), 0x03, 0xff),
-    (Place::Comp(0x1c, 0x104), 0x03, 0xff),
-    (Place::Comp(0x1c, 0x13c), 0x00, 0xff),
+    // Tried 2026-12-15: component 0x1c +0xec = 3 and +0x104 = 3 did nothing, +0x13c = 0 crashed.
     (Place::Comp(0x0c, 0x22a8), 0x01, 0xff),
     (Place::Comp(0x0c, 0x22af), 0x80, 0x80),
     (Place::Data(0x06ad_d8a4), 0x02, 0xff),
