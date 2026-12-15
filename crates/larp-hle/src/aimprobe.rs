@@ -568,8 +568,12 @@ fn witness_precise(b: u64) -> Option<bool> {
 const WATCHES: [(u64, u64, u64, &str); 3] = [
     (0x1c, 0x1c0, 4, "request id +0x1c0"),
     (0x1c, 0x340, 8, "request +0x340"),
-    (PED_DD8, 0x280, 8, "ped +0xdd8 -> +0x280 (aim state pointer?)"),
+    (PLACE, 0, 8, "the aim state's place (found by the scans)"),
 ];
+/// Not a component: the place the scans found for the aim's current state
+/// (the first still standing, or the last one standing before none was).
+const PLACE: u64 = u64::MAX - 2;
+static LAST_PLACE: AtomicU64 = AtomicU64::new(0);
 /// Not a component: the object the local player's ped points to at +0xdd8.
 const PED_DD8: u64 = u64::MAX - 1;
 
@@ -1009,7 +1013,14 @@ fn watch(base: usize) {
         std::thread::sleep(Duration::from_secs(2));
         let mut addrs = [0u64; 3];
         for (i, w) in WATCHES.iter().enumerate() {
-            if w.0 == PED_DD8 {
+            if w.0 == PLACE {
+                if let Ok(p) = WHERE.try_lock()
+                    && let Some(&first) = p.first()
+                {
+                    LAST_PLACE.store(first, Ordering::Relaxed);
+                }
+                addrs[i] = LAST_PLACE.load(Ordering::Relaxed);
+            } else if w.0 == PED_DD8 {
                 if let Some(o) = ped_dd8(b) {
                     addrs[i] = o + w.1;
                 }
