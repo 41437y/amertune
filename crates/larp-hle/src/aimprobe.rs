@@ -12,6 +12,12 @@
 //! folder lists the bytes whose value has been the same in every assisted
 //! snapshot, the same in every precise one, and different between the two.
 //!
+//! Write test (second step): F9 picks the next candidate of the list
+//! [`FORCED`] (one beep per its number; after the last, a long beep: none),
+//! and the probe then holds that candidate at its precise-aim value, every
+//! 2 ms, until F9 picks the next. Aim in assisted mode and watch whether the
+//! aim turns precise: that candidate is the mode.
+//!
 //! Read: the local player's ped (and the objects its first bytes point to),
 //! its ECS components, the gameplay camera director (and the objects it
 //! points to), and the image's `.data`. Every read goes through
@@ -36,6 +42,28 @@ const DATA_SIZE: usize = 0x043e_c398;
 
 const VK_F5: i32 = 0x74;
 const VK_F6: i32 = 0x75;
+const VK_F9: i32 = 0x78;
+
+/// Where a candidate lives: in the image's `.data` (an RVA) or in one of the
+/// local player's ECS components (its id, an offset in it).
+#[derive(Clone, Copy, Debug)]
+enum Place {
+    Data(usize),
+    Comp(u64, u64),
+}
+
+/// The write test's candidates, in the order F9 walks them: where, the
+/// value of precise aim, and the bits written (the rest of the byte kept).
+const FORCED: &[(Place, u8, u8)] = &[
+    (Place::Comp(0x1c, 0xec), 0x03, 0xff),
+    (Place::Comp(0x1c, 0x104), 0x03, 0xff),
+    (Place::Comp(0x1c, 0x13c), 0x00, 0xff),
+    (Place::Comp(0x0c, 0x22a8), 0x01, 0xff),
+    (Place::Comp(0x0c, 0x22af), 0x80, 0x80),
+    (Place::Data(0x06ad_d8a4), 0x02, 0xff),
+    (Place::Data(0x06b4_de94), 0x02, 0xff),
+    (Place::Data(0x07c1_75ae), 0x01, 0xff),
+];
 
 /// Bytes read from an object and from each object its first bytes point to.
 const ROOT_SPAN: usize = 0x3000;
@@ -57,6 +85,9 @@ pub fn install(blake3_hex: &str, base: usize) {
         return;
     }
     BASE.store(base, Ordering::Release);
+    let _ = std::thread::Builder::new()
+        .name("aim-probe-write".into())
+        .spawn(move || write_test(base));
     let spawned = std::thread::Builder::new().name("aim-probe".into()).spawn(run);
     match spawned {
         Ok(_) => tracing::info!("aim probe: on (F5 = assisted aim, F6 = precise aim; report in aim-probe.txt)"),
@@ -210,6 +241,100 @@ fn components(b: u64, handle: u32, snap: &mut Snapshot) {
     }
 }
 
+/// The local player's component `comp`: its address and size.
+fn comp_at(b: u64, comp: u64) -> Option<(u64, u64)> {
+    let player = read_u64(b + LOCAL_PLAYER as u64).filter(|&p| ptr_ok(p))?;
+    let handle = read_u32(player + 0x9c)?;
+    if (handle & 0x003e_0000) != 0x0006_0000 {
+        return None;
+    }
+    let stride = u64::from(read_u32(b + PED_COMP_STRIDE as u64)?);
+    let map = read_u64(b + PED_COMP_MAP as u64)?;
+    let pools = read_u64(b + PED_COMP_POOLS as u64)?;
+    if !(1..=512).contains(&stride) || comp >= stride {
+        return None;
+    }
+    let idx = u64::from(handle & 0x1_ffff);
+    let slot = read(map + (idx * stride + comp) * 2, 2).map(|s| u16::from_le_bytes([s[0], s[1]]))?;
+    if slot == 0xffff {
+        return None;
+    }
+    let pool = read_u64(pools + comp * 16).filter(|&p| ptr_ok(p))?;
+    let size = read_u64(pools + comp * 16 + 8).filter(|s| (1..=0x4_0000).contains(s))?;
+    Some((pool + u64::from(slot) * size, size))
+}
+
+/// Writes `value` (the bits of `mask`) over the byte at `at`, if it is readable and writable.
+fn force(at: u64, value: u8, mask: u8) -> bool {
+    use windows_sys::Win32::System::Diagnostics::Debug::WriteProcessMemory;
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    let Some(old) = read(at, 1) else { return false };
+    let new = (old[0] & !mask) | (value & mask);
+    if new == old[0] {
+        return true;
+    }
+    let mut done = 0usize;
+    // SAFETY: one byte of our own process that was just read; the OS fails on a page it cannot write.
+    unsafe {
+        WriteProcessMemory(
+            GetCurrentProcess(),
+            at as *const _,
+            (&raw const new).cast(),
+            1,
+            &mut done,
+        ) != 0
+    }
+}
+
+fn place_at(b: u64, place: Place) -> Option<u64> {
+    match place {
+        Place::Data(rva) => Some(b + rva as u64),
+        Place::Comp(id, off) => comp_at(b, id).filter(|&(_, size)| off < size).map(|(at, _)| at + off),
+    }
+}
+
+fn beep(times: usize, long: bool) {
+    use windows_sys::Win32::System::Diagnostics::Debug::Beep;
+    for _ in 0..times {
+        // SAFETY: a plain call.
+        unsafe { Beep(880, if long { 600 } else { 120 }) };
+        std::thread::sleep(Duration::from_millis(120));
+    }
+}
+
+/// The write test: F9 walks [`FORCED`]; the one picked is held, every 2 ms.
+fn write_test(base: usize) {
+    let b = base as u64;
+    let mut pick = 0usize; // 0: none
+    let mut down = false;
+    let mut said = false;
+    loop {
+        std::thread::sleep(Duration::from_millis(2));
+        let now = key_down(VK_F9);
+        if now && !down {
+            pick = (pick + 1) % (FORCED.len() + 1);
+            said = false;
+            if pick == 0 {
+                tracing::info!("aim probe: write test off");
+                std::thread::spawn(|| beep(1, true));
+            } else {
+                tracing::info!(candidate = pick, place = ?FORCED[pick - 1].0, "aim probe: write test, candidate held");
+                std::thread::spawn(move || beep(pick, false));
+            }
+        }
+        down = now;
+        if pick == 0 {
+            continue;
+        }
+        let (place, value, mask) = FORCED[pick - 1];
+        let ok = place_at(b, place).is_some_and(|at| force(at, value, mask));
+        if !ok && !said {
+            tracing::warn!(candidate = pick, "aim probe: write test, candidate not reachable now");
+            said = true;
+        }
+    }
+}
+
 /// The first snapshot of each kind, and the offsets still standing per region.
 #[derive(Default)]
 struct Probe {
@@ -263,24 +388,41 @@ impl Probe {
 
     fn report(&self, base: usize) -> String {
         let mut s = String::new();
-        let _ = writeln!(s, "aim probe: {} assisted (F5), {} precise (F6) snapshots", self.counts[0], self.counts[1]);
+        let _ = writeln!(
+            s,
+            "aim probe: {} assisted (F5), {} precise (F6) snapshots",
+            self.counts[0], self.counts[1]
+        );
         let total: usize = self.candidates.values().map(Vec::len).sum();
         let _ = writeln!(s, "{total} candidate bytes in {} regions", self.candidates.len());
         if self.counts[0] < 3 || self.counts[1] < 3 {
             let _ = writeln!(s, "(take at least 3 of each, alternating)");
         }
-        let (Some(a), Some(p)) = (&self.assisted, &self.precise) else { return s };
+        let (Some(a), Some(p)) = (&self.assisted, &self.precise) else {
+            return s;
+        };
         let _ = writeln!(s, "\n== per region: candidate bytes, address");
         for (name, offs) in &self.candidates {
             let _ = writeln!(s, "{name}  {}  {:#x}", offs.len(), a[name].at);
         }
         // Flag-like first: a lone changed byte (its neighbours steady), both values small.
-        let _ = writeln!(s, "\n== flags: lone bytes, both values 0..=8 (region  offset  address  [rva]  assisted -> precise)");
+        let _ = writeln!(
+            s,
+            "\n== flags: lone bytes, both values 0..=8 (region  offset  address  [rva]  assisted -> precise)"
+        );
         let line = |s: &mut String, name: &str, i: usize| {
             let (ra, rp) = (&a[name], &p[name]);
             let addr = ra.at + i as u64;
-            let rva = if name == ".data" { format!(" [rva {:#x}]", addr - base as u64) } else { String::new() };
-            let _ = writeln!(s, "{name}  +{i:#x}  {addr:#x}{rva}  {:#04x} -> {:#04x}", ra.bytes[i], rp.bytes[i]);
+            let rva = if name == ".data" {
+                format!(" [rva {:#x}]", addr - base as u64)
+            } else {
+                String::new()
+            };
+            let _ = writeln!(
+                s,
+                "{name}  +{i:#x}  {addr:#x}{rva}  {:#04x} -> {:#04x}",
+                ra.bytes[i], rp.bytes[i]
+            );
         };
         let mut flags = 0;
         for (name, offs) in &self.candidates {
@@ -293,7 +435,10 @@ impl Probe {
                 }
             }
         }
-        let _ = writeln!(s, "\n== every candidate outside .data (at most {REPORT_MAX} per region)");
+        let _ = writeln!(
+            s,
+            "\n== every candidate outside .data (at most {REPORT_MAX} per region)"
+        );
         for (name, offs) in &self.candidates {
             if name == ".data" {
                 continue;
@@ -316,11 +461,19 @@ impl Probe {
     /// Every candidate, one line each (region, offset, address, assisted, precise).
     fn dump(&self) -> String {
         let mut s = String::new();
-        let (Some(a), Some(p)) = (&self.assisted, &self.precise) else { return s };
+        let (Some(a), Some(p)) = (&self.assisted, &self.precise) else {
+            return s;
+        };
         for (name, offs) in &self.candidates {
             let (ra, rp) = (&a[name], &p[name]);
             for &i in offs {
-                let _ = writeln!(s, "{name} {i:#x} {:#x} {:#04x} {:#04x}", ra.at + i as u64, ra.bytes[i], rp.bytes[i]);
+                let _ = writeln!(
+                    s,
+                    "{name} {i:#x} {:#x} {:#04x} {:#04x}",
+                    ra.at + i as u64,
+                    ra.bytes[i],
+                    rp.bytes[i]
+                );
             }
         }
         s
@@ -372,7 +525,13 @@ mod tests {
 
     fn snap(bytes: &[u8]) -> Snapshot {
         let mut s = Snapshot::new();
-        s.insert("r".into(), Region { at: 0x1000, bytes: bytes.to_vec() });
+        s.insert(
+            "r".into(),
+            Region {
+                at: 0x1000,
+                bytes: bytes.to_vec(),
+            },
+        );
         s
     }
 
