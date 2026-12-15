@@ -30,13 +30,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage,
-};
+use windows_sys::Win32::UI::WindowsAndMessaging::{DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage};
 
 use super::{
-    A, B, DOWN, KeyState, LEFT, LEFT_SHOULDER, LEFT_STICK, MENU, PADS, Packets, PadState, RIGHT,
-    RIGHT_SHOULDER, RIGHT_STICK, Rumbler, Source, UP, VIEW, X, Y, host, lock,
+    A, B, DOWN, KeyState, LEFT, LEFT_SHOULDER, LEFT_STICK, MENU, PADS, Packets, PadState, RIGHT, RIGHT_SHOULDER,
+    RIGHT_STICK, Rumbler, Source, UP, VIEW, X, Y, host, lock,
 };
 
 /// The thread's period. XInput is read at each poll (`super::POLL`, 8 ms);
@@ -354,14 +352,7 @@ impl Raw {
     /// Raw values, no dead zone, as XInput's (`host::convert`): sticks -1
     /// to 1 with up positive (SDL's y is positive down), triggers 0 to 1.
     fn state(&self) -> PadState {
-        let [
-            left_x,
-            left_y,
-            right_x,
-            right_y,
-            left_trigger,
-            right_trigger,
-        ] = self.axes.map(f32::from);
+        let [left_x, left_y, right_x, right_y, left_trigger, right_trigger] = self.axes.map(f32::from);
         let stick = |v: f32| (v / 32767.0).clamp(-1.0, 1.0);
         let trigger = |v: f32| (v / 32767.0).clamp(0.0, 1.0);
         PadState {
@@ -541,14 +532,8 @@ impl Thread<'_> {
             };
             let stop = speeds == (0, 0);
             // SAFETY: an open gamepad.
-            let sent = unsafe {
-                (self.api.rumble_gamepad)(
-                    pad.gamepad,
-                    low,
-                    high,
-                    if stop { 0 } else { RUMBLE_HOLD_MS },
-                )
-            };
+            let sent =
+                unsafe { (self.api.rumble_gamepad)(pad.gamepad, low, high, if stop { 0 } else { RUMBLE_HOLD_MS }) };
             if !sent && !self.rumble_refused {
                 self.rumble_refused = true;
                 tracing::warn!(

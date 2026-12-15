@@ -29,18 +29,17 @@
 //! logs the group's state once and the levels and frame counts every few
 //! seconds.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 #[cfg(windows)]
 use std::sync::Condvar;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 /// The mixer's per-group output step (title offset) and its first 17 bytes
 /// (`push rsi; push rdi; push rbx; sub rsp, 0xa0; mov rsi, [rcx+0x7b0]`, all
 /// position independent).
 const OUTPUT_STEP: usize = 0x4e5_9960;
 const OUTPUT_PROLOGUE: [u8; 17] = [
-    0x56, 0x57, 0x53, 0x48, 0x81, 0xec, 0xa0, 0x00, 0x00, 0x00, 0x48, 0x8b, 0xb1, 0xb0, 0x07, 0x00,
-    0x00,
+    0x56, 0x57, 0x53, 0x48, 0x81, 0xec, 0xa0, 0x00, 0x00, 0x00, 0x48, 0x8b, 0xb1, 0xb0, 0x07, 0x00, 0x00,
 ];
 /// The mix group manager (a pointer, title offset) and the `PadHaptics`
 /// group's index (u16, a field of the audio engine object at 0x14aa31d00).
@@ -220,8 +219,7 @@ unsafe fn pad_haptics_group(base: usize) -> Option<usize> {
         let id = std::ptr::read_volatile((base + PAD_HAPTICS_ID) as *const u16);
         let count = std::ptr::read_volatile((manager + GROUP_COUNT) as *const u32);
         let groups = std::ptr::read_volatile((manager + GROUPS) as *const usize);
-        (id != 0xffff && u32::from(id) < count && groups != 0)
-            .then(|| groups + usize::from(id) * GROUP_SIZE)
+        (id != 0xffff && u32::from(id) < count && groups != 0).then(|| groups + usize::from(id) * GROUP_SIZE)
     }
 }
 
@@ -254,10 +252,7 @@ unsafe fn take(group: usize) {
             tracing::info!(
                 group = format_args!("{group:#x}"),
                 channels,
-                output = format_args!(
-                    "{:#x}",
-                    std::ptr::read_volatile((group + GROUP_OUTPUT) as *const usize)
-                ),
+                output = format_args!("{:#x}", std::ptr::read_volatile((group + GROUP_OUTPUT) as *const usize)),
                 sends = std::ptr::read_volatile((group + GROUP_SENDS) as *const u32),
                 "haptics: first PadHaptics frame"
             );
@@ -298,10 +293,7 @@ fn start_player() {
         return;
     }
     tracing::info!(
-        gain_db = format_args!(
-            "{:.1}",
-            20.0 * f32::from_bits(GAIN.load(Ordering::Relaxed)).log10()
-        ),
+        gain_db = format_args!("{:.1}", 20.0 * f32::from_bits(GAIN.load(Ordering::Relaxed)).log10()),
         log = LOG.load(Ordering::Relaxed),
         "haptics: the PadHaptics submix goes to the DualSense's actuators (LARP_DS_HAPTICS, LARP_HAPTICS_GAIN_DB, LARP_HAPTICS_LOG)"
     );
@@ -314,25 +306,19 @@ static WAKE: Condvar = Condvar::new();
 
 #[cfg(windows)]
 fn wake_seq() -> u64 {
-    *WAKE_SEQ
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    *WAKE_SEQ.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 #[cfg(windows)]
 fn wake_player() {
-    let mut seq = WAKE_SEQ
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut seq = WAKE_SEQ.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     *seq = seq.wrapping_add(1);
     WAKE.notify_all();
 }
 
 #[cfg(windows)]
 fn wait_for_retry(since_seq: u64, timeout: std::time::Duration) {
-    let guard = WAKE_SEQ
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let guard = WAKE_SEQ.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let _ = WAKE.wait_timeout_while(guard, timeout, |seq| {
         *seq == since_seq && !STOPPING.load(Ordering::Acquire)
     });
@@ -344,10 +330,7 @@ fn wait_for_retry(since_seq: u64, timeout: std::time::Duration) {
 /// on USB replug instead of waiting out the 3-second retry sleep.
 #[cfg(windows)]
 pub(super) fn on_playstation_connected() {
-    if HOOKED.load(Ordering::Acquire)
-        && !STOPPING.load(Ordering::Acquire)
-        && !LIVE_DISABLED.load(Ordering::Acquire)
-    {
+    if HOOKED.load(Ordering::Acquire) && !STOPPING.load(Ordering::Acquire) && !LIVE_DISABLED.load(Ordering::Acquire) {
         start_player();
         wake_player();
     }
@@ -466,9 +449,7 @@ pub(super) unsafe fn apply_asked(base: usize, size: usize) {
     // SAFETY: inside the mapped image (checked above); nothing runs yet.
     let found = unsafe { std::slice::from_raw_parts(at as *const u8, OUTPUT_PROLOGUE.len()) };
     if found != OUTPUT_PROLOGUE {
-        tracing::warn!(
-            "haptics: not hooked, the mixer's output step is not the expected code (another build?)"
-        );
+        tracing::warn!("haptics: not hooked, the mixer's output step is not the expected code (another build?)");
         return;
     }
     let jump = |to: usize| -> [u8; 14] {
@@ -477,15 +458,8 @@ pub(super) unsafe fn apply_asked(base: usize, size: usize) {
         j
     };
     // SAFETY: a fresh page of our own for the trampoline.
-    let trampoline = unsafe {
-        VirtualAlloc(
-            std::ptr::null(),
-            64,
-            MEM_COMMIT | MEM_RESERVE,
-            PAGE_EXECUTE_READWRITE,
-        )
-    }
-    .cast::<u8>();
+    let trampoline =
+        unsafe { VirtualAlloc(std::ptr::null(), 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE) }.cast::<u8>();
     if trampoline.is_null() {
         return;
     }
@@ -493,29 +467,17 @@ pub(super) unsafe fn apply_asked(base: usize, size: usize) {
     unsafe {
         std::ptr::copy_nonoverlapping(OUTPUT_PROLOGUE.as_ptr(), trampoline, OUTPUT_PROLOGUE.len());
         let back = jump(at + OUTPUT_PROLOGUE.len());
-        std::ptr::copy_nonoverlapping(
-            back.as_ptr(),
-            trampoline.add(OUTPUT_PROLOGUE.len()),
-            back.len(),
-        );
+        std::ptr::copy_nonoverlapping(back.as_ptr(), trampoline.add(OUTPUT_PROLOGUE.len()), back.len());
     }
     GAIN.store(gain_from_env().to_bits(), Ordering::Relaxed);
     TRAMPOLINE.store(trampoline as usize, Ordering::Relaxed);
     IMAGE.store(base, Ordering::Relaxed);
     let mut patch = [0x90u8; OUTPUT_PROLOGUE.len()];
-    patch[..14].copy_from_slice(&jump(
-        output_step as unsafe extern "system" fn(usize) -> usize as usize,
-    ));
+    patch[..14].copy_from_slice(&jump(output_step as unsafe extern "system" fn(usize) -> usize as usize));
     let mut old = 0;
     // SAFETY: the title's function head (checked above), made writable for the write and put back.
     unsafe {
-        if VirtualProtect(
-            at as *const _,
-            patch.len(),
-            PAGE_EXECUTE_READWRITE,
-            &mut old,
-        ) == 0
-        {
+        if VirtualProtect(at as *const _, patch.len(), PAGE_EXECUTE_READWRITE, &mut old) == 0 {
             tracing::warn!("haptics: not hooked, the mixer's code would not become writable");
             return;
         }
@@ -546,8 +508,7 @@ mod player {
     };
     use windows::Win32::System::Com::StructuredStorage::PropVariantClear;
     use windows::Win32::System::Com::{
-        CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
-        STGM_READ,
+        CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, STGM_READ,
     };
     use windows::Win32::System::Variant::VT_LPWSTR;
     use windows::core::GUID;
@@ -641,8 +602,7 @@ mod player {
         // SAFETY: COM calls with parameters built here; the property and the
         // mix format are read, then freed.
         unsafe {
-            let devices: IMMDeviceEnumerator =
-                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
             let list = devices.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
             let count = list.GetCount()?;
             let mut candidates = Vec::with_capacity(count as usize);
@@ -692,17 +652,13 @@ mod player {
             let float = f.wFormatTag == FLOAT_TAG
                 || (f.wFormatTag == EXTENSIBLE_TAG && f.cbSize >= 22 && {
                     // WAVEFORMATEXTENSIBLE: SubFormat after the 18-byte header and 6 more bytes.
-                    let sub = (format as *const u8)
-                        .add(24)
-                        .cast::<GUID>()
-                        .read_unaligned();
+                    let sub = (format as *const u8).add(24).cast::<GUID>().read_unaligned();
                     sub == FLOAT_SUBTYPE
                 });
             let channels = usize::from(f.nChannels);
             let rate = f.nSamplesPerSec;
             let bits = f.wBitsPerSample;
-            let result =
-                client.Initialize(AUDCLNT_SHAREMODE_SHARED, 0, BUFFER_HNS, 0, format, None);
+            let result = client.Initialize(AUDCLNT_SHAREMODE_SHARED, 0, BUFFER_HNS, 0, format, None);
             CoTaskMemFree(Some(format as *const _));
             result?;
             if !(float && bits == 32 || !float && bits == 16) {
@@ -830,10 +786,7 @@ mod tests {
         assert_eq!(r.peak, 5.0);
         let mut out = [[0.0; 2]; 8];
         assert_eq!(r.pop_into(&mut out), 4);
-        assert_eq!(
-            out[..4],
-            [[2.0, -2.0], [3.0, -3.0], [4.0, -4.0], [5.0, -5.0]]
-        );
+        assert_eq!(out[..4], [[2.0, -2.0], [3.0, -3.0], [4.0, -4.0], [5.0, -5.0]]);
         assert_eq!(r.pop_into(&mut out), 0);
         r.push(&[1.0, 2.0, 3.0], &[0.0; 3]);
         r.trim(1);
@@ -855,9 +808,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn endpoint_names() {
-        assert!(player::is_dualsense(
-            "Speakers (DualSense Wireless Controller)"
-        ));
+        assert!(player::is_dualsense("Speakers (DualSense Wireless Controller)"));
         assert!(player::is_dualsense("Speakers (Wireless Controller)"));
         assert!(!player::is_dualsense("Speakers (Realtek(R) Audio)"));
     }

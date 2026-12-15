@@ -26,8 +26,8 @@ use std::fmt;
 use std::time::{Duration, Instant};
 
 use super::{
-    A, B, DOWN, LEFT, LEFT_SHOULDER, LEFT_STICK, MENU, PadState, RIGHT, RIGHT_SHOULDER,
-    RIGHT_STICK, Source, UP, VIEW, X, Y,
+    A, B, DOWN, LEFT, LEFT_SHOULDER, LEFT_STICK, MENU, PadState, RIGHT, RIGHT_SHOULDER, RIGHT_STICK, Source, UP, VIEW,
+    X, Y,
 };
 
 const BUTTONS: [(&str, u32); 14] = [
@@ -222,8 +222,7 @@ impl Scripted {
             When::Seconds(at) => elapsed >= at,
             When::Frame(at) => frame >= at,
         };
-        let (due, left): (Vec<Step>, Vec<Step>) =
-            std::mem::take(&mut self.pending).into_iter().partition(due);
+        let (due, left): (Vec<Step>, Vec<Step>) = std::mem::take(&mut self.pending).into_iter().partition(due);
         self.pending = left;
         for step in due {
             tracing::debug!(
@@ -299,23 +298,13 @@ fn process_start() -> Instant {
     };
     let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
     // SAFETY: our own process and four valid out pointers.
-    let ok = unsafe {
-        GetProcessTimes(
-            GetCurrentProcess(),
-            &mut created,
-            &mut exited,
-            &mut kernel,
-            &mut user,
-        )
-    };
+    let ok = unsafe { GetProcessTimes(GetCurrentProcess(), &mut created, &mut exited, &mut kernel, &mut user) };
     let now = Instant::now();
     // FILETIME: 100 ns units since 1601, 11,644,473,600 s before 1970.
     let created = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
     let created = Duration::from_nanos(created.saturating_mul(100));
-    let since_1601 = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        + Duration::from_secs(11_644_473_600);
+    let since_1601 =
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default() + Duration::from_secs(11_644_473_600);
     let start = since_1601
         .checked_sub(created)
         .filter(|_| ok != 0 && created != Duration::ZERO)

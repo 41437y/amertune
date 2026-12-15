@@ -19,8 +19,7 @@
 //! reader opens Sony's pads only; other HID pads are [`super::generic`]'s.
 
 use super::{
-    A, B, DOWN, LEFT, LEFT_SHOULDER, LEFT_STICK, MENU, PadState, RIGHT, RIGHT_SHOULDER,
-    RIGHT_STICK, UP, VIEW, X, Y,
+    A, B, DOWN, LEFT, LEFT_SHOULDER, LEFT_STICK, MENU, PadState, RIGHT, RIGHT_SHOULDER, RIGHT_STICK, UP, VIEW, X, Y,
 };
 
 const SONY: u16 = 0x054C;
@@ -135,10 +134,7 @@ fn parse_trigger_setting(raw: Option<&str>) -> TriggerSetting {
         "1" => TriggerSetting::ForceOn,
         "2" => TriggerSetting::Test,
         "3" => TriggerSetting::Demo,
-        _ if val.eq_ignore_ascii_case("on")
-            || val.eq_ignore_ascii_case("true")
-            || val.eq_ignore_ascii_case("yes") =>
-        {
+        _ if val.eq_ignore_ascii_case("on") || val.eq_ignore_ascii_case("true") || val.eq_ignore_ascii_case("yes") => {
             TriggerSetting::ForceOn
         }
         _ => TriggerSetting::Auto,
@@ -146,19 +142,15 @@ fn parse_trigger_setting(raw: Option<&str>) -> TriggerSetting {
 }
 
 fn trigger_setting() -> TriggerSetting {
-    static SETTING: std::sync::LazyLock<TriggerSetting> = std::sync::LazyLock::new(|| {
-        parse_trigger_setting(std::env::var("LARP_DS_TRIGGERS").ok().as_deref())
-    });
+    static SETTING: std::sync::LazyLock<TriggerSetting> =
+        std::sync::LazyLock::new(|| parse_trigger_setting(std::env::var("LARP_DS_TRIGGERS").ok().as_deref()));
     *SETTING
 }
 
 /// Trimmed boolean flag parser (`1`/`on`/`true`/`yes`).
 pub(super) fn parse_flag(raw: Option<&str>) -> bool {
     raw.map(str::trim).is_some_and(|v| {
-        v == "1"
-            || v.eq_ignore_ascii_case("on")
-            || v.eq_ignore_ascii_case("true")
-            || v.eq_ignore_ascii_case("yes")
+        v == "1" || v.eq_ignore_ascii_case("on") || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("yes")
     })
 }
 
@@ -226,15 +218,9 @@ fn sync_active_hooks() {
 }
 
 fn clear_effects() {
-    *HOOKED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Triggers::default();
-    *LEVELS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Triggers::default();
-    *TITLE_LIGHTBAR
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    *HOOKED.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Triggers::default();
+    *LEVELS.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Triggers::default();
+    *TITLE_LIGHTBAR.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
 }
 
 /// Optional DualSense lightbar override via `LARP_DS_LIGHTBAR`
@@ -352,25 +338,18 @@ static LEVELS: std::sync::Mutex<Triggers> = std::sync::Mutex::new(Triggers {
 });
 
 fn lock_triggers(slot: &'static std::sync::Mutex<Triggers>) -> Triggers {
-    *slot
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Live PS5-style trigger effect intensity (`0xFF` = not overridden live; falls
 /// back to `LARP_DS_TRIGGER_STRENGTH` env var, defaulting to `Strong`).
-static LIVE_TRIGGER_INTENSITY: std::sync::atomic::AtomicU8 =
-    std::sync::atomic::AtomicU8::new(0xFF);
+static LIVE_TRIGGER_INTENSITY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0xFF);
 
 fn configured_trigger_intensity() -> super::ps5_trigger::Intensity {
-    static INTENSITY: std::sync::LazyLock<super::ps5_trigger::Intensity> =
-        std::sync::LazyLock::new(|| {
-            let word = larp_core::switch::word(
-                "LARP_DS_TRIGGER_STRENGTH",
-                &["strong", "medium", "weak", "off"],
-            );
-            super::ps5_trigger::Intensity::parse(word)
-        });
+    static INTENSITY: std::sync::LazyLock<super::ps5_trigger::Intensity> = std::sync::LazyLock::new(|| {
+        let word = larp_core::switch::word("LARP_DS_TRIGGER_STRENGTH", &["strong", "medium", "weak", "off"]);
+        super::ps5_trigger::Intensity::parse(word)
+    });
     *INTENSITY
 }
 
@@ -450,9 +429,7 @@ pub(super) fn set_levels(left: f32, right: f32) {
     if RELEASING.load(std::sync::atomic::Ordering::Acquire) {
         return;
     }
-    let mut levels = LEVELS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut levels = LEVELS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     *levels = Triggers {
         left: vibration(left),
         right: vibration(right),
@@ -466,9 +443,8 @@ fn parse_wall_mode(raw: Option<&str>) -> bool {
 }
 
 fn trigger_rumble_wall() -> bool {
-    static WALL: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
-        parse_wall_mode(std::env::var("LARP_DS_TRIGGER_RUMBLE").ok().as_deref())
-    });
+    static WALL: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| parse_wall_mode(std::env::var("LARP_DS_TRIGGER_RUMBLE").ok().as_deref()));
     *WALL
 }
 
@@ -533,34 +509,24 @@ pub(super) fn set_live_lightbar(spec: Option<&str>) {
         }
     });
     if parsed.is_none() {
-        let mut title = TITLE_LIGHTBAR
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut title = TITLE_LIGHTBAR.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if title.is_none() {
             *title = Some(LIGHTBAR_DEFAULT);
         }
     }
-    *LIVE_LIGHTBAR
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(parsed);
+    *LIVE_LIGHTBAR.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(parsed);
 }
 
 /// The light bar to show: live F10 override when chosen, else `LARP_DS_LIGHTBAR`,
 /// else the title's live PS5 light bar colour.
 pub(super) fn lightbar() -> Option<[u8; 3]> {
-    let live = *LIVE_LIGHTBAR
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let live = *LIVE_LIGHTBAR.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     match live {
         Some(Some(rgb)) => Some(rgb),
-        Some(None) => *TITLE_LIGHTBAR
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner),
-        None => configured_lightbar().or_else(|| {
-            *TITLE_LIGHTBAR
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-        }),
+        Some(None) => *TITLE_LIGHTBAR.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+        None => {
+            configured_lightbar().or_else(|| *TITLE_LIGHTBAR.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+        }
     }
 }
 
@@ -604,29 +570,14 @@ pub(super) fn install_hook() {
     }
     let mut old = 0;
     // SAFETY: the slot is inside the mapped image.
-    if unsafe {
-        VirtualProtect(
-            slot.cast(),
-            std::mem::size_of::<usize>(),
-            PAGE_READWRITE,
-            &mut old,
-        )
-    } == 0
-    {
+    if unsafe { VirtualProtect(slot.cast(), std::mem::size_of::<usize>(), PAGE_READWRITE, &mut old) } == 0 {
         tracing::warn!("adaptive triggers: could not make the pad apply slot writable");
         return;
     }
     // SAFETY: writable now, and the original is called before it is replaced.
     unsafe { std::ptr::write_volatile(slot, apply_hook as *const () as usize) };
     // SAFETY: restore the page's protection.
-    unsafe {
-        VirtualProtect(
-            slot.cast(),
-            std::mem::size_of::<usize>(),
-            old,
-            &mut old,
-        )
-    };
+    unsafe { VirtualProtect(slot.cast(), std::mem::size_of::<usize>(), old, &mut old) };
     ORIGINAL.store(original, Ordering::Release);
     if active {
         tracing::info!("adaptive triggers: forwarding the title's DualSense effects");
@@ -648,10 +599,7 @@ pub(super) fn install_hook() {
 static ORIGINAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 #[cfg(windows)]
-unsafe extern "system" fn apply_hook(
-    pad: *mut std::ffi::c_void,
-    list: *const std::ffi::c_void,
-) -> u8 {
+unsafe extern "system" fn apply_hook(pad: *mut std::ffi::c_void, list: *const std::ffi::c_void) -> u8 {
     use std::sync::atomic::Ordering;
     larp_loader::vehicle_notch::set_pad(pad as usize);
     let original = ORIGINAL.load(Ordering::Acquire);
@@ -680,7 +628,11 @@ fn note_target(ty: i32, target: u32) {
     let mut seen = SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if seen.len() < 64 && !seen.contains(&(ty, target)) {
         seen.push((ty, target));
-        tracing::info!(kind = ty, target, "adaptive triggers: first effect of this kind for this target (0/1 motors, 2 L2, 3 R2, 4 light bar)");
+        tracing::info!(
+            kind = ty,
+            target,
+            "adaptive triggers: first effect of this kind for this target (0/1 motors, 2 L2, 3 R2, 4 light bar)"
+        );
     }
 }
 
@@ -694,15 +646,13 @@ unsafe fn capture(base: usize, list: *const std::ffi::c_void) {
         return;
     }
     // SAFETY: the title passes this layout.
-    let objects =
-        unsafe { std::ptr::read_unaligned(list.cast::<*const *const std::ffi::c_void>()) };
+    let objects = unsafe { std::ptr::read_unaligned(list.cast::<*const *const std::ffi::c_void>()) };
     let count = unsafe { std::ptr::read_unaligned((list as *const u8).add(8).cast::<u32>()) };
     if objects.is_null() || count == 0 || count > 64 {
         return;
     }
-    let in_image = |address: usize, size: usize| {
-        address >= base && address.saturating_add(size) <= base.saturating_add(IMAGE_MAX)
-    };
+    let in_image =
+        |address: usize, size: usize| address >= base && address.saturating_add(size) <= base.saturating_add(IMAGE_MAX);
     let mut found = lock_triggers(&HOOKED);
     for index in 0..count as usize {
         // SAFETY: checked pointer array.
@@ -722,8 +672,7 @@ unsafe fn capture(base: usize, list: *const std::ffi::c_void) {
         if !in_image(getter, 1) {
             continue;
         }
-        let getter: unsafe extern "system" fn(*const std::ffi::c_void) -> i32 =
-            unsafe { std::mem::transmute(getter) };
+        let getter: unsafe extern "system" fn(*const std::ffi::c_void) -> i32 = unsafe { std::mem::transmute(getter) };
         // SAFETY: a method of this object's vtable.
         let ty = unsafe { getter(object) };
         // SAFETY: the object has its target at +8 and its values from +0x10.
@@ -739,9 +688,7 @@ unsafe fn capture(base: usize, list: *const std::ffi::c_void) {
                 _ => None,
             };
             if let Some(colour) = colour {
-                *TITLE_LIGHTBAR
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(colour);
+                *TITLE_LIGHTBAR.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(colour);
             }
             continue;
         }
@@ -757,9 +704,7 @@ unsafe fn capture(base: usize, list: *const std::ffi::c_void) {
         let bytes = super::ps5_trigger::encode(effect);
         *slot = if bytes[0] == 0x05 { [0; 11] } else { bytes };
     }
-    *HOOKED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = found;
+    *HOOKED.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = found;
 }
 
 /// The D-pad hat (low nibble of the first button byte): 0 up, clockwise in
@@ -1030,12 +975,7 @@ pub(super) fn rumble_report_with_lightbar(
 /// Builds the shutdown output report sent when the game exits: stops both
 /// rumble motors, explicitly releases both DualSense adaptive triggers (`0x05`),
 /// and optionally restores the default light bar colour if the title changed it.
-pub(super) fn release_report(
-    pad: Sony,
-    bluetooth: bool,
-    length: usize,
-    reset_lightbar: bool,
-) -> Vec<u8> {
+pub(super) fn release_report(pad: Sony, bluetooth: bool, length: usize, reset_lightbar: bool) -> Vec<u8> {
     rumble_report_with_lightbar(
         pad,
         bluetooth,
@@ -1082,9 +1022,8 @@ fn parse_dualsense_mode(raw: Option<&str>) -> Mode {
 /// anything else only while XInput lists none.
 #[cfg(windows)]
 pub(super) fn mode() -> Mode {
-    static MODE: std::sync::LazyLock<Mode> = std::sync::LazyLock::new(|| {
-        parse_dualsense_mode(std::env::var("LARP_DUALSENSE").ok().as_deref())
-    });
+    static MODE: std::sync::LazyLock<Mode> =
+        std::sync::LazyLock::new(|| parse_dualsense_mode(std::env::var("LARP_DUALSENSE").ok().as_deref()));
     *MODE
 }
 
@@ -1108,7 +1047,10 @@ pub(crate) fn touchpad_map_enabled() -> bool {
 /// None with `LARP_DUALSENSE=0`, which reads no PlayStation pad.
 #[cfg(windows)]
 pub(super) fn present() -> bool {
-    mode() != Mode::Off && hid_paths().iter().any(|path| in_path(&String::from_utf16_lossy(path)).is_some())
+    mode() != Mode::Off
+        && hid_paths()
+            .iter()
+            .any(|path| in_path(&String::from_utf16_lossy(path)).is_some())
 }
 
 /// The PlayStation pad a HID device path names by its vendor and product
@@ -1168,33 +1110,28 @@ mod host {
     use std::time::{Duration, Instant};
 
     use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
-        DIGCF_DEVICEINTERFACE, DIGCF_PRESENT, SP_DEVICE_INTERFACE_DATA,
-        SP_DEVICE_INTERFACE_DETAIL_DATA_W, SetupDiDestroyDeviceInfoList,
-        SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW, SetupDiGetDeviceInterfaceDetailW,
+        DIGCF_DEVICEINTERFACE, DIGCF_PRESENT, SP_DEVICE_INTERFACE_DATA, SP_DEVICE_INTERFACE_DETAIL_DATA_W,
+        SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW,
+        SetupDiGetDeviceInterfaceDetailW,
     };
     use windows_sys::Win32::Devices::HumanInterfaceDevice::{
-        HIDD_ATTRIBUTES, HIDP_CAPS, HIDP_STATUS_SUCCESS, HidD_FreePreparsedData,
-        HidD_GetAttributes, HidD_GetFeature, HidD_GetHidGuid, HidD_GetPreparsedData,
-        HidD_GetSerialNumberString, HidP_GetCaps,
+        HIDD_ATTRIBUTES, HIDP_CAPS, HIDP_STATUS_SUCCESS, HidD_FreePreparsedData, HidD_GetAttributes, HidD_GetFeature,
+        HidD_GetHidGuid, HidD_GetPreparsedData, HidD_GetSerialNumberString, HidP_GetCaps,
     };
     use windows_sys::Win32::Foundation::{
-        CloseHandle, ERROR_IO_PENDING, GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE,
-        INVALID_HANDLE_VALUE, WAIT_TIMEOUT,
+        CloseHandle, ERROR_IO_PENDING, GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
+        WAIT_TIMEOUT,
     };
     use windows_sys::Win32::Storage::FileSystem::{
-        CreateFileW, FILE_FLAG_OVERLAPPED, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
-        ReadFile, WriteFile,
+        CreateFileW, FILE_FLAG_OVERLAPPED, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, ReadFile, WriteFile,
     };
-    use windows_sys::Win32::System::IO::{
-        CancelIoEx, GetOverlappedResult, GetOverlappedResultEx, OVERLAPPED,
-    };
+    use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, GetOverlappedResultEx, OVERLAPPED};
     use windows_sys::Win32::System::Threading::CreateEventW;
 
     use super::{
-        CONNECTED_NOW, DONGLE, PadState, RELEASING, SONY, Sony, Triggers, apply_split_click,
-        clear_effects, dongle_empty, effect_off, enabled, lightbar, mac, parse, raw_clicks,
-        release_report, resolve_trigger_transition, rumble_report_with_lightbar, serial_mac,
-        sync_active_hooks, triggers,
+        CONNECTED_NOW, DONGLE, PadState, RELEASING, SONY, Sony, Triggers, apply_split_click, clear_effects,
+        dongle_empty, effect_off, enabled, lightbar, mac, parse, raw_clicks, release_report,
+        resolve_trigger_transition, rumble_report_with_lightbar, serial_mac, sync_active_hooks, triggers,
     };
 
     /// How often to look for newly connected pads.
@@ -1453,10 +1390,7 @@ mod host {
             // SAFETY: `data` was obtained above and is released after its last use.
             let status = unsafe { HidP_GetCaps(data, &mut caps) };
             unsafe { HidD_FreePreparsedData(data) };
-            if status != HIDP_STATUS_SUCCESS
-                || caps.InputReportByteLength == 0
-                || caps.FeatureReportByteLength == 0
-            {
+            if status != HIDP_STATUS_SUCCESS || caps.InputReportByteLength == 0 || caps.FeatureReportByteLength == 0 {
                 return None;
             }
             Some(Self {
@@ -1492,13 +1426,8 @@ mod host {
         if pad == Sony::DualShock4 && bluetooth {
             let mut serial = [0u16; 128];
             // SAFETY: the buffer is as long as we say, in bytes.
-            let ok = unsafe {
-                HidD_GetSerialNumberString(
-                    handle,
-                    serial.as_mut_ptr().cast(),
-                    size_of_val(&serial) as u32,
-                )
-            };
+            let ok =
+                unsafe { HidD_GetSerialNumberString(handle, serial.as_mut_ptr().cast(), size_of_val(&serial) as u32) };
             let end = serial.iter().position(|&c| c == 0).unwrap_or(serial.len());
             return ok
                 .then(|| serial_mac(&String::from_utf16_lossy(&serial[..end])))
@@ -1558,9 +1487,7 @@ mod host {
             TWINS
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .retain(|(path, mac)| {
-                    paths.contains(path) && pads.iter().any(|pad| pad.mac == Some(*mac))
-                });
+                .retain(|(path, mac)| paths.contains(path) && pads.iter().any(|pad| pad.mac == Some(*mac)));
         }
         for path in paths {
             if RELEASING.load(Ordering::Acquire) {
@@ -1587,11 +1514,7 @@ mod host {
             // The Bluetooth HID service in the path; reports longer than USB's
             // 64 bytes are Bluetooth's too.
             let bluetooth = lower.contains("{00001124-") || reports.input.len() > 64;
-            let link = Link {
-                pad,
-                dongle,
-                bluetooth,
-            };
+            let link = Link { pad, dongle, bluetooth };
             let name = pad.name();
             // A paired pad that is switched off can still be listed over
             // Bluetooth, and the DualShock 4 adapter without a pad: it does
@@ -1631,10 +1554,7 @@ mod host {
                 if !RELEASING.load(Ordering::Acquire) {
                     tracing::info!(path = %lower, pad = name, bluetooth, "PlayStation pad already open over the other transport");
                     if let Some(mac) = mac {
-                        TWINS
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .push((path, mac));
+                        TWINS.lock().unwrap_or_else(PoisonError::into_inner).push((path, mac));
                     }
                 }
                 // SAFETY: just opened, nothing else has it.
@@ -1750,8 +1670,7 @@ mod host {
                     outgoing_triggers,
                     lightbar,
                 );
-                if !write(handle, wrote, &report) && !write_failed && !RELEASING.load(Ordering::Acquire)
-                {
+                if !write(handle, wrote, &report) && !write_failed && !RELEASING.load(Ordering::Acquire) {
                     write_failed = true;
                     tracing::info!(
                         pad = kind.name(),
@@ -1788,8 +1707,7 @@ mod host {
             }
             loop {
                 // SAFETY: the read started above.
-                let done =
-                    unsafe { GetOverlappedResultEx(handle, &overlapped, &mut got, QUIET_MS, 0) };
+                let done = unsafe { GetOverlappedResultEx(handle, &overlapped, &mut got, QUIET_MS, 0) };
                 if done != 0 {
                     if got == 0 {
                         break 'pad "read nothing";
@@ -1836,8 +1754,7 @@ mod host {
             } else {
                 parse(kind, report, bluetooth).map(|mut state| {
                     if touchpad_mode != super::super::touchpad::TouchpadMode::Off {
-                        let packets =
-                            super::super::touchpad::parse_report(kind, report, bluetooth);
+                        let packets = super::super::touchpad::parse_report(kind, report, bluetooth);
                         let (create_held, click_held) = raw_clicks(kind, report, bluetooth);
                         let now = Instant::now();
                         let out = touchpad.update(
@@ -1861,10 +1778,8 @@ mod host {
                             pulse_update = Some(None);
                         }
                         if out.pulse_buttons != 0 {
-                            pulse_update = Some(Some((
-                                out.pulse_buttons,
-                                now + super::super::touchpad::PULSE_DURATION,
-                            )));
+                            pulse_update =
+                                Some(Some((out.pulse_buttons, now + super::super::touchpad::PULSE_DURATION)));
                         }
                     }
                     Some(state)
@@ -1881,17 +1796,11 @@ mod host {
                 pad.releasing = true;
             }
             if reports.output > 0 && !wrote.is_null() {
-                let report =
-                    release_report(kind, bluetooth, reports.output, sent_lightbar.is_some());
+                let report = release_report(kind, bluetooth, reports.output, sent_lightbar.is_some());
                 let _ = write(handle, wrote, &report);
             }
         }
-        tracing::info!(
-            why,
-            pad = kind.name(),
-            bluetooth,
-            "PlayStation pad disconnected"
-        );
+        tracing::info!(why, pad = kind.name(), bluetooth, "PlayStation pad disconnected");
         // Release adaptive triggers before closing the HID handle so resistance
         // does not stick until the pad is power-cycled (#1285).
         release_adaptive_triggers(handle, wrote, kind, bluetooth, reports.output);
@@ -1909,13 +1818,7 @@ mod host {
 
     /// Writes DualSense `effect_off` (mode `0x05`) on both triggers. No-op for
     /// DualShock 4 or when output reports / write event are unavailable.
-    fn release_adaptive_triggers(
-        handle: HANDLE,
-        wrote: HANDLE,
-        kind: Sony,
-        bluetooth: bool,
-        output_len: usize,
-    ) {
+    fn release_adaptive_triggers(handle: HANDLE, wrote: HANDLE, kind: Sony, bluetooth: bool, output_len: usize) {
         if kind != Sony::DualSense || output_len == 0 || wrote.is_null() {
             return;
         }
@@ -1996,9 +1899,7 @@ mod host {
                     cbSize: size_of::<SP_DEVICE_INTERFACE_DATA>() as u32,
                     ..std::mem::zeroed()
                 };
-                if SetupDiEnumDeviceInterfaces(set, std::ptr::null(), &guid, index, &mut interface)
-                    == 0
-                {
+                if SetupDiEnumDeviceInterfaces(set, std::ptr::null(), &guid, index, &mut interface) == 0 {
                     break;
                 }
                 let mut size = 0;
@@ -2015,9 +1916,7 @@ mod host {
                 }
                 // u64s keep the detail's alignment.
                 let mut buffer = vec![0u64; (size as usize).div_ceil(8)];
-                let detail = buffer
-                    .as_mut_ptr()
-                    .cast::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>();
+                let detail = buffer.as_mut_ptr().cast::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>();
                 (*detail).cbSize = size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32;
                 if SetupDiGetDeviceInterfaceDetailW(
                     set,
@@ -2031,9 +1930,7 @@ mod host {
                     continue;
                 }
                 let start = std::ptr::addr_of!((*detail).DevicePath).cast::<u16>();
-                let room = (size as usize
-                    - std::mem::offset_of!(SP_DEVICE_INTERFACE_DETAIL_DATA_W, DevicePath))
-                    / 2;
+                let room = (size as usize - std::mem::offset_of!(SP_DEVICE_INTERFACE_DETAIL_DATA_W, DevicePath)) / 2;
                 let wide = std::slice::from_raw_parts(start, room);
                 let end = wide.iter().position(|&c| c == 0).unwrap_or(room);
                 paths.push(wide[..end].to_vec());
@@ -2056,10 +1953,26 @@ mod tests {
         let mut level = [0u8; 11];
         level[0] = 0x26;
         level[9] = 40;
-        let built = Triggers { left: [0; 11], right: weapon };
-        let levels = Triggers { left: level, right: level };
-        assert_eq!(per_trigger(built, levels), Triggers { left: level, right: weapon });
-        assert_eq!(per_trigger(Triggers::default(), levels), levels, "no effect: the levels");
+        let built = Triggers {
+            left: [0; 11],
+            right: weapon,
+        };
+        let levels = Triggers {
+            left: level,
+            right: level,
+        };
+        assert_eq!(
+            per_trigger(built, levels),
+            Triggers {
+                left: level,
+                right: weapon
+            }
+        );
+        assert_eq!(
+            per_trigger(Triggers::default(), levels),
+            levels,
+            "no effect: the levels"
+        );
         assert_eq!(per_trigger(built, Triggers::default()), built, "no level: the effects");
     }
 
@@ -2105,15 +2018,10 @@ mod tests {
             Some(physical)
         );
         assert_eq!(
-            slots(Mode::Auto, xinput, &mut assigned, || panic!(
-                "HID not needed"
-            )),
+            slots(Mode::Auto, xinput, &mut assigned, || panic!("HID not needed")),
             xinput
         );
-        assert_eq!(
-            slots(Mode::Off, none, &mut assigned, || panic!("HID disabled")),
-            none
-        );
+        assert_eq!(slots(Mode::Off, none, &mut assigned, || panic!("HID disabled")), none);
         assert_eq!(
             slots(Mode::Auto, none, &mut assigned, || vec![(2, physical)])[0],
             Some(physical)
@@ -2171,10 +2079,7 @@ mod tests {
         report[9] = 0x20 | 0x01; // options, L1
         let pad = parse(Sony::DualSense, &report, false).unwrap();
         assert_eq!(pad.buttons, A | RIGHT | MENU | LEFT_SHOULDER);
-        assert_eq!(
-            (pad.left_x, pad.left_y, pad.left_trigger),
-            (-1.0, -1.0, 1.0)
-        );
+        assert_eq!((pad.left_x, pad.left_y, pad.left_trigger), (-1.0, -1.0, 1.0));
         assert!(pad.right_x.abs() < 0.01 && pad.right_y.abs() < 0.01);
     }
 
@@ -2187,10 +2092,7 @@ mod tests {
         report[9] = 0x80 | 8; // triangle, D-pad centred
         let pad = parse(Sony::DualSense, &report, true).unwrap();
         assert_eq!(pad.buttons, Y);
-        assert_eq!(
-            (pad.left_y, pad.right_x, pad.right_trigger),
-            (1.0, 1.0, 1.0)
-        );
+        assert_eq!((pad.left_y, pad.right_x, pad.right_trigger), (1.0, 1.0, 1.0));
         // the same bytes over USB are not a pad report
         assert_eq!(parse(Sony::DualSense, &report, false), None);
     }
@@ -2272,10 +2174,7 @@ mod tests {
         usb[9] = 255;
         let pad = parse(Sony::DualShock4, &usb, false).unwrap();
         assert_eq!(pad.buttons, B | RIGHT | VIEW | RIGHT_STICK);
-        assert_eq!(
-            (pad.right_x, pad.right_y, pad.right_trigger),
-            (1.0, 1.0, 1.0)
-        );
+        assert_eq!((pad.right_x, pad.right_y, pad.right_trigger), (1.0, 1.0, 1.0));
         assert!(at_rest(pad.left_x) && at_rest(pad.left_y) && pad.left_trigger == 0.0);
         // The same 0x01 report on Bluetooth, before the full ones: the 10
         // bytes the pad sends then.
@@ -2614,18 +2513,12 @@ mod tests {
 
     #[test]
     fn live_lightbar_override_updates_and_returns_to_dynamic() {
-        let _guard = STATE_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _guard = STATE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         struct Reset;
         impl Drop for Reset {
             fn drop(&mut self) {
-                *LIVE_LIGHTBAR
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-                *TITLE_LIGHTBAR
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+                *LIVE_LIGHTBAR.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+                *TITLE_LIGHTBAR.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
             }
         }
         let _reset = Reset;
@@ -2638,10 +2531,7 @@ mod tests {
         assert_eq!(lightbar(), Some(LIGHTBAR_DEFAULT));
         set_live_lightbar(Some("dynamic"));
         assert_eq!(lightbar(), Some(LIGHTBAR_DEFAULT));
-        *TITLE_LIGHTBAR
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) =
-            Some(title_presets::LIGHTBAR_RED);
+        *TITLE_LIGHTBAR.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(title_presets::LIGHTBAR_RED);
         assert_eq!(lightbar(), Some(title_presets::LIGHTBAR_RED));
     }
 
@@ -2650,9 +2540,7 @@ mod tests {
     fn live_trigger_intensity_scales_and_releases_active_effects() {
         use std::sync::atomic::Ordering;
 
-        let _guard = STATE_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _guard = STATE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
 
         struct Reset;
         impl Drop for Reset {
@@ -2672,9 +2560,7 @@ mod tests {
             end: 6,
             strength: 8,
         });
-        *HOOKED
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Triggers {
+        *HOOKED.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Triggers {
             left: [0; 11],
             right: weapon,
         };
@@ -2688,7 +2574,14 @@ mod tests {
         set_live_trigger_intensity("off");
         assert_eq!(triggers(), Triggers::default());
         assert_eq!(
-            resolve_trigger_transition(Triggers { left: [0; 11], right: weapon }, triggers()).right,
+            resolve_trigger_transition(
+                Triggers {
+                    left: [0; 11],
+                    right: weapon
+                },
+                triggers()
+            )
+            .right,
             effect_off()
         );
         // Switching back to strong restores the original full-strength effect immediately.
@@ -2702,9 +2595,7 @@ mod tests {
         use std::sync::atomic::Ordering;
         use std::time::{Duration, Instant};
 
-        let _guard = STATE_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _guard = STATE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
 
         struct Reset;
         impl Drop for Reset {
@@ -2742,13 +2633,8 @@ mod tests {
             right: weapon,
         };
         host::insert_test_pad(9001, true);
-        *HOOKED
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = active;
-        *TITLE_LIGHTBAR
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) =
-            Some(title_presets::LIGHTBAR_RED);
+        *HOOKED.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = active;
+        *TITLE_LIGHTBAR.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(title_presets::LIGHTBAR_RED);
         assert_eq!(triggers(), active);
         assert_eq!(lightbar(), Some(title_presets::LIGHTBAR_RED));
 
@@ -2771,9 +2657,7 @@ mod tests {
         RELEASING.store(false, Ordering::Release);
         super::super::haptics::reset_for_test();
         host::insert_test_pad(9002, true);
-        *HOOKED
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = active;
+        *HOOKED.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = active;
         let disconnector = std::thread::spawn(|| {
             std::thread::sleep(Duration::from_millis(15));
             let rel = release_report(Sony::DualSense, false, 48, true);

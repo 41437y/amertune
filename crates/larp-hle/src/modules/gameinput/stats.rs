@@ -339,14 +339,30 @@ pub(super) fn rumble(wait: Duration) {
 /// A state worth matching across devices: not at rest.
 fn active(p: &PadState) -> bool {
     p.buttons != 0
-        || [p.left_trigger, p.right_trigger, p.left_x, p.left_y, p.right_x, p.right_y]
-            .iter()
-            .any(|v| v.abs() > 0.25)
+        || [
+            p.left_trigger,
+            p.right_trigger,
+            p.left_x,
+            p.left_y,
+            p.right_x,
+            p.right_y,
+        ]
+        .iter()
+        .any(|v| v.abs() > 0.25)
 }
 
 /// The same state, to a few hundredths on each axis.
 fn same(a: &PadState, b: &PadState) -> bool {
-    let axes = |p: &PadState| [p.left_trigger, p.right_trigger, p.left_x, p.left_y, p.right_x, p.right_y];
+    let axes = |p: &PadState| {
+        [
+            p.left_trigger,
+            p.right_trigger,
+            p.left_x,
+            p.left_y,
+            p.right_x,
+            p.right_y,
+        ]
+    };
     a.buttons == b.buttons && axes(a).iter().zip(axes(b)).all(|(x, y)| (x - y).abs() < 0.03)
 }
 
@@ -423,8 +439,7 @@ pub(super) fn presented() {
         }
     }
     // Done with: read, and its second present after.
-    s.followed
-        .retain(|c| !matches!(c.picked, Some((_, _, n)) if n >= 2));
+    s.followed.retain(|c| !matches!(c.picked, Some((_, _, n)) if n >= 2));
 }
 
 /// The report's line (`larp_gpu::on_every_report`).
@@ -432,10 +447,14 @@ pub(super) fn report() {
     if !collecting() {
         return;
     }
-    let packets: Vec<u64> =
-        super::HOST_PACKETS.iter().map(|n| n.swap(0, std::sync::atomic::Ordering::Relaxed)).collect();
-    let steps: Vec<u64> =
-        super::HOST_PACKET_STEPS.iter().map(|n| n.swap(0, std::sync::atomic::Ordering::Relaxed)).collect();
+    let packets: Vec<u64> = super::HOST_PACKETS
+        .iter()
+        .map(|n| n.swap(0, std::sync::atomic::Ordering::Relaxed))
+        .collect();
+    let steps: Vec<u64> = super::HOST_PACKET_STEPS
+        .iter()
+        .map(|n| n.swap(0, std::sync::atomic::Ordering::Relaxed))
+        .collect();
     tracing::debug!(
         "host pads since the last line: packet number changes per slot {packets:?}, its rise per slot {steps:?} \
          (a rise above the changes: several changes of the host's state between two polls); a host pad used since \
@@ -485,7 +504,11 @@ pub(super) fn report() {
     for i in 0..PAD_DEVICES {
         let (n, dropped) = (std::mem::take(&mut s.made[i]), std::mem::take(&mut s.dropped[i]));
         if n != 0 || dropped != 0 {
-            let unread = s.followed.iter().filter(|c| c.device == i && c.picked.is_none()).count();
+            let unread = s
+                .followed
+                .iter()
+                .filter(|c| c.device == i && c.picked.is_none())
+                .count();
             made.push(format!(
                 "device {i} {n} ({unread} not read by the title yet, {dropped} no longer followed)"
             ));
@@ -524,8 +547,16 @@ pub(super) fn report() {
         std::mem::take(&mut s.rumbles) as f64 / frames as f64,
         s.set_state.ms(),
         s.rumble_wait.ms(),
-        if made.is_empty() { "none".into() } else { made.join(", ") },
-        if trails.is_empty() { "none".into() } else { trails.join(", ") },
+        if made.is_empty() {
+            "none".into()
+        } else {
+            made.join(", ")
+        },
+        if trails.is_empty() {
+            "none".into()
+        } else {
+            trails.join(", ")
+        },
         s.to_pickup.ms(),
         s.to_pickup_frames.plain(),
         s.to_present.ms(),
@@ -561,11 +592,7 @@ mod tests {
         fn event(&self, event: &tracing::Event<'_>) {
             struct Text(String);
             impl tracing::field::Visit for Text {
-                fn record_debug(
-                    &mut self,
-                    field: &tracing::field::Field,
-                    value: &dyn std::fmt::Debug,
-                ) {
+                fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
                     if field.name() == "message" {
                         self.0 = format!("{value:?}");
                     }
@@ -573,10 +600,7 @@ mod tests {
             }
             let mut text = Text(String::new());
             event.record(&mut text);
-            self.0
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(text.0);
+            self.0.lock().unwrap_or_else(PoisonError::into_inner).push(text.0);
         }
 
         fn enter(&self, _: &Id) {}
@@ -658,12 +682,8 @@ mod tests {
                 last_poll_start: s.last_poll_start,
                 last_frame: s.last_frame,
                 polled: POLLED.load(Ordering::Relaxed),
-                host_packets: std::array::from_fn(|i| {
-                    super::super::HOST_PACKETS[i].load(Ordering::Relaxed)
-                }),
-                host_packet_steps: std::array::from_fn(|i| {
-                    super::super::HOST_PACKET_STEPS[i].load(Ordering::Relaxed)
-                }),
+                host_packets: std::array::from_fn(|i| super::super::HOST_PACKETS[i].load(Ordering::Relaxed)),
+                host_packet_steps: std::array::from_fn(|i| super::super::HOST_PACKET_STEPS[i].load(Ordering::Relaxed)),
             }
         }
     }
@@ -673,7 +693,10 @@ mod tests {
         let _serial = serial();
         let before = Snapshot::capture();
         let lines = Arc::new(Mutex::new(Vec::new()));
-        let active_pad = PadState { buttons: 1, ..Default::default() };
+        let active_pad = PadState {
+            buttons: 1,
+            ..Default::default()
+        };
         let idle_pad = PadState::default();
 
         tracing::subscriber::with_default(Lines(lines.clone(), tracing::Level::INFO), || {
@@ -713,7 +736,10 @@ mod tests {
             c.store(0, Ordering::Relaxed);
         }
         let lines = Arc::new(Mutex::new(Vec::new()));
-        let active_pad = PadState { buttons: 1, ..Default::default() };
+        let active_pad = PadState {
+            buttons: 1,
+            ..Default::default()
+        };
         let idle_pad = PadState::default();
 
         tracing::subscriber::with_default(Lines(lines.clone(), tracing::Level::DEBUG), || {
@@ -742,21 +768,9 @@ mod tests {
 
         let lines = lines.lock().unwrap_or_else(PoisonError::into_inner);
         assert_eq!(lines.len(), 2, "{lines:#?}");
-        assert!(
-            lines[0].starts_with("host pads since the last line: "),
-            "{}",
-            lines[0]
-        );
-        assert!(
-            lines[0].contains("packet number changes per slot [2,"),
-            "{}",
-            lines[0]
-        );
-        assert!(
-            lines[0].contains("its rise per slot [3,"),
-            "{}",
-            lines[0]
-        );
+        assert!(lines[0].starts_with("host pads since the last line: "), "{}", lines[0]);
+        assert!(lines[0].contains("packet number changes per slot [2,"), "{}", lines[0]);
+        assert!(lines[0].contains("its rise per slot [3,"), "{}", lines[0]);
         assert!(lines[1].starts_with("input over "), "{}", lines[1]);
         assert!(
             lines[1].contains("device 0: current 1.00/frame (most 1), not found 1, reference too old 0"),

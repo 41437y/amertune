@@ -631,9 +631,11 @@ extern "C" fn state_seen(this: usize, desc: usize, ret: usize) {
         TRANS_TO.store(p20, Ordering::Relaxed);
         TRANS_FROM.store(p10, Ordering::Relaxed);
         TRANS_N.fetch_add(1, Ordering::Release);
-        // Aim start with the test on: the precise state written at once.
+        // Aim start with the test on: the click goes to the title from now,
+        // for two presented frames.
         if HELD.load(Ordering::Relaxed) && p10 == IDLE_STATE.load(Ordering::Relaxed) && p20 == a {
-            force_precise_state();
+            CLICK_FROM.store(larp_gpu::queue::presented() + 1, Ordering::Release);
+            CLICK_SINCE_POLL.store(true, Ordering::Release);
         }
     }
     let ret = (ret as u64).wrapping_sub(b);
@@ -671,8 +673,31 @@ static TRANS_N: AtomicU64 = AtomicU64::new(0);
 static WHERE: Mutex<Vec<u64>> = Mutex::new(Vec::new());
 static WHERE_ROUNDS: AtomicU32 = AtomicU32::new(0);
 static FORCED_N: AtomicU32 = AtomicU32::new(0);
+/// The synced click: the frame it started on (plus one; 0: none), and
+/// whether no poll has carried it yet.
+static CLICK_FROM: AtomicU64 = AtomicU64::new(0);
+static CLICK_SINCE_POLL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+const CLICK_FRAMES: u64 = 2;
+
+/// For the pad poll (`gameinput`): whether the right stick is to be held now.
+/// Held from the poll after the aim entered the assisted state, for at least
+/// one poll and `CLICK_FRAMES` presented frames.
+pub fn click_now() -> bool {
+    let from = CLICK_FROM.load(Ordering::Acquire);
+    if from == 0 {
+        return false;
+    }
+    let first = CLICK_SINCE_POLL.swap(false, Ordering::AcqRel);
+    if first || larp_gpu::queue::presented() + 1 < from + CLICK_FRAMES {
+        return true;
+    }
+    CLICK_FROM.store(0, Ordering::Release);
+    FORCED_N.fetch_add(1, Ordering::Relaxed);
+    false
+}
 
 /// Writes the precise state into every place still standing (at most 8).
+#[allow(dead_code)]
 fn force_precise_state() {
     let p = PRECISE_STATE.load(Ordering::Relaxed);
     if p == 0 {
@@ -1114,9 +1139,9 @@ fn watch(base: usize) {
     }
 }
 
-/// Insert switches the state test: while on, at each aim start (not aiming
-/// -> assisted) the precise state is written where the scans found the
-/// current state ([`force_precise_state`]).
+/// Insert switches the synced click: while on, at each aim start (the title's
+/// aim enters the assisted state) the right stick is clicked for the title at
+/// once ([`click_now`]), not after a fixed delay.
 static HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn hold_test(_base: usize) {
