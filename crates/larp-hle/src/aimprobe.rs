@@ -562,14 +562,9 @@ fn witness_precise(b: u64) -> Option<bool> {
 /// title applies and clears), the request applied (+0x340, a pointer: one
 /// value in assisted aim, another in precise aim), and the witness (+0x5dc).
 const WATCHES: [(u64, u64, u64, &str); 3] = [
-    (
-        STATE_DESC,
-        0x20,
-        8,
-        "aim state desc +0x20 (info whose flag picks the precise clip set)",
-    ),
-    (STATE_DESC, 0x10, 8, "aim state desc +0x10"),
     (0x1c, 0x1c0, 4, "request id +0x1c0"),
+    (0x1c, 0x340, 8, "request +0x340"),
+    (0x0f, 0x182d, 1, "component 0x0f +0x182d"),
 ];
 /// Not a component: the watch's "component" for the aim state descriptor the
 /// title's method at title+0x1109dd0 is given (its second argument) for the
@@ -579,18 +574,56 @@ const STATE_DESC: u64 = u64::MAX;
 static DESC: AtomicU64 = AtomicU64::new(0);
 static STATE_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 
-/// At the entry of title+0x1109dd0 (`this`, `desc`): keeps `desc` when
-/// `this` is the local player's (its ped at +0x10).
-extern "C" fn state_seen(this: usize, desc: usize) {
+/// Calls of title+0x1109dd0 for the local player seen, by caller (return
+/// address), and the descriptor's two info pointers (+0x10, +0x20): their
+/// flags pick the aim's clip set (title+0x110a140).
+const COMBOS: usize = 32;
+static COMBO_RET: [AtomicU64; COMBOS] = [const { AtomicU64::new(0) }; COMBOS];
+static COMBO_P10: [AtomicU64; COMBOS] = [const { AtomicU64::new(0) }; COMBOS];
+static COMBO_P20: [AtomicU64; COMBOS] = [const { AtomicU64::new(0) }; COMBOS];
+static COMBO_N: [AtomicU32; COMBOS] = [const { AtomicU32::new(0) }; COMBOS];
+/// The aim's clip request id (component 0x1c +0x1c0's last aim value) when the
+/// combo was last seen: tells assisted (0xec345767) from precise (0xb7f462d5).
+static COMBO_MODE: [AtomicU32; COMBOS] = [const { AtomicU32::new(0) }; COMBOS];
+static LAST_AIM_ID: AtomicU32 = AtomicU32::new(0);
+
+/// At the entry of title+0x1109dd0 (`this`, `desc`, and the caller's return
+/// address): tallies the local player's calls.
+extern "C" fn state_seen(this: usize, desc: usize, ret: usize) {
     let b = WATCH_BASE.load(Ordering::Relaxed) as u64;
-    if b == 0 || this == 0 {
+    if b == 0 || this == 0 || desc == 0 {
         return;
     }
     let Some(player) = read_u64(b + LOCAL_PLAYER as u64) else {
         return;
     };
-    if read_u64(this as u64 + 0x10) == Some(player) && DESC.swap(desc as u64, Ordering::Relaxed) != desc as u64 {
-        // Said once in a while only: the watch thread logs the address it arms.
+    if read_u64(this as u64 + 0x10) != Some(player) {
+        return;
+    }
+    DESC.store(desc as u64, Ordering::Relaxed);
+    let (Some(p10), Some(p20)) = (read_u64(desc as u64 + 0x10), read_u64(desc as u64 + 0x20)) else {
+        return;
+    };
+    let ret = (ret as u64).wrapping_sub(b);
+    for i in 0..COMBOS {
+        let r = COMBO_RET[i].load(Ordering::Relaxed);
+        let same =
+            r == ret && COMBO_P10[i].load(Ordering::Relaxed) == p10 && COMBO_P20[i].load(Ordering::Relaxed) == p20;
+        if same {
+            COMBO_N[i].fetch_add(1, Ordering::Relaxed);
+            COMBO_MODE[i].store(LAST_AIM_ID.load(Ordering::Relaxed), Ordering::Relaxed);
+            return;
+        }
+        if r == 0
+            && COMBO_RET[i]
+                .compare_exchange(0, ret, Ordering::AcqRel, Ordering::Relaxed)
+                .is_ok()
+        {
+            COMBO_P10[i].store(p10, Ordering::Relaxed);
+            COMBO_P20[i].store(p20, Ordering::Relaxed);
+            COMBO_N[i].store(1, Ordering::Relaxed);
+            return;
+        }
     }
 }
 
@@ -614,6 +647,8 @@ extern "C" fn state_hook() {
         "movups [rsp + 0x50], xmm3",
         "movups [rsp + 0x60], xmm4",
         "movups [rsp + 0x70], xmm5",
+        // The caller's return address, above our 8 pushes and 0x88 bytes.
+        "mov r8, [rsp + 0xc8]",
         "call {seen}",
         "movups xmm0, [rsp + 0x20]",
         "movups xmm1, [rsp + 0x30]",
@@ -681,6 +716,9 @@ unsafe extern "system" fn on_watch(
     };
     // One slot per writer and value written (low 16 bits), so each value's
     // first writer keeps its stack.
+    if WATCHES[w].1 == 0x1c0 && (value == 0xec34_5767 || value == 0xb7f4_62d5) {
+        LAST_AIM_ID.store(value as u32, Ordering::Relaxed);
+    }
     let rva = ctx.Rip.wrapping_sub(WATCH_BASE.load(Ordering::Relaxed) as u64) & 0xfff_ffff_ffff;
     let key = (rva << 20) | ((value & 0xffff) << 2) | w as u64;
     for i in 0..SLOTS {
@@ -841,6 +879,31 @@ fn watch(base: usize) {
             "aim watch: {addrs:x?}, {armed} threads armed, image {b:#x}, held: {}\n",
             HELD.load(Ordering::Relaxed)
         );
+        let _ = writeln!(
+            text,
+            "\naim state calls (caller rva, desc+0x10, desc+0x20, count, aim id when last seen):"
+        );
+        for i in 0..COMBOS {
+            let r = COMBO_RET[i].load(Ordering::Relaxed);
+            if r == 0 {
+                continue;
+            }
+            let p = |v: u64| {
+                if v > b && v < b + 0x1_0000_0000 {
+                    format!("title+{:#x}", v - b)
+                } else {
+                    format!("{v:#x}")
+                }
+            };
+            let _ = writeln!(
+                text,
+                "state {r:#x} {} {} {} {:#x}",
+                p(COMBO_P10[i].load(Ordering::Relaxed)),
+                p(COMBO_P20[i].load(Ordering::Relaxed)),
+                COMBO_N[i].load(Ordering::Relaxed),
+                COMBO_MODE[i].load(Ordering::Relaxed)
+            );
+        }
         for i in 0..SLOTS {
             let key = KEYS[i].load(Ordering::Relaxed);
             if key == 0 {
