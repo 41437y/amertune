@@ -166,6 +166,7 @@ fn run() {
             if !fresh {
                 continue;
             }
+            tracing::info!(label, "view probe: key");
             let t = std::time::Instant::now();
             match cands.as_mut() {
                 Some(list) => {
