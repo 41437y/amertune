@@ -30,6 +30,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -123,6 +124,9 @@ pub fn install(blake3_hex: &str, base: usize) {
         Ok(()) => tracing::info!("aim probe: aim state method hooked"),
         Err(e) => tracing::warn!("aim probe: aim state method not hooked: {e}"),
     }
+    let _ = std::thread::Builder::new()
+        .name("aim-probe-scan".into())
+        .spawn(scan_loop);
     let _ = std::thread::Builder::new()
         .name("aim-probe-auto".into())
         .spawn(move || hold_test(base));
@@ -569,11 +573,6 @@ const WATCHES: [(u64, u64, u64, &str); 3] = [
 /// Not a component: the object the local player's ped points to at +0xdd8.
 const PED_DD8: u64 = u64::MAX - 1;
 
-/// The suspected aim state pointer: its value seen in assisted and in
-/// precise aim (from the aim clip request id at the time).
-static ASSISTED_PTR: AtomicU64 = AtomicU64::new(0);
-static PRECISE_PTR: AtomicU64 = AtomicU64::new(0);
-
 fn ped_dd8(b: u64) -> Option<u64> {
     let player = read_u64(b + LOCAL_PLAYER as u64).filter(|&p| ptr_ok(p))?;
     read_u64(player + 0xdd8).filter(|&p| ptr_ok(p))
@@ -616,6 +615,23 @@ extern "C" fn state_seen(this: usize, desc: usize, ret: usize) {
     let (Some(p10), Some(p20)) = (read_u64(desc as u64 + 0x10), read_u64(desc as u64 + 0x20)) else {
         return;
     };
+    if read_u32(desc as u64) == Some(1) {
+        // A state change: from +0x10 to +0x20. The first one seen is the
+        // first aim: from "not aiming" to assisted.
+        let _ = IDLE_STATE.compare_exchange(0, p10, Ordering::AcqRel, Ordering::Relaxed);
+        let _ = ASSISTED_STATE.compare_exchange(0, p20, Ordering::AcqRel, Ordering::Relaxed);
+        let a = ASSISTED_STATE.load(Ordering::Relaxed);
+        if p10 == a && p20 != IDLE_STATE.load(Ordering::Relaxed) {
+            let _ = PRECISE_STATE.compare_exchange(0, p20, Ordering::AcqRel, Ordering::Relaxed);
+        }
+        TRANS_TO.store(p20, Ordering::Relaxed);
+        TRANS_FROM.store(p10, Ordering::Relaxed);
+        TRANS_N.fetch_add(1, Ordering::Release);
+        // Aim start with the test on: the precise state written at once.
+        if HELD.load(Ordering::Relaxed) && p10 == IDLE_STATE.load(Ordering::Relaxed) && p20 == a {
+            force_precise_state();
+        }
+    }
     let ret = (ret as u64).wrapping_sub(b);
     for i in 0..COMBOS {
         let r = COMBO_RET[i].load(Ordering::Relaxed);
@@ -636,6 +652,119 @@ extern "C" fn state_seen(this: usize, desc: usize, ret: usize) {
             COMBO_N[i].store(1, Ordering::Relaxed);
             return;
         }
+    }
+}
+
+/// The aim's states, learnt from the first changes seen, and the last change.
+static IDLE_STATE: AtomicU64 = AtomicU64::new(0);
+static ASSISTED_STATE: AtomicU64 = AtomicU64::new(0);
+static PRECISE_STATE: AtomicU64 = AtomicU64::new(0);
+static TRANS_FROM: AtomicU64 = AtomicU64::new(0);
+static TRANS_TO: AtomicU64 = AtomicU64::new(0);
+static TRANS_N: AtomicU64 = AtomicU64::new(0);
+/// Where the current state is kept, as far as the scans tell: the places
+/// that held each state the aim was in after every change seen.
+static WHERE: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+static WHERE_ROUNDS: AtomicU32 = AtomicU32::new(0);
+static FORCED_N: AtomicU32 = AtomicU32::new(0);
+
+/// Writes the precise state into every place still standing (at most 8).
+fn force_precise_state() {
+    let p = PRECISE_STATE.load(Ordering::Relaxed);
+    if p == 0 {
+        return;
+    }
+    let Ok(places) = WHERE.try_lock() else { return };
+    if places.is_empty() || places.len() > 8 {
+        return;
+    }
+    use windows_sys::Win32::System::Diagnostics::Debug::WriteProcessMemory;
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    for &at in places.iter() {
+        let mut done = 0usize;
+        // SAFETY: 8 bytes of our own process the scans read; the OS fails on a page it cannot write.
+        unsafe { WriteProcessMemory(GetCurrentProcess(), at as *const _, (&raw const p).cast(), 8, &mut done) };
+    }
+    FORCED_N.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Every 8-byte-aligned place in committed writable memory holding `value`.
+fn scan_for(value: u64) -> Vec<u64> {
+    use windows_sys::Win32::System::Memory::{
+        MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE_READWRITE, PAGE_GUARD, PAGE_READWRITE, PAGE_WRITECOPY,
+        VirtualQuery,
+    };
+    let mut found = Vec::new();
+    let mut at: usize = 0x1_0000;
+    let mut buf = vec![0u8; 4 << 20];
+    while at < 0x7fff_ffff_0000 {
+        // SAFETY: a zeroed struct of ours, filled by the query.
+        let mut mbi: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: as above.
+        if unsafe {
+            VirtualQuery(
+                at as *const _,
+                &mut mbi,
+                std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+            )
+        } == 0
+        {
+            break;
+        }
+        let start = mbi.BaseAddress as usize;
+        let size = mbi.RegionSize;
+        let writable = mbi.Protect & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE) != 0;
+        if mbi.State == MEM_COMMIT && writable && mbi.Protect & PAGE_GUARD == 0 {
+            let mut off = 0;
+            while off < size {
+                let n = (size - off).min(buf.len());
+                let mut done = 0usize;
+                // SAFETY: `buf` has room for `n` bytes; the source is only read.
+                let ok = unsafe {
+                    windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory(
+                        windows_sys::Win32::System::Threading::GetCurrentProcess(),
+                        (start + off) as *const _,
+                        buf.as_mut_ptr().cast(),
+                        n,
+                        &mut done,
+                    )
+                };
+                if ok != 0 {
+                    for (k, q) in buf[..done].chunks_exact(8).enumerate() {
+                        if u64::from_le_bytes(q.try_into().unwrap_or([0; 8])) == value {
+                            found.push((start + off + k * 8) as u64);
+                        }
+                    }
+                }
+                off += n;
+            }
+        }
+        at = start + size.max(0x1000);
+    }
+    found
+}
+
+/// After each state change: the first scan finds every place holding the new
+/// state, the next ones keep the places that now hold the new state.
+fn scan_loop() {
+    let mut seen = 0u64;
+    loop {
+        std::thread::sleep(Duration::from_millis(50));
+        let n = TRANS_N.load(Ordering::Acquire);
+        if n == seen || PRECISE_STATE.load(Ordering::Relaxed) == 0 {
+            continue;
+        }
+        seen = n;
+        std::thread::sleep(Duration::from_millis(150));
+        let to = TRANS_TO.load(Ordering::Relaxed);
+        let mut places = WHERE.lock().unwrap_or_else(|e| e.into_inner());
+        if WHERE_ROUNDS.load(Ordering::Relaxed) == 0 {
+            *places = scan_for(to);
+            tracing::info!(found = places.len(), "aim probe: first scan for the aim state");
+        } else {
+            places.retain(|&at| read_u64(at) == Some(to));
+        }
+        WHERE_ROUNDS.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -892,10 +1021,17 @@ fn watch(base: usize) {
         }
         let armed = arm_all(&addrs);
         let mut text = format!(
-            "aim watch: {addrs:x?}, {armed} threads armed, image {b:#x}, held: {}, assisted ptr {:#x}, precise ptr {:#x}\n",
+            "aim watch: {addrs:x?}, {armed} threads armed, image {b:#x}, test on: {}, forced {} times\nstates: idle {:#x} assisted {:#x} precise {:#x}; scan rounds {}; places {:x?}\n",
             HELD.load(Ordering::Relaxed),
-            ASSISTED_PTR.load(Ordering::Relaxed),
-            PRECISE_PTR.load(Ordering::Relaxed)
+            FORCED_N.load(Ordering::Relaxed),
+            IDLE_STATE.load(Ordering::Relaxed),
+            ASSISTED_STATE.load(Ordering::Relaxed),
+            PRECISE_STATE.load(Ordering::Relaxed),
+            WHERE_ROUNDS.load(Ordering::Relaxed),
+            WHERE
+                .lock()
+                .map(|p| p.iter().take(40).copied().collect::<Vec<_>>())
+                .unwrap_or_default()
         );
         let _ = writeln!(
             text,
@@ -952,64 +1088,26 @@ fn watch(base: usize) {
     }
 }
 
-/// Insert switches the state test: while on, each time the suspected aim
-/// state pointer ([ped+0xdd8]+0x280) holds its assisted value, its precise
-/// value (learned when the player switched to precise with R3) is written
-/// once in its place.
+/// Insert switches the state test: while on, at each aim start (not aiming
+/// -> assisted) the precise state is written where the scans found the
+/// current state ([`force_precise_state`]).
 static HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-fn hold_test(base: usize) {
-    let b = base as u64;
+fn hold_test(_base: usize) {
     let mut down = false;
     loop {
-        std::thread::sleep(Duration::from_millis(1));
+        std::thread::sleep(Duration::from_millis(5));
         let now = key_down(VK_INSERT);
         if now && !down {
             let on = !HELD.fetch_xor(true, Ordering::AcqRel);
             tracing::info!(
                 on,
-                assisted = format!("{:#x}", ASSISTED_PTR.load(Ordering::Relaxed)),
-                precise = format!("{:#x}", PRECISE_PTR.load(Ordering::Relaxed)),
+                places = WHERE.lock().map(|p| p.len()).unwrap_or(0),
                 "aim probe: state test"
             );
             std::thread::spawn(move || beep(if on { 1 } else { 2 }, false));
         }
         down = now;
-        let Some(o) = ped_dd8(b) else { continue };
-        let at = o + 0x280;
-        let Some(v) = read_u64(at) else { continue };
-        match LAST_AIM_ID.load(Ordering::Relaxed) {
-            0xec34_5767 if v != 0 => {
-                let _ = ASSISTED_PTR.compare_exchange(0, v, Ordering::AcqRel, Ordering::Relaxed);
-            }
-            0xb7f4_62d5 if v != 0 => {
-                let _ = PRECISE_PTR.compare_exchange(0, v, Ordering::AcqRel, Ordering::Relaxed);
-            }
-            _ => {}
-        }
-        let (ap, pp) = (
-            ASSISTED_PTR.load(Ordering::Relaxed),
-            PRECISE_PTR.load(Ordering::Relaxed),
-        );
-        if HELD.load(Ordering::Relaxed) && ap != 0 && pp != 0 && ap != pp && v == ap {
-            use windows_sys::Win32::System::Diagnostics::Debug::WriteProcessMemory;
-            use windows_sys::Win32::System::Threading::GetCurrentProcess;
-            let mut done = 0usize;
-            // SAFETY: 8 bytes of our own process that were just read.
-            unsafe {
-                WriteProcessMemory(
-                    GetCurrentProcess(),
-                    at as *const _,
-                    (&raw const pp).cast(),
-                    8,
-                    &mut done,
-                )
-            };
-            static SAID: AtomicU32 = AtomicU32::new(0);
-            if SAID.fetch_add(1, Ordering::Relaxed) < 20 {
-                tracing::info!("aim probe: state test, precise state written");
-            }
-        }
     }
 }
 
