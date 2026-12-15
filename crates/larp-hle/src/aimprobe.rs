@@ -564,8 +564,20 @@ fn witness_precise(b: u64) -> Option<bool> {
 const WATCHES: [(u64, u64, u64, &str); 3] = [
     (0x1c, 0x1c0, 4, "request id +0x1c0"),
     (0x1c, 0x340, 8, "request +0x340"),
-    (0x0f, 0x182d, 1, "component 0x0f +0x182d"),
+    (PED_DD8, 0x280, 8, "ped +0xdd8 -> +0x280 (aim state pointer?)"),
 ];
+/// Not a component: the object the local player's ped points to at +0xdd8.
+const PED_DD8: u64 = u64::MAX - 1;
+
+/// The suspected aim state pointer: its value seen in assisted and in
+/// precise aim (from the aim clip request id at the time).
+static ASSISTED_PTR: AtomicU64 = AtomicU64::new(0);
+static PRECISE_PTR: AtomicU64 = AtomicU64::new(0);
+
+fn ped_dd8(b: u64) -> Option<u64> {
+    let player = read_u64(b + LOCAL_PLAYER as u64).filter(|&p| ptr_ok(p))?;
+    read_u64(player + 0xdd8).filter(|&p| ptr_ok(p))
+}
 /// Not a component: the watch's "component" for the aim state descriptor the
 /// title's method at title+0x1109dd0 is given (its second argument) for the
 /// local player.
@@ -853,7 +865,11 @@ fn watch(base: usize) {
         std::thread::sleep(Duration::from_secs(2));
         let mut addrs = [0u64; 3];
         for (i, w) in WATCHES.iter().enumerate() {
-            if w.0 == STATE_DESC {
+            if w.0 == PED_DD8 {
+                if let Some(o) = ped_dd8(b) {
+                    addrs[i] = o + w.1;
+                }
+            } else if w.0 == STATE_DESC {
                 let d = DESC.load(Ordering::Relaxed);
                 if ptr_ok(d) {
                     addrs[i] = d + w.1;
@@ -876,8 +892,10 @@ fn watch(base: usize) {
         }
         let armed = arm_all(&addrs);
         let mut text = format!(
-            "aim watch: {addrs:x?}, {armed} threads armed, image {b:#x}, held: {}\n",
-            HELD.load(Ordering::Relaxed)
+            "aim watch: {addrs:x?}, {armed} threads armed, image {b:#x}, held: {}, assisted ptr {:#x}, precise ptr {:#x}\n",
+            HELD.load(Ordering::Relaxed),
+            ASSISTED_PTR.load(Ordering::Relaxed),
+            PRECISE_PTR.load(Ordering::Relaxed)
         );
         let _ = writeln!(
             text,
@@ -934,28 +952,63 @@ fn watch(base: usize) {
     }
 }
 
-/// Insert switches holding component 0x0f +0x182d at 1 (every 2 ms): the
-/// byte the title's clip choice for the aim reads (title+0x110a270) before
-/// it picks the precise-aim clip set.
+/// Insert switches the state test: while on, each time the suspected aim
+/// state pointer ([ped+0xdd8]+0x280) holds its assisted value, its precise
+/// value (learned when the player switched to precise with R3) is written
+/// once in its place.
 static HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn hold_test(base: usize) {
     let b = base as u64;
     let mut down = false;
     loop {
-        std::thread::sleep(Duration::from_millis(2));
+        std::thread::sleep(Duration::from_millis(1));
         let now = key_down(VK_INSERT);
         if now && !down {
             let on = !HELD.fetch_xor(true, Ordering::AcqRel);
-            tracing::info!(on, "aim probe: holding component 0x0f +0x182d at 1");
+            tracing::info!(
+                on,
+                assisted = format!("{:#x}", ASSISTED_PTR.load(Ordering::Relaxed)),
+                precise = format!("{:#x}", PRECISE_PTR.load(Ordering::Relaxed)),
+                "aim probe: state test"
+            );
             std::thread::spawn(move || beep(if on { 1 } else { 2 }, false));
         }
         down = now;
-        if HELD.load(Ordering::Relaxed)
-            && let Some((comp, size)) = comp_at(b, 0x0f)
-            && size > 0x182d
-        {
-            force(comp + 0x182d, 1, 0xff);
+        let Some(o) = ped_dd8(b) else { continue };
+        let at = o + 0x280;
+        let Some(v) = read_u64(at) else { continue };
+        match LAST_AIM_ID.load(Ordering::Relaxed) {
+            0xec34_5767 if v != 0 => {
+                let _ = ASSISTED_PTR.compare_exchange(0, v, Ordering::AcqRel, Ordering::Relaxed);
+            }
+            0xb7f4_62d5 if v != 0 => {
+                let _ = PRECISE_PTR.compare_exchange(0, v, Ordering::AcqRel, Ordering::Relaxed);
+            }
+            _ => {}
+        }
+        let (ap, pp) = (
+            ASSISTED_PTR.load(Ordering::Relaxed),
+            PRECISE_PTR.load(Ordering::Relaxed),
+        );
+        if HELD.load(Ordering::Relaxed) && ap != 0 && pp != 0 && ap != pp && v == ap {
+            use windows_sys::Win32::System::Diagnostics::Debug::WriteProcessMemory;
+            use windows_sys::Win32::System::Threading::GetCurrentProcess;
+            let mut done = 0usize;
+            // SAFETY: 8 bytes of our own process that were just read.
+            unsafe {
+                WriteProcessMemory(
+                    GetCurrentProcess(),
+                    at as *const _,
+                    (&raw const pp).cast(),
+                    8,
+                    &mut done,
+                )
+            };
+            static SAID: AtomicU32 = AtomicU32::new(0);
+            if SAID.fetch_add(1, Ordering::Relaxed) < 20 {
+                tracing::info!("aim probe: state test, precise state written");
+            }
         }
     }
 }
