@@ -28,6 +28,7 @@ macro_rules! assert_layout {
     }};
 }
 
+pub mod aimprobe;
 pub mod firstperson;
 mod host;
 pub mod mousehook;
