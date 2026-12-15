@@ -18,9 +18,9 @@
 //! 2 ms, until Insert picks the next. Aim in assisted mode and watch whether the
 //! aim turns precise: that candidate is the mode.
 //!
-//! Read: the local player's ped (and the objects its first bytes point to),
-//! its ECS components, the gameplay camera director (and the objects it
-//! points to), and the image's `.data`. Every read goes through
+//! Read: the local player's ped, its ECS components and the gameplay camera
+//! director, the objects they point to and the objects those point to (two
+//! levels), and the image's `.data`. Every read goes through
 //! `ReadProcessMemory` on our own process, so a stale pointer only skips a
 //! region. Nothing is written to the title.
 
@@ -46,28 +46,40 @@ const VK_INSERT: i32 = 0x2d;
 
 /// Where a candidate lives: in the image's `.data` (an RVA) or in one of the
 /// local player's ECS components (its id, an offset in it).
+#[allow(dead_code)] // the write test's list changes from one session to the next
 #[derive(Clone, Copy, Debug)]
 enum Place {
     Data(usize),
     Comp(u64, u64),
+    /// A root, the offsets of the pointers followed from it (as the report's
+    /// `name+0x..->` path), then the offset in the last object.
+    Path(Root, &'static [u64], u64),
+}
+
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug)]
+enum Root {
+    Ped,
+    CamDir,
+    Comp(u64),
 }
 
 /// The write test's candidates, in the order Insert walks them: where, the
 /// value of precise aim, and the bits written (the rest of the byte kept).
 const FORCED: &[(Place, u8, u8)] = &[
-    // Tried 2026-12-15: component 0x1c +0xec = 3 and +0x104 = 3 did nothing, +0x13c = 0 crashed.
-    (Place::Comp(0x0c, 0x22a8), 0x01, 0xff),
-    (Place::Comp(0x0c, 0x22af), 0x80, 0x80),
-    (Place::Data(0x06ad_d8a4), 0x02, 0xff),
-    (Place::Data(0x06b4_de94), 0x02, 0xff),
-    (Place::Data(0x07c1_75ae), 0x01, 0xff),
+    // Tried 2026-12-15, no effect: component 0x1c +0xec = 3, +0x104 = 3; component 0x0c +0x22a8 = 1,
+    // +0x22af |= 0x80; .data 0x6add8a4 = 2, 0x6b4de94 = 2, 0x7c175ae = 1. Component 0x1c +0x13c = 0 crashed.
 ];
 
 /// Bytes read from an object and from each object its first bytes point to.
-const ROOT_SPAN: usize = 0x3000;
-const CHILD_SPAN: usize = 0x1000;
+const ROOT_SPAN: usize = 0x4000;
 const COMP_SPAN: usize = 0x8000;
-const MAX_CHILDREN: usize = 600;
+/// Of a component, the bytes whose pointers are followed.
+const COMP_POINTERS: usize = 0x800;
+const LEVEL1_SPAN: usize = 0x1000;
+const LEVEL1_MAX: usize = 2500;
+const LEVEL2_SPAN: usize = 0x800;
+const LEVEL2_MAX: usize = 12000;
 /// Candidates written out, at most.
 const REPORT_MAX: usize = 400;
 
@@ -156,19 +168,40 @@ struct Region {
 type Snapshot = BTreeMap<String, Region>;
 
 /// The objects a root's first `ROOT_SPAN` bytes point to, by the offset of the pointer.
-fn children(name: &str, root: &[u8], snap: &mut Snapshot, budget: &mut usize) {
-    for (i, q) in root.chunks_exact(8).enumerate() {
-        if *budget == 0 {
-            return;
+/// The objects the roots point to, two levels deep (breadth first, each
+/// object once, by the first path that reaches it): `LEVEL1_SPAN` bytes of
+/// each object a root points to, `LEVEL2_SPAN` of each those point to.
+fn descend(roots: &[(String, u64, usize)], snap: &mut Snapshot) {
+    let mut seen: std::collections::HashSet<u64> = roots.iter().map(|r| r.1).collect();
+    let mut level: Vec<(String, u64, usize)> = roots.to_vec();
+    for (depth, (span, cap)) in [(LEVEL1_SPAN, LEVEL1_MAX), (LEVEL2_SPAN, LEVEL2_MAX)]
+        .into_iter()
+        .enumerate()
+    {
+        let mut next = Vec::new();
+        'objects: for (name, at, len) in &level {
+            let Some(region) = snap.get(name) else { continue };
+            debug_assert_eq!(region.at, *at);
+            let words: Vec<u64> = region.bytes[..(*len).min(region.bytes.len())]
+                .chunks_exact(8)
+                .map(|q| u64::from_le_bytes(q.try_into().unwrap_or([0; 8])))
+                .collect();
+            for (i, p) in words.into_iter().enumerate() {
+                if next.len() == cap {
+                    break 'objects;
+                }
+                if !ptr_ok(p) || !seen.insert(p) {
+                    continue;
+                }
+                if let Some(bytes) = read(p, span) {
+                    let child = format!("{name}+{:#x}->", i * 8);
+                    snap.insert(child.clone(), Region { at: p, bytes });
+                    next.push((child, p, span));
+                }
+            }
         }
-        let p = u64::from_le_bytes(q.try_into().unwrap_or([0; 8]));
-        if !ptr_ok(p) {
-            continue;
-        }
-        if let Some(bytes) = read(p, CHILD_SPAN) {
-            snap.insert(format!("{name}+{:#x}->", i * 8), Region { at: p, bytes });
-            *budget -= 1;
-        }
+        tracing::debug!(depth = depth + 1, objects = next.len(), "aim probe: objects read");
+        level = next;
     }
 }
 
@@ -182,11 +215,11 @@ fn take(base: usize) -> Snapshot {
             bytes: read_pages(b + DATA_RVA as u64, DATA_SIZE),
         },
     );
-    let mut budget = MAX_CHILDREN;
+    let mut roots = Vec::new();
     if let Some(player) = read_u64(b + LOCAL_PLAYER as u64).filter(|&p| ptr_ok(p)) {
         if let Some(bytes) = read(player, ROOT_SPAN) {
-            children("ped", &bytes, &mut snap, &mut budget);
             snap.insert("ped".into(), Region { at: player, bytes });
+            roots.push(("ped".to_owned(), player, ROOT_SPAN));
         }
         if let Some(handle) = read_u32(player + 0x9c) {
             components(b, handle, &mut snap);
@@ -195,9 +228,16 @@ fn take(base: usize) -> Snapshot {
     if let Some(dir) = read_u64(b + CAM_GAMEPLAY_DIRECTOR as u64).filter(|&p| ptr_ok(p))
         && let Some(bytes) = read(dir, ROOT_SPAN)
     {
-        children("camdir", &bytes, &mut snap, &mut budget);
         snap.insert("camdir".into(), Region { at: dir, bytes });
+        roots.push(("camdir".to_owned(), dir, ROOT_SPAN));
     }
+    // The components point on too (their first bytes only: some are large).
+    for (name, r) in &snap {
+        if name.starts_with("comp") {
+            roots.push((name.clone(), r.at, r.bytes.len().min(COMP_POINTERS)));
+        }
+    }
+    descend(&roots, &mut snap);
     snap
 }
 
@@ -288,6 +328,20 @@ fn place_at(b: u64, place: Place) -> Option<u64> {
     match place {
         Place::Data(rva) => Some(b + rva as u64),
         Place::Comp(id, off) => comp_at(b, id).filter(|&(_, size)| off < size).map(|(at, _)| at + off),
+        Place::Path(root, hops, off) => {
+            let mut at = match root {
+                Root::Ped => read_u64(b + LOCAL_PLAYER as u64)?,
+                Root::CamDir => read_u64(b + CAM_GAMEPLAY_DIRECTOR as u64)?,
+                Root::Comp(id) => comp_at(b, id)?.0,
+            };
+            for &hop in hops {
+                if !ptr_ok(at) {
+                    return None;
+                }
+                at = read_u64(at + hop)?;
+            }
+            ptr_ok(at).then_some(at + off)
+        }
     }
 }
 
