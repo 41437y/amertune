@@ -69,6 +69,12 @@ enum Root {
 const FORCED: &[(Place, u8, u8)] = &[
     // Tried 2026-12-15, no effect: component 0x1c +0xec = 3, +0x104 = 3; component 0x0c +0x22a8 = 1,
     // +0x22af |= 0x80; .data 0x6add8a4 = 2, 0x6b4de94 = 2, 0x7c175ae = 1. Component 0x1c +0x13c = 0 crashed.
+    // Two-level probe, 2026-12-15 (14 + 14 snapshots):
+    (Place::Path(Root::Comp(0x1c), &[0x5b0], 0x13c), 0x04, 0xff),
+    (Place::Path(Root::Comp(0x1c), &[0x490], 0xc8), 0x07, 0xff),
+    (Place::Path(Root::Comp(0x1c), &[0x570], 0xc8), 0x07, 0xff),
+    (Place::Path(Root::Ped, &[0x2738, 0xb48], 0x1a0), 0x01, 0xff),
+    (Place::Path(Root::Comp(0x06), &[0x298], 0xf26), 0x02, 0xff),
 ];
 
 /// Bytes read from an object and from each object its first bytes point to.
