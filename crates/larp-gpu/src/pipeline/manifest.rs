@@ -50,7 +50,7 @@ const STALE: &str = "another build's, replaced at the next save";
 
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, logging and this switch itself.
-const RUNTIME_ONLY: [&str; 75] = [
+const RUNTIME_ONLY: [&str; 78] = [
     "LARP_PRELOAD",
     "LARP_KEEP_GRAPHICS_PIPELINES",
     "LARP_KEEP_DRAWN_PIPELINES",
@@ -69,6 +69,7 @@ const RUNTIME_ONLY: [&str; 75] = [
     "LARP_CORES",
     "LARP_COMMITTED_RT_PLACED_TEST",
     "LARP_REFLEX",
+    "LARP_REFLEX_WITH_XEFG",
     "LARP_CLZERO_PATCH",
     "LARP_PONGO_RT_TUNE",
     "LARP_TIER_A_TUNE",
@@ -130,6 +131,8 @@ const RUNTIME_ONLY: [&str; 75] = [
     "LARP_RENDER_SCALE",
     "LARP_FG_TURN_RESET",
     "LARP_SECONDARY_BIAS",
+    "LARP_XESS_FG",
+    "LARP_XESS_JITTER",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 4] = ["LARP_PRELOAD_", "LARP_LOG_", "LARP_AUDIO_", "LARP_XMA_"];
@@ -142,7 +145,7 @@ const RUNTIME_ONLY_PREFIXES: [&str; 4] = ["LARP_PRELOAD_", "LARP_LOG_", "LARP_AU
 /// with its own rules). Not
 /// `LARP_SHADER_REPLACE`, whose replacements a description is made from, nor
 /// `LARP_GAME_DIR`, the title itself.
-const PLACES: [&str; 11] = [
+const PLACES: [&str; 12] = [
     "LARP_DATA_DIR",
     "LARP_CACHE_DIR",
     "LARP_CAPTURE",
@@ -151,6 +154,7 @@ const PLACES: [&str; 11] = [
     "LARP_DLSS_PATH",
     "LARP_FSR_PATH",
     "LARP_DITTOSR_PATH",
+    "LARP_XESS_PATH",
     "LARP_STREAMLINE_DIR",
     "LARP_SDL_PATH",
     "LARP_MFG_UNLOCKER_DLL",
