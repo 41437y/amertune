@@ -363,6 +363,11 @@ fn in_play(base: usize) -> bool {
 }
 
 /// In play (no front end, pause or map), on a build we know.
+/// The title's image, when its build is known (0: not).
+pub fn base() -> usize {
+    BASE.load(Ordering::Acquire)
+}
+
 pub fn in_play_known() -> bool {
     let base = BASE.load(Ordering::Acquire);
     base != 0 && in_play(base)

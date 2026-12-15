@@ -76,6 +76,9 @@ static CYCLE: AtomicBool = AtomicBool::new(false);
 
 pub fn set_cycle(on: bool) {
     CYCLE.store(on, Ordering::Release);
+    if on {
+        crate::viewprobe::start();
+    }
 }
 
 pub fn cycle() -> bool {
