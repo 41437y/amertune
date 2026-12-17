@@ -256,6 +256,17 @@ namespace AmerLauncher
                 }
             }
             public bool IsLowVram { get { return VramBytes > 0 && VramBytes <= 6800UL * 1024UL * 1024UL; } }
+            public bool Is8GbVram { get { return VramBytes > 6800UL * 1024UL * 1024UL && VramBytes <= 9200UL * 1024UL * 1024UL; } }
+            public bool IsMidOrLowVram { get { return VramBytes > 0 && VramBytes <= 10800UL * 1024UL * 1024UL; } }
+            public string RecommendedVramMode
+            {
+                get
+                {
+                    if (IsLowVram) return "6 GB";
+                    if (Is8GbVram) return "8 GB";
+                    return "Off";
+                }
+            }
         }
 
         public static GpuInfo DetectPrimaryGpu()
@@ -523,6 +534,7 @@ namespace AmerLauncher
 
         public bool SkipIntro = true;
         public bool RayTracing = true;
+        public string VramMode = "Auto";
         public bool Optimize6GbVram = false;
         public string Pre6GbConsole = "";
         public string Pre6GbStreamBudget = "";
@@ -533,6 +545,14 @@ namespace AmerLauncher
         public bool StrictTiledAlias = false;
         public bool DualSense = false;
         public bool Trainer = false;
+
+        public static string NormalizeVramMode(string v)
+        {
+            if (string.Equals(v, "6 GB", StringComparison.OrdinalIgnoreCase) || string.Equals(v, "6gb", StringComparison.OrdinalIgnoreCase)) return "6 GB";
+            if (string.Equals(v, "8 GB", StringComparison.OrdinalIgnoreCase) || string.Equals(v, "8gb", StringComparison.OrdinalIgnoreCase)) return "8 GB";
+            if (string.Equals(v, "Off", StringComparison.OrdinalIgnoreCase) || string.Equals(v, "0", StringComparison.OrdinalIgnoreCase)) return "Off";
+            return "Auto";
+        }
 
         public static LauncherConfig CreateAutoDefault(NativeApi.GpuInfo gpu, Size nativeRes)
         {
@@ -554,8 +574,9 @@ namespace AmerLauncher
                 c.Upscaler = "fsr"; c.DlssPreset = "Default"; c.Reflex = "off"; c.FrameGenerator = "fsr";
             }
             c.FpsCap = gpu.IsLowVram ? "30" : "60";
-            c.UpscalerScale = gpu.IsLowVram ? "0.50" : "0.667";
+            c.UpscalerScale = gpu.IsLowVram ? "0.50" : (gpu.Is8GbVram ? "0.58" : "0.667");
             c.RayTracing = !gpu.IsGtx16 && !gpu.IsLegacyNoMesh;
+            c.VramMode = "Auto";
             c.Optimize6GbVram = gpu.IsLowVram;
             return c;
         }
@@ -564,6 +585,7 @@ namespace AmerLauncher
         {
             LauncherConfig c = CreateAutoDefault(gpu, nativeRes);
             if (!File.Exists(path)) return c;
+            bool hasVramMode = false;
             try
             {
                 foreach (string raw in File.ReadAllLines(path, Encoding.UTF8))
@@ -600,6 +622,7 @@ namespace AmerLauncher
                         case "after_launch": c.AfterLaunch = v; break;
                         case "skip_intro": c.SkipIntro = b; break;
                         case "ray_tracing": c.RayTracing = b; break;
+                        case "vram_mode": c.VramMode = NormalizeVramMode(v); hasVramMode = true; break;
                         case "optimize_6gb_vram": c.Optimize6GbVram = b; break;
                         case "pre6gb_console": c.Pre6GbConsole = v; break;
                         case "pre6gb_stream_budget": c.Pre6GbStreamBudget = v; break;
@@ -611,6 +634,10 @@ namespace AmerLauncher
                         case "dualsense": c.DualSense = b; break;
                         case "trainer": c.Trainer = b; break;
                     }
+                }
+                if (!hasVramMode)
+                {
+                    c.VramMode = c.Optimize6GbVram ? "6 GB" : ((gpu.IsLowVram || gpu.Is8GbVram) ? "Auto" : "Off");
                 }
             }
             catch { }
@@ -641,6 +668,7 @@ namespace AmerLauncher
             sb.AppendLine("after_launch = " + AfterLaunch);
             sb.AppendLine("skip_intro = " + (SkipIntro ? "1" : "0"));
             sb.AppendLine("ray_tracing = " + (RayTracing ? "1" : "0"));
+            sb.AppendLine("vram_mode = " + VramMode);
             sb.AppendLine("optimize_6gb_vram = " + (Optimize6GbVram ? "1" : "0"));
             sb.AppendLine("pre6gb_console = " + Pre6GbConsole);
             sb.AppendLine("pre6gb_stream_budget = " + Pre6GbStreamBudget);
@@ -766,9 +794,46 @@ namespace AmerLauncher
             using (GraphicsPath p = RoundPath(r, rad)) g.DrawPath(pen, p);
         }
 
-        // Premium sculpted ruby wine glass emblem on brushed obsidian squircle
+        private static Image _cachedAmerLogo;
+        private static bool _amerLogoLoaded;
+
+        private static Image GetAmerLogo()
+        {
+            if (!_amerLogoLoaded)
+            {
+                _amerLogoLoaded = true;
+                try
+                {
+                    using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("amer_logo.png"))
+                    {
+                        if (s != null)
+                        {
+                            using (Image img = Image.FromStream(s))
+                            {
+                                _cachedAmerLogo = new Bitmap(img);
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+            return _cachedAmerLogo;
+        }
+
+        // Premium sculpted ruby wine glass emblem on brushed obsidian squircle (or embedded PNG logo)
         public static void DrawAmerEmblem(Graphics g, Rectangle bounds, Palette pal, float cornerRadius)
         {
+            Image logo = GetAmerLogo();
+            if (logo != null)
+            {
+                g.SmoothingMode = SmoothingMode.HighQuality;
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.CompositingQuality = CompositingQuality.HighQuality;
+                g.DrawImage(logo, bounds);
+                return;
+            }
+
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             float x = bounds.X, y = bounds.Y, w = bounds.Width, h = bounds.Height, s = Math.Min(w, h);
@@ -1408,13 +1473,16 @@ namespace AmerLauncher
         private System.Windows.Forms.Timer _hideTimer;
         private long _preloadTotal;
         private bool _playAfterPreload;
-        private string _preloadFlagPath, _activeCacheSubDir;
+        private string _preloadFlagPath, _activeCacheSubDir, _activeExePath;
         private bool _downloadingRuntimes = false;
         private bool _checkingUpdates = false;
         private AppUpdater.ReleaseInfo _pendingUpdate = null;
         private string _missingAction = "";
         private int? _nvShaderHeapMb = null;
         private bool _pagefilePrompted = false;
+        private bool _diskSuboptPrompted = false;
+        private System.Windows.Forms.Timer _diskWatchTimer;
+        private long _lastCheckedFreeDiskGb = -1;
         private bool _switchedTo60 = false;
         private int _origHz = 0;
         private StreamWriter _logWriter;
@@ -1424,6 +1492,8 @@ namespace AmerLauncher
         // Top Bar & Bottom Status Bar (Opsi B: Top-Nav + 2-Column Bento Deck, zero sidebar)
         private Panel _topBar, _bottomBar, _contentHost, _brandLogoPanel;
         private Label _lblBrandMain, _lblVersionCaption;
+        private System.Windows.Forms.Timer _updateBlinkTimer;
+        private bool _updateBlinkPhase;
         private NavButton _navPlay, _navSetup, _navSettings, _navLogs;
         private AccentButton _btnThemeToggle, _btnCheckUpdate;
 
@@ -1439,9 +1509,9 @@ namespace AmerLauncher
 
         // Quick Settings on Play (synced live with Settings)
         private ModernDropdown _qRes, _qScale;
-        private SegmentedControl _qFps, _qUpscaler, _qFg, _qTex;
+        private SegmentedControl _qFps, _qConsole, _qUpscaler, _qFg, _qTex;
         private ModernDropdown _qFgBackend;
-        private ToggleSwitch _qOpt6Gb, _qRt;
+        private ToggleSwitch _qOpt6Gb, _qOpt8Gb, _qRt;
         private ModernDropdown _qGpuMode, _ddGpuMode;
         private Label _lblGpuTileDesc, _lblResRtDesc, _lblRtStatus;
         private Label _lbl6GbStatus;
@@ -1475,7 +1545,7 @@ namespace AmerLauncher
         private readonly Dictionary<string, AccentButton> _advCatButtons = new Dictionary<string, AccentButton>();
         private SegmentedControl _segConsole, _segDisplayMode, _segForceAf, _segAfterLaunch;
         private ModernDropdown _ddStreamBudget;
-        private ToggleSwitch _tgOpt6Gb, _tgRt, _tgSkipIntro, _tgHdr, _tgForce60, _tgNoTearing, _tgTrainer, _tgStrictAlias;
+        private ToggleSwitch _tgOpt6Gb, _tgOpt8Gb, _tgRt, _tgSkipIntro, _tgHdr, _tgForce60, _tgNoTearing, _tgTrainer, _tgStrictAlias;
         private Label _lblGameDirVal, _lblNvHeapVal, _lblPagefileVal, _lblDiskVal, _lblAdvUpdateVal;
         private AccentButton _btnNvHeap, _btnPagefile, _btnAdvCheckUpdate;
 
@@ -1518,7 +1588,8 @@ namespace AmerLauncher
             SwitchPage("Play");
 
             Shown += (s, e) => { _btnPlay.Focus(); StartNvHeapCheckAsync(); CheckForUpdatesAsync(false); };
-            FormClosing += (s, e) => { StopHidingPreloadWindow(); if (_activeKind == "preload" && _activeProc != null) { try { if (!_activeProc.HasExited) StopActiveProcess(); } catch { } } RestoreDisplayIfSwitched(); CloseLogWriter(); };
+            Activated += (s, e) => { if (GetFreeDiskGb(_larpRoot) != _lastCheckedFreeDiskGb) RefreshReadiness(); };
+            FormClosing += (s, e) => { StopHidingPreloadWindow(); StopDiskWatchTimer(); if (_activeKind == "preload" && _activeProc != null) { try { if (!_activeProc.HasExited) StopActiveProcess(); } catch { } } RestoreDisplayIfSwitched(); CloseLogWriter(); };
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -1558,7 +1629,7 @@ namespace AmerLauncher
         // ====================================================================
         private void BuildLayout()
         {
-            _topBar = new Panel { Dock = DockStyle.Top, Height = S(58) };
+            _topBar = new Panel { Dock = DockStyle.Top, Height = S(84) };
             _topBar.Paint += (s, e) =>
             {
                 using (SolidBrush topLine = new SolidBrush(_pal.Accent))
@@ -1567,28 +1638,45 @@ namespace AmerLauncher
                     e.Graphics.DrawLine(p, 0, _topBar.Height - 1, _topBar.Width, _topBar.Height - 1);
             };
 
-            _brandLogoPanel = new Panel { Location = P(18, 12), Size = Z(34, 34) };
-            _brandLogoPanel.Paint += (s, e) => Gfx.DrawAmerEmblem(e.Graphics, new Rectangle(1, 1, _brandLogoPanel.Width - 2, _brandLogoPanel.Height - 2), _pal, S(8));
+            _brandLogoPanel = new Panel { Location = P(14, 7), Size = Z(70, 70) };
+            _brandLogoPanel.Paint += (s, e) => Gfx.DrawAmerEmblem(e.Graphics, new Rectangle(0, 0, _brandLogoPanel.Width, _brandLogoPanel.Height), _pal, S(15));
 
-            _lblBrandMain = new Label { Text = "AMER", Location = P(60, 10), AutoSize = true, Font = new Font("Segoe UI", 11.2f, FontStyle.Bold) };
+            _lblBrandMain = new Label { Text = "AMER", Location = P(92, 14), AutoSize = true, Visible = false, Font = new Font("Segoe UI", 12.2f, FontStyle.Bold) };
             _titleLabels.Add(_lblBrandMain);
 
-            _lblVersionCaption = new Label { Text = "v" + AppVersion, Location = P(61, 32), Size = Z(86, 15), AutoEllipsis = true, Font = new Font("Segoe UI", 7.6f) };
-            _mutedLabels.Add(_lblVersionCaption);
+            _lblVersionCaption = new Label
+            {
+                Text = "v" + AppVersion,
+                Location = P(90, 52),
+                AutoSize = true,
+                Tag = "brand_gold",
+                Cursor = Cursors.Hand,
+                Font = new Font("Segoe UI", 12.0f, FontStyle.Bold)
+            };
+            _lblVersionCaption.Click += (s, e) => OnCheckUpdateClicked();
+            FormClosed += (s, e) =>
+            {
+                if (_updateBlinkTimer != null)
+                {
+                    _updateBlinkTimer.Stop();
+                    _updateBlinkTimer.Dispose();
+                    _updateBlinkTimer = null;
+                }
+            };
 
-            _navPlay = new NavButton("play", "Play", _dpi, 88) { Location = P(158, 10) };
-            _navSetup = new NavButton("setup", "Setup", _dpi, 106) { Location = P(252, 10) };
-            _navSettings = new NavButton("settings", "Settings", _dpi, 108) { Location = P(364, 10) };
-            _navLogs = new NavButton("logs", "Logs", _dpi, 90) { Location = P(478, 10) };
+            _navPlay = new NavButton("play", "Play", _dpi, 88) { Location = P(172, 23) };
+            _navSetup = new NavButton("setup", "Setup", _dpi, 106) { Location = P(266, 23) };
+            _navSettings = new NavButton("settings", "Settings", _dpi, 108) { Location = P(378, 23) };
+            _navLogs = new NavButton("logs", "Logs", _dpi, 90) { Location = P(492, 23) };
 
             _navPlay.Click += (s, e) => SwitchPage("Play");
             _navSetup.Click += (s, e) => { RefreshReadiness(); SwitchPage("Setup"); };
             _navSettings.Click += (s, e) => SwitchPage("Settings");
             _navLogs.Click += (s, e) => SwitchPage("Logs");
 
-            _btnCheckUpdate = new AccentButton("Check Update") { Location = P(700, 14), Size = Z(116, 30) };
+            _btnCheckUpdate = new AccentButton("Check Update") { Location = P(700, 27), Size = Z(116, 30) };
             _btnCheckUpdate.Click += (s, e) => OnCheckUpdateClicked();
-            _btnThemeToggle = new AccentButton("Dark") { Location = P(824, 14), Size = Z(94, 30) };
+            _btnThemeToggle = new AccentButton("Dark") { Location = P(824, 27), Size = Z(94, 30) };
             _btnThemeToggle.Click += (s, e) =>
             {
                 _cfg.Theme = _pal.IsDark ? "light" : "dark";
@@ -1601,7 +1689,7 @@ namespace AmerLauncher
             _topBar.Resize += (s, e) =>
             {
                 int rightMargin = S(18);
-                _btnThemeToggle.Left = Math.Max(S(680), _topBar.ClientSize.Width - _btnThemeToggle.Width - rightMargin);
+                _btnThemeToggle.Left = Math.Max(S(694), _topBar.ClientSize.Width - _btnThemeToggle.Width - rightMargin);
                 _btnCheckUpdate.Left = _btnThemeToggle.Left - _btnCheckUpdate.Width - S(8);
             };
 
@@ -1669,7 +1757,7 @@ namespace AmerLauncher
             _btnMissingFix = new AccentButton("Fix Setup") { Location = P(450, 27), Size = Z(142, 34), Visible = false };
             _btnMissingFix.Click += (s, e) => HandleMissingFixClick();
 
-            _btnPreload = new AccentButton("Compile Shaders") { Location = P(600, 27), Size = Z(134, 34) };
+            _btnPreload = new AccentButton("Fast Compile Shaders") { Location = P(580, 27), Size = Z(154, 34) };
             _btnPreload.Click += (s, e) => LaunchGame(true);
 
             _btnPlay = new AccentButton("\u25B6   PLAY", true) { Location = P(744, 24), Size = Z(148, 40) };
@@ -1709,12 +1797,20 @@ namespace AmerLauncher
             _qRes = new ModernDropdown(resItems, _dpi, 186, true);
             _qRt = new ToggleSwitch(_dpi);
             _qFps = new SegmentedControl(new[] { "30", "40", "60", "Uncap" }, _dpi);
+            _qConsole = new SegmentedControl(new[] { "Series S", "Series X" }, _dpi);
+            _qConsole.Width = S(172);
             _qUpscaler = new SegmentedControl(new[] { "dlss", "fsr", "xess", "dittosr", "off" }, _dpi);
             _qScale = new ModernDropdown(new[] { "0.50", "0.5333", "0.58", "0.667", "0.77", "1.00" }, _dpi, 116, true);
             _qFg = new SegmentedControl(new[] { "off", "2x", "3x", "4x", "5x", "6x" }, _dpi);
             _qTex = new SegmentedControl(new[] { "full", "1 level down", "2 levels down" }, _dpi);
             _qOpt6Gb = new ToggleSwitch(_dpi);
+            _qOpt8Gb = new ToggleSwitch(_dpi);
             _qFgBackend = new ModernDropdown(new[] { "Auto", "dlss", "dlss-mfg", "mvfg", "fsr", "xess", "ditto" }, _dpi, 112);
+
+            Panel fpsConsoleBox = new Panel { Size = new Size(_qFps.Width + _qConsole.Width + S(8), _qFps.Height), BackColor = Color.Transparent };
+            _qFps.Location = new Point(0, 0);
+            _qConsole.Location = new Point(_qFps.Width + S(8), 0);
+            fpsConsoleBox.Controls.AddRange(new Control[] { _qFps, _qConsole });
 
             Panel fgBox = new Panel { Size = new Size(_qFg.Width + _qFgBackend.Width + S(8), _qFg.Height), BackColor = Color.Transparent };
             _qFg.Location = new Point(0, 0);
@@ -1738,30 +1834,45 @@ namespace AmerLauncher
 
             Label d2, d3, d5;
             _bentoGrid.Controls.Add(MakeBentoTile("Resolution & Ray Tracing", GetRtSummaryDesc(), resRtBox, out _lblResRtDesc), 0, 0);
-            _bentoGrid.Controls.Add(MakeBentoTile("Frame Rate Cap", "Target FPS ceiling (Uncap = 240)", _qFps, out d2), 1, 0);
+            _bentoGrid.Controls.Add(MakeBentoTile("Frame Rate Cap & Console", "Target FPS ceiling & Xbox profile (Series S / X)", fpsConsoleBox, out d2), 1, 0);
             _bentoGrid.Controls.Add(MakeBentoTile("Upscaler & Render Scale", "0.50 Performance \u00B7 0.58 Balanced \u00B7 0.667 Quality", upBox, out d3), 0, 1);
             _bentoGrid.Controls.Add(MakeBentoTile("Frame Generation", GetFgSummaryDesc(), fgBox, out _lblFgTileDesc), 1, 1);
             _bentoGrid.Controls.Add(MakeBentoTile("Texture Detail", "In-game texture mip level (full recommended)", _qTex, out d5), 0, 2);
 
-            _qGpuMode = new ModernDropdown(new[] { "Auto", "Standard (RTX / RX 6000+)", "No-RT (GTX 16xx)", "Legacy (GTX 10xx)" }, _dpi, 168) { Pal = _pal, Top = S(1) };
+            _qGpuMode = new ModernDropdown(new[] { "Auto", "Standard (RTX / RX 6000+)", "No-RT (GTX 16xx)", "Legacy (GTX 10xx)" }, _dpi, 146) { Pal = _pal, Top = S(1) };
             _qGpuMode.SelectedChanged += (s, e) => { if (!_loadingUi) ApplyGpuModeChange(_qGpuMode.SelectedValue, true); };
             Panel gpuOptBox = new Panel { Size = Z(396, 32), BackColor = Color.Transparent };
-            Label lbl6GbCompact = new Label { Text = "6 GB", UseMnemonic = false, AutoSize = false, Size = Z(42, 30), TextAlign = ContentAlignment.MiddleRight, Font = new Font("Segoe UI", 9.6f, FontStyle.Bold) };
-            lbl6GbCompact.Location = P(172, 1);
+            Label lbl6GbCompact = new Label { Text = "6GB", UseMnemonic = false, AutoSize = false, Size = Z(30, 30), Location = P(150, 1), TextAlign = ContentAlignment.MiddleRight, Font = new Font("Segoe UI", 8.8f, FontStyle.Bold) };
             _titleLabels.Add(lbl6GbCompact);
-            _qOpt6Gb.Left = S(218);
+            _qOpt6Gb.Left = S(183);
             _qOpt6Gb.Top = S(4);
-            // 6 GB status sits right next to the toggle, readable size (user request).
-            _lbl6GbStatus = new Label { Text = Get6GbShortStatus(), UseMnemonic = false, AutoSize = false, Size = Z(128, 32), Location = P(268, 0), TextAlign = ContentAlignment.MiddleLeft, Font = new Font("Segoe UI", 8.8f, FontStyle.Bold), AutoEllipsis = true };
+            Label lbl8GbCompact = new Label { Text = "8GB", UseMnemonic = false, AutoSize = false, Size = Z(30, 30), Location = P(233, 1), TextAlign = ContentAlignment.MiddleRight, Font = new Font("Segoe UI", 8.8f, FontStyle.Bold) };
+            _titleLabels.Add(lbl8GbCompact);
+            _qOpt8Gb.Left = S(266);
+            _qOpt8Gb.Top = S(4);
+            _lbl6GbStatus = new Label { Text = Get6GbShortStatus(), UseMnemonic = false, AutoSize = false, Size = Z(78, 32), Location = P(318, 0), TextAlign = ContentAlignment.MiddleLeft, Font = new Font("Segoe UI", 8.2f, FontStyle.Bold), AutoEllipsis = true };
             _titleLabels.Add(_lbl6GbStatus);
             gpuOptBox.Controls.Add(_qGpuMode);
             gpuOptBox.Controls.Add(lbl6GbCompact);
             gpuOptBox.Controls.Add(_qOpt6Gb);
+            gpuOptBox.Controls.Add(lbl8GbCompact);
+            gpuOptBox.Controls.Add(_qOpt8Gb);
             gpuOptBox.Controls.Add(_lbl6GbStatus);
-            _bentoGrid.Controls.Add(MakeBentoTile("GPU Mode & 6 GB VRAM", GetGpuModeSummaryDesc(), gpuOptBox, out _lblGpuTileDesc), 1, 2);
+            _bentoGrid.Controls.Add(MakeBentoTile("GPU Mode & VRAM (6 / 8 GB)", GetGpuModeSummaryDesc(), gpuOptBox, out _lblGpuTileDesc), 1, 2);
 
             _qRes.SelectedChanged += (s, e) => { if (!_loadingUi) { _cfg.Resolution = _qRes.SelectedValue; SaveConfigSilent(); } };
             _qFps.SelectedChanged += (s, e) => { if (!_loadingUi) { _cfg.FpsCap = _qFps.SelectedValue; SaveConfigSilent(); } };
+            _qConsole.SelectedChanged += (s, e) =>
+            {
+                if (_loadingUi) return;
+                _cfg.Console = string.Equals(_qConsole.SelectedValue, "Series X", StringComparison.OrdinalIgnoreCase) ? "series-x" : "series-s";
+                _loadingUi = true;
+                if (_segConsole != null) _segConsole.SelectedValue = _cfg.Console;
+                _loadingUi = false;
+                RefreshGpuTileDesc();
+                SaveConfigSilent();
+                RefreshReadiness();
+            };
             _qUpscaler.SelectedChanged += (s, e) => { if (!_loadingUi) { _cfg.Upscaler = _qUpscaler.SelectedValue; _segUpscaler.SelectedValue = _cfg.Upscaler; SaveConfigSilent(); RefreshReadiness(); } };
             _qScale.SelectedChanged += (s, e) => { if (!_loadingUi) { _cfg.UpscalerScale = _qScale.SelectedValue; _ddScale.SelectedValue = _cfg.UpscalerScale; RefreshGpuTileDesc(); SaveConfigSilent(); } };
             _qFg.SelectedChanged += (s, e) =>
@@ -1801,7 +1912,8 @@ namespace AmerLauncher
                 GameSettingsIni.SetSingleKey(GameSettingsIni.GetPath(_larpRoot), "texture_detail", _qTex.SelectedValue);
                 LoadIniRows();
             };
-            _qOpt6Gb.CheckedChanged += (s, e) => { if (!_loadingUi) ApplyOptimize6GbToggle(_qOpt6Gb.Checked); };
+            _qOpt6Gb.CheckedChanged += (s, e) => { if (!_loadingUi) ApplyVramToggle("6 GB", _qOpt6Gb.Checked); };
+            _qOpt8Gb.CheckedChanged += (s, e) => { if (!_loadingUi) ApplyVramToggle("8 GB", _qOpt8Gb.Checked); };
             _qRt.CheckedChanged += (s, e) => { if (!_loadingUi) ApplyRayTracingToggle(_qRt.Checked); };
 
             _pagePlay.Controls.Add(_bentoGrid);
@@ -1913,11 +2025,11 @@ namespace AmerLauncher
             AddRow(flp, "Game Directory", "Folder containing game_scarlett_master.exe.", folderBox);
             AddRow(flp, "Upscaler DLLs", "SHA-256 verified DLSS, FSR & XeSS DLLs in bin\\.", rtBox);
             if (_gpu.IsNvidia && NeedsExternalMfg()) AddRow(flp, "MFG Unlocker (RTX 30/20)", "SHA-256 verified Universal MFG Unlocker (bin\\mfg\\winmm.dll).", mfgBox);
-            AddRow(flp, "Windows GPU Preference", "Force discrete GPU (High Performance) for larp.exe.", gpuBox);
+            AddRow(flp, "Windows GPU Preference", "Force discrete GPU (High Performance) for AMER.", gpuBox);
             if (_gpu.IsNvidia) AddRow(flp, "NVIDIA Shader Heap", "Raise driver shader heap (1024+ MiB) to prevent 0x887A0005 crashes.", nvHeapBox);
             AddRow(flp, "Windows Pagefile", "Virtual memory commit limit (>= 28 GB total recommended on <= 16 GB RAM).", pagefileBox);
             AddRow(flp, "Drive Space (Cache)", "Free space on AMER's drive for rolling streaming cache (>= 10 GB recommended).", diskBox);
-            AddRow(flp, "Import Saves", "Copy saves from another Larp / VODKA folder (auto-backups current saves).", savesBox);
+            AddRow(flp, "Import Saves", "Copy saves from another install folder (auto-backups current saves).", savesBox);
             AddRow(flp, "Shader Cache", "Delete old compiled shaders & driver PSO blobs (keeps saves & settings).", cacheBox);
             AddRow(flp, "AMER Updates", "Check GitHub releases for new AMER builds (preserves saves & settings).", updateBox);
 
@@ -1999,6 +2111,7 @@ namespace AmerLauncher
             _segAfterLaunch = new SegmentedControl(new[] { "minimize", "close", "keep" }, _dpi);
             _ddStreamBudget = new ModernDropdown(new[] { "Auto", "2048", "2560", "3072", "3584", "4096" }, _dpi, 140, true);
             _tgOpt6Gb = new ToggleSwitch(_dpi);
+            _tgOpt8Gb = new ToggleSwitch(_dpi);
             _tgRt = new ToggleSwitch(_dpi);
             _tgSkipIntro = new ToggleSwitch(_dpi);
             _tgHdr = new ToggleSwitch(_dpi);
@@ -2008,7 +2121,7 @@ namespace AmerLauncher
             _tgStrictAlias = new ToggleSwitch(_dpi);
 
             AddRow(flp, "GPU Mode", "Auto picks Standard (RTX/RX 6000+), No-RT (GTX 16xx), or Legacy (GTX 10xx + meshemu).", _ddGpuMode);
-            AddRow(flp, "Ray Tracing", "ON: full DXR 1.1 ray tracing (bin\\larp.exe). OFF: No-RT ambient stand-in via larp-legacy (higher FPS, lower lighting/reflection fidelity).", _tgRt);
+            AddRow(flp, "Ray Tracing", "ON: full DXR 1.1 ray tracing. OFF: No-RT mode (higher FPS, lighter lighting/reflection fidelity).", _tgRt);
             AddRow(flp, "Upscaler", "NVIDIA DLSS, AMD FSR, Intel XeSS, DittoSR, or Off.", _segUpscaler);
             AddRow(flp, "Render Scale", "0.50 Performance, 0.58 Balanced, 0.667 Quality, 1.00 Native.", _ddScale);
             AddRow(flp, "DLSS Preset", "DLSS model preset (M for RTX 40/50, E recommended on RTX 20/30).", _ddDlssPreset);
@@ -2019,7 +2132,8 @@ namespace AmerLauncher
             AddRow(flp, "NVIDIA Reflex", "Auto = ON with Frame Gen, OFF in Native (avoids frametime jitter).", _segReflex);
             AddRow(flp, "Sharpening", "Post-upscale sharpening strength.", _ddSharpening);
 
-            AddRow(flp, "6 GB VRAM Optimization", "ON: Series S + Stream Budget Auto + render scale max 0.50 + half-res UI + Tier-A tuning (lighter RT/LOD). OFF: restores your previous settings.", _tgOpt6Gb);
+            AddRow(flp, "6 GB VRAM Optimization", "ON: Series S + Stream Budget Auto + scale <=0.50 + half-res UI + Tier-A (turns 8 GB OFF).", _tgOpt6Gb);
+            AddRow(flp, "8 GB VRAM Optimization", "ON: Series S + 6400 MB budget cap + zero kept-mips + scale <=0.58 (turns 6 GB OFF).", _tgOpt8Gb);
             AddRow(flp, "Console Profile", "Emulated console target (Series S recommended on <= 6 GB VRAM).", _segConsole);
             AddRow(flp, "Display Mode", "Borderless, fullscreen, or windowed.", _segDisplayMode);
             AddRow(flp, "Anisotropic Filtering", "Texture sharpness at oblique angles (0 = default).", _segForceAf);
@@ -2063,6 +2177,7 @@ namespace AmerLauncher
                 _qUpscaler.SelectedValue = _cfg.Upscaler;
                 _qScale.SelectedValue = _cfg.UpscalerScale;
                 _qFg.SelectedValue = _cfg.FrameGen;
+                if (_qConsole != null) _qConsole.SelectedValue = string.Equals(_cfg.Console, "series-x", StringComparison.OrdinalIgnoreCase) ? "Series X" : "Series S";
                 _loadingUi = false;
                 RefreshGpuTileDesc();
 
@@ -2078,7 +2193,8 @@ namespace AmerLauncher
             _ddFgBackend.SelectedChanged += sync;
             _segReflex.SelectedChanged += sync;
             _ddSharpening.SelectedChanged += sync;
-            _tgOpt6Gb.CheckedChanged += (s, e) => { if (!_loadingUi) ApplyOptimize6GbToggle(_tgOpt6Gb.Checked); };
+            _tgOpt6Gb.CheckedChanged += (s, e) => { if (!_loadingUi) ApplyVramToggle("6 GB", _tgOpt6Gb.Checked); };
+            _tgOpt8Gb.CheckedChanged += (s, e) => { if (!_loadingUi) ApplyVramToggle("8 GB", _tgOpt8Gb.Checked); };
             _tgRt.CheckedChanged += (s, e) => { if (!_loadingUi) ApplyRayTracingToggle(_tgRt.Checked); };
             _segConsole.SelectedChanged += sync;
             _segDisplayMode.SelectedChanged += sync;
@@ -2356,6 +2472,7 @@ namespace AmerLauncher
                 {
                     if (c.Tag as string == "status_ok") c.ForeColor = _pal.Ok;
                     else if (c.Tag as string == "status_warn") c.ForeColor = _pal.Warn;
+                    else if (c.Tag as string == "brand_gold") c.ForeColor = _pal.IsDark ? Color.FromArgb(245, 206, 84) : Color.FromArgb(184, 134, 11);
                     else if (_mutedLabels.Contains((Label)c)) c.ForeColor = _pal.FgMuted;
                     else c.ForeColor = _pal.Fg;
                 }
@@ -2494,6 +2611,14 @@ namespace AmerLauncher
             return double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out d) ? d : 0.0;
         }
 
+        private string EffectiveVramMode()
+        {
+            if (string.Equals(_cfg.VramMode, "6 GB", StringComparison.OrdinalIgnoreCase)) return "6 GB";
+            if (string.Equals(_cfg.VramMode, "8 GB", StringComparison.OrdinalIgnoreCase)) return "8 GB";
+            if (string.Equals(_cfg.VramMode, "Off", StringComparison.OrdinalIgnoreCase)) return "Off";
+            return _gpu.RecommendedVramMode;
+        }
+
         private bool Is6GbPackageIntact()
         {
             double sc = ParseScale(_cfg.UpscalerScale);
@@ -2502,21 +2627,41 @@ namespace AmerLauncher
                 && sc > 0.0 && sc <= 0.5001;
         }
 
+        private bool Is8GbPackageIntact()
+        {
+            double sc = ParseScale(_cfg.UpscalerScale);
+            return string.Equals(_cfg.Console, "series-s", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(_cfg.StreamBudget, "Auto", StringComparison.OrdinalIgnoreCase)
+                && sc > 0.0 && sc <= 0.5801;
+        }
+
         private string Get6GbSummary()
         {
-            if (!_cfg.Optimize6GbVram) return "6 GB Opt OFF";
+            string eff = EffectiveVramMode();
+            string autoTag = string.Equals(_cfg.VramMode, "Auto", StringComparison.OrdinalIgnoreCase) ? "Auto \u2192 " : "";
+            if (eff == "Off") return autoTag + "VRAM Opt OFF";
             string scale = string.IsNullOrEmpty(_cfg.UpscalerScale) ? "?" : _cfg.UpscalerScale;
             string cons = string.Equals(_cfg.Console, "series-x", StringComparison.OrdinalIgnoreCase) ? "Series X" : "Series S";
-            string s = "6 GB ON: " + cons + " \u00B7 Stream " + _cfg.StreamBudget + " \u00B7 " + scale;
-            return Is6GbPackageIntact() ? s : s + " (custom)";
+            if (eff == "8 GB")
+            {
+                string s8 = autoTag + "8 GB: " + cons + " \u00B7 6400M \u00B7 " + scale;
+                return Is8GbPackageIntact() ? s8 : s8 + " (custom)";
+            }
+            string s6 = autoTag + "6 GB: " + cons + " \u00B7 Stream " + _cfg.StreamBudget + " \u00B7 " + scale;
+            return Is6GbPackageIntact() ? s6 : s6 + " (custom)";
         }
 
         private string Get6GbShortStatus()
         {
-            if (!_cfg.Optimize6GbVram) return "OFF";
+            string eff = EffectiveVramMode();
+            if (eff == "Off") return "OFF";
             string cons = string.Equals(_cfg.Console, "series-x", StringComparison.OrdinalIgnoreCase) ? "Series X" : "Series S";
             string scale = string.IsNullOrEmpty(_cfg.UpscalerScale) ? "?" : _cfg.UpscalerScale;
-            return cons + " \u00B7 " + _cfg.StreamBudget + "\nScale " + scale + (Is6GbPackageIntact() ? "" : " (custom)");
+            if (eff == "8 GB")
+            {
+                return cons + " \u00B7 6400M\nScale " + scale + (Is8GbPackageIntact() ? "" : " *");
+            }
+            return cons + " \u00B7 " + _cfg.StreamBudget + "\nScale " + scale + (Is6GbPackageIntact() ? "" : " *");
         }
 
         private void RefreshGpuTileDesc()
@@ -2621,11 +2766,14 @@ namespace AmerLauncher
                     ? string.Format("{0}x{1}", _nativeRes.Width, _nativeRes.Height) : _cfg.Resolution;
                 _qRes.SelectedValue = res;
                 _qFps.SelectedValue = _cfg.FpsCap;
+                if (_qConsole != null) _qConsole.SelectedValue = string.Equals(_cfg.Console, "series-x", StringComparison.OrdinalIgnoreCase) ? "Series X" : "Series S";
                 _qUpscaler.SelectedValue = _cfg.Upscaler;
                 _qScale.SelectedValue = _cfg.UpscalerScale;
                 _qFg.SelectedValue = (_cfg.FrameGen == "2x" || IsMultiFg(_cfg.FrameGen)) ? _cfg.FrameGen : "off";
                 _qFgBackend.SelectedValue = _cfg.FrameGenerator;
-                _qOpt6Gb.Checked = _cfg.Optimize6GbVram;
+                string effVramSync = EffectiveVramMode();
+                _qOpt6Gb.Checked = (effVramSync == "6 GB");
+                _qOpt8Gb.Checked = (effVramSync == "8 GB");
                 if (_qGpuMode != null) _qGpuMode.SelectedValue = _cfg.GpuMode;
                 if (_ddGpuMode != null) _ddGpuMode.SelectedValue = _cfg.GpuMode;
                 SyncRtControls();
@@ -2639,7 +2787,8 @@ namespace AmerLauncher
                 _segReflex.SelectedValue = _cfg.Reflex;
                 _ddSharpening.SelectedValue = _cfg.Sharpening;
 
-                _tgOpt6Gb.Checked = _cfg.Optimize6GbVram;
+                _tgOpt6Gb.Checked = (effVramSync == "6 GB");
+                _tgOpt8Gb.Checked = (effVramSync == "8 GB");
                 _segConsole.SelectedValue = _cfg.Console;
                 _segDisplayMode.SelectedValue = _cfg.DisplayMode;
                 _segForceAf.SelectedValue = _cfg.ForceAf;
@@ -2801,8 +2950,10 @@ namespace AmerLauncher
             if (_lblSavesVal != null)
                 _lblSavesVal.Text = HasAnyFile(Path.Combine(_larpRoot, @"data\7952987A\saves")) ? "Saves present" : "Empty";
             string cacheSubDir = isLegacyBin ? @"cache\legacy" : "cache";
+            bool warmCache = HasWarmPipelineCache(cacheSubDir);
+            bool needsPreload = hasExe && (!warmCache || HasNeedsPreloadFlag(cacheSubDir) || NeedsExePreload(larpExe, cacheSubDir));
             if (_lblCacheVal != null)
-                _lblCacheVal.Text = HasWarmPipelineCache(cacheSubDir) ? "Warm cache" : "Empty";
+                _lblCacheVal.Text = needsPreload ? (warmCache ? "Update needed" : "Not compiled") : "Ready (Warm)";
 
             bool pfMissing, pfLowCommit;
             long pfTotalPhysMb, pfCommitLimitMb, pfSizeMb;
@@ -2811,16 +2962,21 @@ namespace AmerLauncher
             if (_lblPagefileVal != null) _lblPagefileVal.Text = pfSummary;
 
             long freeDiskGb = GetFreeDiskGb(_larpRoot);
+            _lastCheckedFreeDiskGb = freeDiskGb;
             double freeDiskExact = GetFreeDiskGbExact(_larpRoot);
             int dstorageCapPreview = ComputeDstorageCapGb(freeDiskGb);
             bool lowDiskCrit = freeDiskGb < 6;
+            bool lowDiskSubopt = !lowDiskCrit && freeDiskGb < 10;
+            if (!lowDiskCrit && !lowDiskSubopt) _diskSuboptPrompted = false;
+            SyncDiskWatchTimer(lowDiskCrit || lowDiskSubopt);
+            string rootDriveLabel = Path.GetPathRoot(Path.GetFullPath(_larpRoot));
             if (_lblDiskVal != null)
             {
                 _lblDiskVal.Text = lowDiskCrit
-                    ? string.Format(CultureInfo.InvariantCulture, "{0:F1} GB (Low! Cache OFF)", freeDiskExact)
-                    : (freeDiskGb >= 10
-                        ? string.Format(CultureInfo.InvariantCulture, "{0:F1} GB ({1} GB cap OK)", freeDiskExact, dstorageCapPreview)
-                        : string.Format(CultureInfo.InvariantCulture, "{0:F1} GB ({1} GB cap; >=10G best)", freeDiskExact, dstorageCapPreview));
+                    ? string.Format(CultureInfo.InvariantCulture, "{0:F1} GB (Low \u2014 Free 10+ GB)", freeDiskExact)
+                    : (lowDiskSubopt
+                        ? string.Format(CultureInfo.InvariantCulture, "{0:F1} GB (Tight \u2014 Free 10+ GB)", freeDiskExact)
+                        : string.Format(CultureInfo.InvariantCulture, "{0:F1} GB (OK \u00B7 {1} GB cache)", freeDiskExact, dstorageCapPreview));
             }
 
             string fgBack = EffectiveFgBackend();
@@ -2839,7 +2995,8 @@ namespace AmerLauncher
             if (!hasGpuPref) issueNames.Add("High-Perf GPU");
             if (needNvHeap) issueNames.Add("NVIDIA Shader Heap");
             if (pfMissing || pfLowCommit) issueNames.Add("Windows Pagefile");
-            if (lowDiskCrit) issueNames.Add("Low Disk Space");
+            if (lowDiskCrit || lowDiskSubopt) issueNames.Add("Low Disk Space");
+            if (needsPreload) issueNames.Add("Compile Shaders");
             int issues = issueNames.Count;
 
             SetSetupStatusTag(_lblGameDirVal, !hasGame);
@@ -2848,7 +3005,8 @@ namespace AmerLauncher
             SetSetupStatusTag(_lblGpuPrefVal, !hasGpuPref);
             SetSetupStatusTag(_lblNvHeapVal, _gpu.IsNvidia && _nvShaderHeapMb.HasValue ? (bool?)needNvHeap : null);
             SetSetupStatusTag(_lblPagefileVal, pfMissing || pfLowCommit);
-            SetSetupStatusTag(_lblDiskVal, lowDiskCrit ? (bool?)true : (freeDiskGb >= 10 ? (bool?)false : null));
+            SetSetupStatusTag(_lblDiskVal, (lowDiskCrit || lowDiskSubopt) ? (bool?)true : (bool?)false);
+            SetSetupStatusTag(_lblCacheVal, hasExe ? (bool?)needsPreload : null);
 
             if (_navSetup != null && _navSetup.BadgeCount != issues) { _navSetup.BadgeCount = issues; _navSetup.Invalidate(); }
             if (_lblSetupSummary != null)
@@ -2883,24 +3041,58 @@ namespace AmerLauncher
             else if (needNvHeap) { _missingAction = "nv_heap"; _btnMissingFix.Text = "Fix Shader Heap"; }
             else if (pfLowCommit) { _missingAction = "pagefile_low"; _btnMissingFix.Text = "Fix Pagefile"; }
             else if (!hasGpuPref) { _missingAction = "gpu_pref"; _btnMissingFix.Text = "Set High-Perf GPU"; }
+            else if (lowDiskCrit || lowDiskSubopt) { _missingAction = "disk_low"; _btnMissingFix.Text = "Clean Disk Space"; }
+            else if (needsPreload) { _missingAction = "preload"; }
 
             bool busy = _downloadingRuntimes || (_activeProc != null && !_activeProc.HasExited);
-            _btnMissingFix.Visible = !busy && !string.IsNullOrEmpty(_missingAction);
+            _btnMissingFix.Visible = !busy && !string.IsNullOrEmpty(_missingAction) && _missingAction != "preload";
 
             if (busy) return;
             if (!hasExe) _lblHeroStatus.Text = "Missing " + (isLegacyBin ? @"bin\legacy\larp-legacy.exe" : @"bin\larp.exe") + " in " + _larpRoot;
             else if (!hasMeshemu) _lblHeroStatus.Text = "Missing bin\\legacy\\meshemu\\d3d12.dll for Legacy GPU mode.";
             else if (_missingAction == "game") _lblHeroStatus.Text = "Select your GTA VI game folder to get started.";
-            else if (_missingAction == "dlss") _lblHeroStatus.Text = "Missing bin\\dlss\\nvngx_dlss.dll \u2014 click Download DLSS.";
-            else if (_missingAction == "fsr") _lblHeroStatus.Text = "Missing bin\\fsr\\ DLLs \u2014 click Download FSR.";
-            else if (_missingAction == "xess") _lblHeroStatus.Text = "Missing bin\\xess\\ DLLs \u2014 click Download XeSS.";
-            else if (_missingAction == "mfg_unlocker") _lblHeroStatus.Text = "RTX 30/20 DLSS MFG needs bin\\mfg\\winmm.dll \u2014 click Download MFG Unlocker.";
-            else if (_missingAction == "dlss_fg") _lblHeroStatus.Text = "Missing Frame Gen DLLs in bin\\ \u2014 click " + _btnMissingFix.Text + ".";
+            else if (_missingAction == "dlss") _lblHeroStatus.Text = "DLSS files are missing \u2014 click Download DLSS.";
+            else if (_missingAction == "fsr") _lblHeroStatus.Text = "FSR files are missing \u2014 click Download FSR.";
+            else if (_missingAction == "xess") _lblHeroStatus.Text = "XeSS files are missing \u2014 click Download XeSS.";
+            else if (_missingAction == "mfg_unlocker") _lblHeroStatus.Text = "RTX 30/20 DLSS MFG needs MFG Unlocker \u2014 click Download MFG Unlocker.";
+            else if (_missingAction == "dlss_fg") _lblHeroStatus.Text = "Frame Gen files are missing \u2014 click " + _btnMissingFix.Text + ".";
             else if (_missingAction == "pagefile_missing" || _missingAction == "pagefile_low") _lblHeroStatus.Text = pfHeroMsg;
-            else if (_missingAction == "nv_heap") _lblHeroStatus.Text = "NVIDIA Shader Heap is 512 MiB (can cause 0x887A0005 crash) \u2014 click Fix Shader Heap.";
-            else if (_missingAction == "gpu_pref") _lblHeroStatus.Text = "High-Perf GPU preference not set for " + Path.GetFileName(larpExe) + " \u2014 click Set High-Perf GPU.";
+            else if (_missingAction == "nv_heap") _lblHeroStatus.Text = "NVIDIA Shader Cache limit is too low (512 MB) \u2014 click Fix Shader Heap.";
+            else if (_missingAction == "gpu_pref") _lblHeroStatus.Text = "High-Performance GPU is not set yet \u2014 click Set High-Perf GPU.";
+            else if (_missingAction == "disk_low")
+                _lblHeroStatus.Text = lowDiskCrit
+                    ? string.Format(CultureInfo.InvariantCulture, "Disk {0} is low ({1:F1} GB free). Free 10+ GB to enable streaming cache.", rootDriveLabel, freeDiskExact)
+                    : string.Format(CultureInfo.InvariantCulture, "Disk {0} is tight ({1:F1} GB free). Free 10+ GB for smoother streaming.", rootDriveLabel, freeDiskExact);
+            else if (_missingAction == "preload")
+                _lblHeroStatus.Text = warmCache
+                    ? "New update detected \u2014 click Fast Compile Shaders before playing."
+                    : "Shaders are not compiled yet \u2014 click Fast Compile Shaders before playing.";
             else if (_pendingUpdate != null) _lblHeroStatus.Text = "Update available: AMER " + _pendingUpdate.TagName + " \u2014 click Check Update in the top bar.";
             else _lblHeroStatus.Text = _importedSaveNotice;
+        }
+
+        private void SyncDiskWatchTimer(bool needWatch)
+        {
+            if (!needWatch) { StopDiskWatchTimer(); return; }
+            if (_diskWatchTimer != null) return;
+            _diskWatchTimer = new System.Windows.Forms.Timer { Interval = 2500 };
+            _diskWatchTimer.Tick += (s, e) =>
+            {
+                try
+                {
+                    if (IsDisposed || !IsHandleCreated) return;
+                    if (GetFreeDiskGb(_larpRoot) != _lastCheckedFreeDiskGb) RefreshReadiness();
+                }
+                catch { }
+            };
+            _diskWatchTimer.Start();
+        }
+
+        private void StopDiskWatchTimer()
+        {
+            if (_diskWatchTimer == null) return;
+            try { _diskWatchTimer.Stop(); _diskWatchTimer.Dispose(); } catch { }
+            _diskWatchTimer = null;
         }
 
         private void FixAllRecommendedSetup()
@@ -2917,7 +3109,7 @@ namespace AmerLauncher
             QueryPagefileStatus(out pfMissing, out pfLowCommit, out a, out b, out c, out d, out eMsg);
             if (pfMissing || pfLowCommit) ApplyPagefileFix();
             RefreshReadiness();
-            if (_missingAction == "dlss" || _missingAction == "dlss_fg" || _missingAction == "mfg_unlocker" || _missingAction == "fsr" || _missingAction == "xess") HandleMissingFixClick();
+            if (_missingAction == "dlss" || _missingAction == "dlss_fg" || _missingAction == "mfg_unlocker" || _missingAction == "fsr" || _missingAction == "xess" || _missingAction == "disk_low") HandleMissingFixClick();
         }
 
         private void HandleMissingFixClick()
@@ -2931,6 +3123,23 @@ namespace AmerLauncher
             if (_missingAction == "nv_heap") { ApplyNvShaderHeap(); return; }
             if (_missingAction == "pagefile_missing" || _missingAction == "pagefile_low") { ApplyPagefileFix(); return; }
             if (_missingAction == "gpu_pref") { ApplyWindowsHighPerfGpuPref(); return; }
+            if (_missingAction == "disk_low") { OpenDiskCleanupHelper(); return; }
+            if (_missingAction == "preload") { LaunchGame(true); return; }
+        }
+
+        private void OpenDiskCleanupHelper()
+        {
+            try
+            {
+                string rootDrive = Path.GetPathRoot(Path.GetFullPath(_larpRoot));
+                string driveLetter = (!string.IsNullOrEmpty(rootDrive) && char.IsLetter(rootDrive[0]))
+                    ? rootDrive[0].ToString() : "C";
+                Process.Start(new ProcessStartInfo("cleanmgr.exe", "/d " + driveLetter) { UseShellExecute = true });
+            }
+            catch
+            {
+                try { Process.Start("explorer.exe", Path.GetPathRoot(Path.GetFullPath(_larpRoot))); } catch { }
+            }
         }
 
         private void PromptAndDownloadDlss()
@@ -2949,21 +3158,29 @@ namespace AmerLauncher
             StartRuntimeDownload(true, dr == DialogResult.Yes, false, false, dr == DialogResult.Yes && NeedsExternalMfg() && !HasExternalMfgDll());
         }
 
-        private void ApplyOptimize6GbToggle(bool enabled)
+        private void ApplyVramToggle(string tier, bool enabled)
+        {
+            string target = enabled ? tier : "Off";
+            ApplyVramModeChange(target);
+        }
+
+        private void ApplyVramModeChange(string mode)
         {
             _loadingUi = true;
             try
             {
-                bool wasOn = _cfg.Optimize6GbVram;
-                _cfg.Optimize6GbVram = enabled;
-                if (enabled && !wasOn)
+                string prevEff = EffectiveVramMode();
+                _cfg.VramMode = LauncherConfig.NormalizeVramMode(mode);
+                string newEff = EffectiveVramMode();
+                _cfg.Optimize6GbVram = (newEff == "6 GB");
+                if (newEff != "Off" && prevEff == "Off")
                 {
-                    // Remember current values so turning the toggle OFF can restore them.
+                    // Remember current values so switching back to Off can restore them.
                     _cfg.Pre6GbConsole = _cfg.Console;
                     _cfg.Pre6GbStreamBudget = _cfg.StreamBudget;
                     _cfg.Pre6GbUpscalerScale = _cfg.UpscalerScale;
                 }
-                if (enabled)
+                if (newEff == "6 GB")
                 {
                     _cfg.Console = "series-s";
                     _cfg.StreamBudget = "Auto";
@@ -2971,7 +3188,14 @@ namespace AmerLauncher
                     double sc = ParseScale(_cfg.UpscalerScale);
                     if (sc <= 0.0 || sc > 0.5001) _cfg.UpscalerScale = "0.50";
                 }
-                else if (wasOn)
+                else if (newEff == "8 GB")
+                {
+                    _cfg.Console = "series-s";
+                    _cfg.StreamBudget = "Auto";
+                    double sc = ParseScale(_cfg.UpscalerScale);
+                    if (sc <= 0.0 || sc > 0.5801) _cfg.UpscalerScale = "0.58";
+                }
+                else if (prevEff != "Off")
                 {
                     if (!string.IsNullOrEmpty(_cfg.Pre6GbConsole)) _cfg.Console = _cfg.Pre6GbConsole;
                     if (!string.IsNullOrEmpty(_cfg.Pre6GbStreamBudget)) _cfg.StreamBudget = _cfg.Pre6GbStreamBudget;
@@ -2980,8 +3204,11 @@ namespace AmerLauncher
                     _cfg.Pre6GbStreamBudget = "";
                     _cfg.Pre6GbUpscalerScale = "";
                 }
-                if (_qOpt6Gb != null) _qOpt6Gb.Checked = enabled;
-                if (_tgOpt6Gb != null) _tgOpt6Gb.Checked = enabled;
+                if (_qOpt6Gb != null) _qOpt6Gb.Checked = (newEff == "6 GB");
+                if (_qOpt8Gb != null) _qOpt8Gb.Checked = (newEff == "8 GB");
+                if (_tgOpt6Gb != null) _tgOpt6Gb.Checked = (newEff == "6 GB");
+                if (_tgOpt8Gb != null) _tgOpt8Gb.Checked = (newEff == "8 GB");
+                if (_qConsole != null) _qConsole.SelectedValue = string.Equals(_cfg.Console, "series-x", StringComparison.OrdinalIgnoreCase) ? "Series X" : "Series S";
                 if (_segConsole != null) _segConsole.SelectedValue = _cfg.Console;
                 if (_ddStreamBudget != null) _ddStreamBudget.SelectedValue = _cfg.StreamBudget;
                 if (_qScale != null) _qScale.SelectedValue = _cfg.UpscalerScale;
@@ -3058,7 +3285,7 @@ namespace AmerLauncher
             {
                 DialogResult dr = MessageBox.Show(
                     "NVIDIA Shader Heap is at the 512 MiB driver default, which can cause 0x887A0005 Device Lost crashes.\n" +
-                    "Raise it for larp.exe now (1 Admin UAC prompt)?\n\n" +
+                    "Raise it for AMER now (1 Admin UAC prompt)?\n\n" +
                     "Yes = Fix now\nNo = Launch anyway",
                     "AMER — NVIDIA Shader Heap",
                     MessageBoxButtons.YesNoCancel,
@@ -3077,7 +3304,7 @@ namespace AmerLauncher
                 {
                     DialogResult dr = MessageBox.Show(
                         (isMissing
-                            ? "No Windows Paging File is active. GTA VI / LarpCity needs virtual memory commit headroom and will crash or freeze without a pagefile.\n\n"
+                            ? "No Windows Paging File is active. AMER needs virtual memory commit headroom and will crash or freeze without a pagefile.\n\n"
                             : string.Format("Your PC has {0:F1} GB RAM and a {1:F1} GB Windows commit limit. Low commit headroom (< 28 GB) can cause shader-compile stalls or OOM.\n\n", physMb / 1024.0, commitMb / 1024.0)) +
                         "Configure a 24–32 GB Windows Paging File now (1 Admin UAC prompt; restart required afterwards)?\n\n" +
                         "Yes = Fix Pagefile\nNo = Launch anyway",
@@ -3092,14 +3319,17 @@ namespace AmerLauncher
             string cacheSubDir = isLegacyBin ? @"cache\legacy" : "cache";
             string srDir = Path.Combine(_larpRoot, isLegacyBin ? @"bin\legacy\shader-replace" : @"bin\shader-replace");
             InvalidateWarmManifestIfShaderReplaceChanged(srDir, cacheSubDir);
-            if (!precompile && (!HasWarmPipelineCache(cacheSubDir) || HasNeedsPreloadFlag(cacheSubDir)))
+            bool needExePre = NeedsExePreload(larpExe, cacheSubDir);
+            if (!precompile && (!HasWarmPipelineCache(cacheSubDir) || HasNeedsPreloadFlag(cacheSubDir) || needExePre))
             {
                 DialogResult drShader = MessageBox.Show(
-                    "Shaders for this GPU mode are not compiled yet (new install, cleared cache or updated larp.exe).\n\n" +
-                    "Playing without compiling shaders first can cause heavy stuttering and freezes while shaders build in-game.\n\n" +
-                    "Compile Shaders first now (recommended)? It runs in the background with a progress bar here (the game window stays hidden), then the game starts by itself.\n\n" +
-                    "Yes = Compile Shaders, then Play\nNo = Play anyway\nCancel = Back",
-                    "AMER — Shader Cache Empty",
+                    (needExePre
+                        ? "A new update was detected \u2014 shaders should be compiled first.\n\n"
+                        : "Shaders are not compiled yet.\n\n") +
+                    "Playing without compiling can cause heavy stuttering.\n" +
+                    "Compiling runs in the background, then the game starts automatically.\n\n" +
+                    "Yes = Compile & Play (Recommended)\nNo = Play anyway\nCancel = Back",
+                    "AMER \u2014 Compile Shaders",
                     MessageBoxButtons.YesNoCancel,
                     MessageBoxIcon.Warning);
                 if (drShader == DialogResult.Cancel) return;
@@ -3115,14 +3345,34 @@ namespace AmerLauncher
                 string rootDrive = Path.GetPathRoot(Path.GetFullPath(_larpRoot));
                 DialogResult drDisk = MessageBox.Show(
                     string.Format(CultureInfo.InvariantCulture,
-                        "Free disk space on {0} is critically low ({1:F1} GB free).\n\n" +
-                        "The DirectStorage streaming cache will be disabled (0) to protect Windows/pagefile, which can cause heavy stuttering and delayed textures/UI.\n\n" +
-                        "Free up space on {0} (at least 6–10 GB recommended) or launch anyway?",
-                        rootDrive, freeExactPre) +
-                    "\n\nYes = Launch anyway (no streaming cache)\nNo = Cancel and free space first",
-                    "AMER — Low Disk Space Warning",
-                    MessageBoxButtons.YesNo,
+                        "Drive {0} only has {1:F1} GB free.\n\n" +
+                        "Streaming cache is OFF, which can cause stuttering.\n" +
+                        "Free up at least 10 GB for smooth gameplay.\n\n" +
+                        "Yes = Play anyway\nNo = Clean Disk Space\nCancel = Back",
+                        rootDrive, freeExactPre),
+                    "AMER \u2014 Low Disk Space",
+                    MessageBoxButtons.YesNoCancel,
                     MessageBoxIcon.Warning);
+                if (drDisk == DialogResult.No) { OpenDiskCleanupHelper(); return; }
+                if (drDisk != DialogResult.Yes) return;
+            }
+            else if (!precompile && freeGbPre < 10 && !_diskSuboptPrompted)
+            {
+                _diskSuboptPrompted = true;
+                double freeExactPre = GetFreeDiskGbExact(_larpRoot);
+                string rootDrive = Path.GetPathRoot(Path.GetFullPath(_larpRoot));
+                int capPre = ComputeDstorageCapGb(freeGbPre);
+                DialogResult drDisk = MessageBox.Show(
+                    string.Format(CultureInfo.InvariantCulture,
+                        "Drive {0} only has {1:F1} GB free.\n\n" +
+                        "Streaming cache is limited to {2} GB.\n" +
+                        "Free up at least 10 GB for smoother city loading.\n\n" +
+                        "Yes = Play anyway\nNo = Clean Disk Space\nCancel = Back",
+                        rootDrive, freeExactPre, capPre),
+                    "AMER \u2014 Low Disk Space",
+                    MessageBoxButtons.YesNoCancel,
+                    MessageBoxIcon.Warning);
+                if (drDisk == DialogResult.No) { OpenDiskCleanupHelper(); return; }
                 if (drDisk != DialogResult.Yes) return;
             }
 
@@ -3131,6 +3381,7 @@ namespace AmerLauncher
 
             // Ensure High-Perf GPU preference silently for the selected binary (no Admin needed)
             EnsureHighPerfGpuSilent(larpExe);
+            EnsurePipelineSeedAndSync(cacheSubDir);
             TrimDrawnPipelines(cacheSubDir);
 
             Dictionary<string, string> env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -3161,10 +3412,16 @@ namespace AmerLauncher
             env["LARP_HOST_FLOAT"] = "1";
             env["LARP_DRIVER_CACHE_QUIET"] = "1";
             env["LARP_ASYNC_RESIDENT"] = "1";
-            if (_cfg.Optimize6GbVram)
+            string effVram = EffectiveVramMode();
+            if (effVram == "6 GB")
             {
                 env["LARP_TIER_A_TUNE"] = "1";
                 env["LARP_UI_HALF"] = "1";
+            }
+            else if (effVram == "8 GB")
+            {
+                env["LARP_UI_HALF"] = "0";
+                env["LARP_KEPT_MIPS_MB"] = "0";
             }
             else
             {
@@ -3204,8 +3461,8 @@ namespace AmerLauncher
             {
                 env["LARP_RT_MISS"] = "1";
                 env["LARP_AMBIENT"] = "0.65";
-                env["LARP_AMBIENT_MOST"] = "1.0";
-                env["LARP_AMBIENT_CALM"] = "0.25";
+                env["LARP_AMBIENT_MOST"] = "2.0";
+                env["LARP_AMBIENT_CALM"] = "0.70";
                 env["LARP_AMBIENT_ONCE"] = "0";
                 env["LARP_AMBIENT_ASIDE"] = "1";
                 env["LARP_RAYMISS_KEEP"] = "0";
@@ -3266,6 +3523,11 @@ namespace AmerLauncher
             args.Add("--console");
             args.Add(_cfg.Console);
             args.Add("--execute");
+            if (effVram == "8 GB")
+            {
+                args.Add("--card-budget");
+                args.Add("6400");
+            }
 
             int streamMb;
             if (_cfg.StreamBudget != "Auto" && int.TryParse(_cfg.StreamBudget, out streamMb) && streamMb > 0)
@@ -3276,11 +3538,13 @@ namespace AmerLauncher
             _playAfterPreload = false;
             _preloadTotal = 0;
             _activeCacheSubDir = cacheSubDir;
+            _activeExePath = larpExe;
             _preloadFlagPath = Path.Combine(_larpRoot, cacheSubDir + @"\pipelines\amer-needs-preload.flag");
             if (precompile)
             {
                 env["LARP_PRELOAD"] = "1";
                 env["LARP_CORES"] = "free";
+                env["LARP_PIPELINE_HOLD_PRIORITY"] = "normal";
                 var msPre = NativeApi.GetMemoryStatus();
                 long ramGb = (long)(msPre.ullTotalPhys >> 30);
                 long availCommitGb = (long)(msPre.ullAvailPageFile >> 30);
@@ -3409,9 +3673,14 @@ namespace AmerLauncher
                         StopHidingPreloadWindow();
                         bool preloadOk = endedKind == "preload" && code == 0;
                         bool clearFlag = preloadOk || (endedKind == "play" && !string.IsNullOrEmpty(_activeCacheSubDir) && HasWarmPipelineCache(_activeCacheSubDir));
-                        if (clearFlag && !string.IsNullOrEmpty(_preloadFlagPath)) { try { if (File.Exists(_preloadFlagPath)) File.Delete(_preloadFlagPath); } catch { } }
+                        if (clearFlag)
+                        {
+                            if (!string.IsNullOrEmpty(_preloadFlagPath)) { try { if (File.Exists(_preloadFlagPath)) File.Delete(_preloadFlagPath); } catch { } }
+                            if (!string.IsNullOrEmpty(_activeExePath) && !string.IsNullOrEmpty(_activeCacheSubDir))
+                                SaveExePreloadStamp(_activeExePath, _activeCacheSubDir);
+                        }
                         bool playNext = preloadOk && _playAfterPreload;
-                        _playAfterPreload = false; _preloadFlagPath = null; _activeCacheSubDir = null;
+                        _playAfterPreload = false; _preloadFlagPath = null; _activeCacheSubDir = null; _activeExePath = null;
                         Process endedProc = _activeProc;
                         _activeProc = null;
                         try { if (endedProc != null) endedProc.Dispose(); } catch { }
@@ -3477,6 +3746,48 @@ namespace AmerLauncher
         {
             try { return File.Exists(Path.Combine(_larpRoot, cacheSubDir + @"\pipelines\amer-needs-preload.flag")); }
             catch { return false; }
+        }
+
+        private static string ComputeExeStamp(string exePath)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath)) return "";
+                FileInfo fi = new FileInfo(exePath);
+                return string.Format(CultureInfo.InvariantCulture, "{0}|{1}", fi.Length, fi.LastWriteTimeUtc.Ticks);
+            }
+            catch { return ""; }
+        }
+
+        private bool NeedsExePreload(string exePath, string cacheSubDir)
+        {
+            try
+            {
+                string current = ComputeExeStamp(exePath);
+                if (string.IsNullOrEmpty(current)) return false;
+                string stampPath = Path.Combine(_larpRoot, cacheSubDir + @"\exe-preload.stamp");
+                if (!File.Exists(stampPath))
+                {
+                    if (HasWarmPipelineCache(cacheSubDir)) SaveExePreloadStamp(exePath, cacheSubDir);
+                    return false;
+                }
+                string prev = File.ReadAllText(stampPath, Encoding.UTF8).Trim();
+                return !string.Equals(prev, current, StringComparison.Ordinal);
+            }
+            catch { return false; }
+        }
+
+        private void SaveExePreloadStamp(string exePath, string cacheSubDir)
+        {
+            try
+            {
+                string current = ComputeExeStamp(exePath);
+                if (string.IsNullOrEmpty(current)) return;
+                string cacheDir = Path.Combine(_larpRoot, cacheSubDir);
+                Directory.CreateDirectory(cacheDir);
+                File.WriteAllText(Path.Combine(cacheDir, "exe-preload.stamp"), current, new UTF8Encoding(false));
+            }
+            catch { }
         }
 
         private void StopActiveProcess() { _playAfterPreload = false; try { if (_activeProc != null && !_activeProc.HasExited) _activeProc.Kill(); } catch { } }
@@ -3562,7 +3873,7 @@ namespace AmerLauncher
             string larpExe = Path.Combine(_larpRoot, @"bin\larp.exe");
             if (!File.Exists(larpExe)) { MessageBox.Show("bin\\larp.exe not found.", "AMER", MessageBoxButtons.OK, MessageBoxIcon.Error); return; }
 
-            int targetMb = _gpu.IsLowVram ? 1024 : 2048;
+            int targetMb = _gpu.IsMidOrLowVram ? 1024 : 2048;
             try
             {
                 ProcessStartInfo psi = new ProcessStartInfo
@@ -3594,7 +3905,7 @@ namespace AmerLauncher
             _nvShaderHeapMb = QueryNvShaderHeapSync();
             RefreshReadiness();
             if (_nvShaderHeapMb.HasValue && _nvShaderHeapMb.Value >= 1024)
-                MessageBox.Show(string.Format("NVIDIA Shader Heap set to {0} MiB for larp.exe.", _nvShaderHeapMb.Value), "AMER", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(string.Format("NVIDIA Shader Heap set to {0} MiB for AMER.", _nvShaderHeapMb.Value), "AMER", MessageBoxButtons.OK, MessageBoxIcon.Information);
             else
                 MessageBox.Show("NVIDIA Shader Heap was not updated. Please ensure you accepted the Administrator prompt.", "AMER", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
@@ -3903,6 +4214,99 @@ namespace AmerLauncher
                 "AMER — Restart Recommended", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
+        private static List<string> ReadEmbeddedGzipLines(string resourceName)
+        {
+            List<string> lines = new List<string>();
+            try
+            {
+                using (Stream raw = Assembly.GetExecutingAssembly().GetManifestResourceStream(resourceName))
+                {
+                    if (raw == null) return lines;
+                    using (GZipStream gz = new GZipStream(raw, CompressionMode.Decompress))
+                    using (StreamReader sr = new StreamReader(gz, Encoding.UTF8))
+                    {
+                        string line;
+                        while ((line = sr.ReadLine()) != null)
+                        {
+                            string t = line.Trim();
+                            if (t.Length == 32) lines.Add(t);
+                        }
+                    }
+                }
+            }
+            catch { }
+            return lines;
+        }
+
+        private void MergePipelineKeyFile(string targetPath, string siblingPath, string embeddedResourceName, int maxEntries)
+        {
+            try
+            {
+                HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+                List<string> merged = new List<string>();
+                int initialCount = 0;
+
+                if (File.Exists(targetPath))
+                {
+                    foreach (string rawLine in File.ReadAllLines(targetPath, Encoding.UTF8))
+                    {
+                        string t = rawLine.Trim();
+                        if (t.Length > 0 && seen.Add(t))
+                        {
+                            merged.Add(t);
+                            initialCount++;
+                        }
+                    }
+                }
+
+                if (!string.IsNullOrEmpty(siblingPath) && File.Exists(siblingPath))
+                {
+                    foreach (string rawLine in File.ReadAllLines(siblingPath, Encoding.UTF8))
+                    {
+                        if (merged.Count >= maxEntries) break;
+                        string t = rawLine.Trim();
+                        if (t.Length > 0 && seen.Add(t)) merged.Add(t);
+                    }
+                }
+
+                if (merged.Count < maxEntries)
+                {
+                    foreach (string hash in ReadEmbeddedGzipLines(embeddedResourceName))
+                    {
+                        if (merged.Count >= maxEntries) break;
+                        if (seen.Add(hash)) merged.Add(hash);
+                    }
+                }
+
+                if (merged.Count > initialCount || (!File.Exists(targetPath) && merged.Count > 0))
+                {
+                    string dir = Path.GetDirectoryName(targetPath);
+                    if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                    File.WriteAllLines(targetPath, merged, new UTF8Encoding(false));
+                }
+            }
+            catch { }
+        }
+
+        private void EnsurePipelineSeedAndSync(string cacheSubDir)
+        {
+            string siblingSubDir = string.Equals(cacheSubDir, @"cache\legacy", StringComparison.OrdinalIgnoreCase)
+                ? "cache"
+                : @"cache\legacy";
+            string targetDir = Path.Combine(_larpRoot, cacheSubDir + @"\pipelines");
+            string siblingDir = Path.Combine(_larpRoot, siblingSubDir + @"\pipelines");
+            MergePipelineKeyFile(
+                Path.Combine(targetDir, "drawn-pipelines.txt"),
+                Path.Combine(siblingDir, "drawn-pipelines.txt"),
+                "amer_seed_drawn.txt.gz",
+                8192);
+            MergePipelineKeyFile(
+                Path.Combine(targetDir, "quad-pipelines.txt"),
+                Path.Combine(siblingDir, "quad-pipelines.txt"),
+                "amer_seed_quad.txt.gz",
+                4096);
+        }
+
         private void TrimDrawnPipelines(string cacheSubDir)
         {
             string f = Path.Combine(_larpRoot, cacheSubDir + @"\pipelines\drawn-pipelines.txt");
@@ -4036,8 +4440,11 @@ namespace AmerLauncher
                 }
                 try
                 {
-                    string stampPath = Path.Combine(cacheDir, "shader-replace.stamp");
-                    if (File.Exists(stampPath)) File.Delete(stampPath);
+                    foreach (string sName in new[] { "shader-replace.stamp", "exe-preload.stamp" })
+                    {
+                        string stampPath = Path.Combine(cacheDir, sName);
+                        if (File.Exists(stampPath)) File.Delete(stampPath);
+                    }
                     foreach (string mfName in new[] { "amer-preloaded.txt", "amer-needs-preload.flag" })
                     {
                         string mfPath = Path.Combine(cacheDir, @"pipelines\" + mfName);
@@ -4047,6 +4454,7 @@ namespace AmerLauncher
                 catch { }
             }
 
+            RefreshReadiness();
             double mb = freedBytes / (1024.0 * 1024.0);
             string sizeStr = mb >= 1024.0 ? string.Format("{0:F2} GB", mb / 1024.0) : string.Format("{0:F1} MB", mb);
             MessageBox.Show(
@@ -4058,11 +4466,18 @@ namespace AmerLauncher
 
         private static int ComputeDstorageCapGb(long freeGb)
         {
-            if (freeGb >= 22) return 12;
-            if (freeGb >= 14) return 6;
-            if (freeGb >= 10) return 4;
-            if (freeGb >= 6) return 2;
-            return 0;
+            var ms = NativeApi.GetMemoryStatus();
+            double totalRamGb = ms.ullTotalPhys / (1024.0 * 1024.0 * 1024.0);
+            int diskCap = freeGb >= 22 ? 12
+                : freeGb >= 14 ? 6
+                : freeGb >= 10 ? 4
+                : freeGb >= 6 ? 2
+                : 0;
+            int ramCap = totalRamGb > 18.0 ? 12
+                : totalRamGb > 13.0 ? 6
+                : totalRamGb > 10.0 ? 4
+                : 2;
+            return Math.Min(diskCap, ramCap);
         }
 
         private static long GetFreeDiskGb(string path)
@@ -4156,7 +4571,7 @@ namespace AmerLauncher
 
         private void ImportSavesFromFolder()
         {
-            using (FolderBrowserDialog fbd = new FolderBrowserDialog { Description = "Select an existing Larp, VODKA, data, or saves folder" })
+            using (FolderBrowserDialog fbd = new FolderBrowserDialog { Description = "Select an existing install, data, or saves folder" })
             {
                 if (fbd.ShowDialog() != DialogResult.OK) return;
                 string picked = fbd.SelectedPath.TrimEnd('\\');
@@ -4333,6 +4748,34 @@ namespace AmerLauncher
                 if (newer) _lblAdvUpdateVal.Text = "New: " + _pendingUpdate.TagName;
                 else if (rel != null && !string.IsNullOrEmpty(rel.TagName)) _lblAdvUpdateVal.Text = "Up to date (" + rel.TagName + ")";
                 else _lblAdvUpdateVal.Text = "v" + AppVersion;
+            }
+            if (_lblVersionCaption != null)
+            {
+                if (newer)
+                {
+                    if (_updateBlinkTimer == null)
+                    {
+                        _updateBlinkTimer = new System.Windows.Forms.Timer { Interval = 520 };
+                        _updateBlinkTimer.Tick += (s, e) =>
+                        {
+                            if (_lblVersionCaption == null || _lblVersionCaption.IsDisposed) return;
+                            _updateBlinkPhase = !_updateBlinkPhase;
+                            Color goldBright = _pal.IsDark ? Color.FromArgb(255, 224, 102) : Color.FromArgb(212, 152, 12);
+                            Color goldDim = _pal.IsDark ? Color.FromArgb(128, 96, 26) : Color.FromArgb(130, 96, 24);
+                            _lblVersionCaption.ForeColor = _updateBlinkPhase ? goldBright : goldDim;
+                        };
+                    }
+                    if (!_updateBlinkTimer.Enabled)
+                    {
+                        _updateBlinkPhase = true;
+                        _updateBlinkTimer.Start();
+                    }
+                }
+                else
+                {
+                    if (_updateBlinkTimer != null && _updateBlinkTimer.Enabled) _updateBlinkTimer.Stop();
+                    _lblVersionCaption.ForeColor = _pal.IsDark ? Color.FromArgb(245, 206, 84) : Color.FromArgb(184, 134, 11);
+                }
             }
         }
 
@@ -4979,7 +5422,7 @@ namespace AmerLauncher
         public static StagedUpdate DownloadAndStage(string larpRoot, ReleaseInfo rel, Action<int, string> report)
         {
             if (Process.GetProcessesByName("larp").Length > 0 || Process.GetProcessesByName("larp-legacy").Length > 0)
-                throw new InvalidOperationException("larp.exe is currently running. Please close the game first.");
+                throw new InvalidOperationException("AMER is currently running. Please close the game first.");
 
             ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
             string tempRoot = Path.Combine(Path.GetTempPath(), "amer-update-" + Guid.NewGuid().ToString("N"));
