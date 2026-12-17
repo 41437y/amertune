@@ -5,7 +5,10 @@
 
 mod canvas;
 mod paint;
+mod screen;
 mod small;
+
+pub(super) use screen::frame as screen_frame;
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -90,6 +93,7 @@ pub(super) fn sized(size: super::perf::Size) {
     if size != super::perf::Size::Small {
         *held = None;
     }
+    screen::sized(size);
     if size == super::perf::Size::Off {
         super::hide_corner();
     }

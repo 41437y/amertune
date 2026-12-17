@@ -68,6 +68,7 @@
         "look.options": "Seçenekler",
         "look.pending_restart": "Bazı değişiklikler oyun yeniden başlatıldığında uygulanır.",
         "look.perf.medium": "Orta",
+        "look.perf.screen": "Gösterilen kareler (lmb1)",
         "look.perf.small": "Küçük",
         "look.preset.performance.applied": "Performans profili uygulandı. Geri almak için Öncekileri geri yükle seçeneğini seçin.",
         "look.preset.performance.fixed": "Performans profili uygulanmadı: ayarlar ortam değişkenleri tarafından sabitlenmiş.",

@@ -976,6 +976,7 @@ pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Opti
         ("perf_overlay", "LARP_PERF_OVERLAY", |v| match v {
             "mini" => Some("mini"),
             "1" | "medium" => Some("medium"),
+            "screen" => Some("screen"),
             _ => None,
         }),
         ("advisor", "LARP_NO_ADVISOR", |v| (v == "0").then_some("1")),

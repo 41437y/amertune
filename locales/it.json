@@ -68,6 +68,7 @@
         "look.options": "Opzioni",
         "look.pending_restart": "Alcune modifiche si applicano al riavvio del gioco.",
         "look.perf.medium": "Medio",
+        "look.perf.screen": "Fotogrammi mostrati (lmb1)",
         "look.perf.small": "Piccolo",
         "look.preset.performance.applied": "Preset prestazioni applicato. Seleziona Ripristina precedente per annullarlo.",
         "look.preset.performance.fixed": "Preset prestazioni non applicato: le sue impostazioni sono fissate da variabili d'ambiente.",

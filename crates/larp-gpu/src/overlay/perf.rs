@@ -17,25 +17,31 @@
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-/// The panel's size: off, small or medium.
+/// The panel's size: off, small, medium, or the counter of the frames shown
+/// (counted as larp-more-better counts them, `super::painted::screen`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Size {
     Off = 0,
     Small = 1,
     Medium = 2,
+    Screen = 3,
 }
+
+/// How many sizes F9 goes through.
+const SIZES: u32 = 4;
 
 impl Size {
     pub fn of(n: u32) -> Size {
-        match n % 3 {
+        match n % SIZES {
             1 => Size::Small,
             2 => Size::Medium,
+            3 => Size::Screen,
             _ => Size::Off,
         }
     }
 }
 
-/// Presses of F9 so far (the size is this modulo 3, [`Size::of`]), with the environment's start
+/// Presses of F9 so far (the size is this modulo [`SIZES`], [`Size::of`]), with the environment's start
 /// size; [`UNREAD`] until the environment was read.
 static TOGGLES: AtomicU32 = AtomicU32::new(UNREAD);
 const UNREAD: u32 = u32::MAX;
@@ -49,6 +55,7 @@ fn toggles() -> u32 {
     let start = match std::env::var("LARP_PERF_OVERLAY").unwrap_or_default().trim().to_ascii_lowercase().as_str() {
         "" | "0" | "off" => Size::Off,
         "mini" | "small" => Size::Small,
+        "screen" | "shown" => Size::Screen,
         _ => Size::Medium,
     };
     let _ = TOGGLES.compare_exchange(UNREAD, start as u32, Ordering::AcqRel, Ordering::Acquire);
@@ -99,7 +106,7 @@ fn poll_key() {
 /// The time between two readings of F9 by [`poll_key`].
 const POLL_EVERY_MS: u64 = 50;
 
-/// The next size: small, medium, off, and small again.
+/// The next size: small, medium, the frames shown, off, and small again.
 pub fn toggle() {
     toggles();
     // Under the sampler's lock, so that a panel being made as it is hidden
@@ -116,7 +123,7 @@ pub fn toggle() {
 pub fn set_size(size: Size) {
     let t = toggles();
     let _sampler = sampler::lock();
-    let ahead = (size as u32 + 3 - t % 3) % 3;
+    let ahead = (size as u32 + SIZES - t % SIZES) % SIZES;
     if ahead == 0 {
         return;
     }
@@ -130,8 +137,8 @@ pub fn set_size(size: Size) {
 /// Sessions of the panel so far: one more each time it shows after being off, so that its history
 /// starts anew then but not from size to size.
 fn session(t: u32) -> u32 {
-    // Each round of three presses is one session; the start size counts as the first round's.
-    t / 3
+    // Each round of presses is one session; the start size counts as the first round's.
+    t / SIZES
 }
 
 /// Frame generation now: frames shown for each of the title's (0: off), its name, whether it is
@@ -281,6 +288,11 @@ mod sampler {
         if size == Size::Small {
             // (The small panel is painted: its record is `painted`'s.)
             super::super::painted::frame(PRESENTS.load(Ordering::Relaxed));
+            return;
+        }
+        if size == Size::Screen {
+            // (So is the counter of the frames shown.)
+            super::super::painted::screen_frame();
             return;
         }
         let mut held = lock();

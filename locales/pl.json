@@ -67,6 +67,7 @@
         "look.options": "Opcje",
         "look.pending_restart": "Niektóre zmiany zadziałają po ponownym uruchomieniu gry.",
         "look.perf.medium": "Średni",
+        "look.perf.screen": "Wyświetlane klatki (lmb1)",
         "look.perf.small": "Mały",
         "look.preset.performance.applied": "Zastosowano profil wydajności. Wybierz „Przywróć poprzednie”, aby go cofnąć.",
         "look.preset.performance.fixed": "Nie zastosowano profilu wydajności: jego ustawienia są wymuszone przez zmienne środowiskowe.",

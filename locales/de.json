@@ -71,6 +71,7 @@
         "look.options": "Optionen",
         "look.pending_restart": "Einige Änderungen gelten erst nach einem Neustart des Spiels.",
         "look.perf.medium": "Mittel",
+        "look.perf.screen": "Angezeigte Bilder (lmb1)",
         "look.perf.small": "Klein",
         "look.preset.performance.applied": "Leistungsprofil angewendet. Mit „Vorherige Werte wiederherstellen“ machst du es rückgängig.",
         "look.preset.performance.fixed": "Leistungsprofil nicht angewendet: Die Einstellungen werden durch Umgebungsvariablen festgelegt.",
