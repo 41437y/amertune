@@ -2801,20 +2801,37 @@ pub(crate) fn set_test_ieee_mul(on: Option<bool>) -> Option<bool> {
 }
 
 /// Whether the console's legacy multiplies (`v_mul_legacy_f32`, `v_mac_legacy_f32`,
-/// `v_mad_legacy_f32`) are made plain IEEE products (`LARP_IEEE_MUL=1` or `on`; off by
+/// `v_mad_legacy_f32`) are made plain IEEE products (`LARP_IEEE_MUL=1` or `on`, or `2`; off by
 /// default, any host — upstream `#5136`). Read by every translation, so it is one of
-/// [`crate::SWITCHES`] (the shader cache keeps the two kinds apart).
+/// [`crate::SWITCHES`] (the shader cache keeps the kinds apart).
 pub fn ieee_mul() -> bool {
     #[cfg(test)]
     if let Some(on) = TEST_IEEE_MUL.get() {
         return on;
     }
-    static ASKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    ieee_mul_mode() != 0
+}
+
+/// `LARP_IEEE_MUL`: 0 off, 1 every legacy multiply plain, 2 (amertune) plain unless a factor
+/// may be an infinity or a NaN (`Module::may_be_nonfinite`: one made by a division, `Exp`,
+/// `Log`, `Rsqrt`...), where the zero guard stays: `0 × ∞` stays 0 there, as the console
+/// gives it, for a few compares more.
+pub fn ieee_mul_mode() -> u8 {
+    #[cfg(test)]
+    if let Some(on) = TEST_IEEE_MUL.get() {
+        return u8::from(on);
+    }
+    static ASKED: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
     *ASKED.get_or_init(|| {
-        std::env::var("LARP_IEEE_MUL").is_ok_and(|v| {
-            let s = v.trim();
-            s == "1" || s.eq_ignore_ascii_case("on")
-        })
+        let v = std::env::var("LARP_IEEE_MUL").unwrap_or_default();
+        let s = v.trim();
+        if s == "1" || s.eq_ignore_ascii_case("on") {
+            1
+        } else if s == "2" || s.eq_ignore_ascii_case("guarded") {
+            2
+        } else {
+            0
+        }
     })
 }
 
@@ -6788,8 +6805,9 @@ impl<'a> Lower<'a> {
             return self.s.m.bin(c, Bin::Mul, a, a);
         }
         let m = self.s.m.bin(c, Bin::Mul, a, b);
-        // Opt-in plain IEEE products (`LARP_IEEE_MUL=1`, `#5136`): no zero guard.
-        if ieee_mul() {
+        // Opt-in plain IEEE products (`LARP_IEEE_MUL=1`, `#5136`): no zero guard; with `2`,
+        // none unless a factor may be an infinity or a NaN.
+        if ieee_mul() && (ieee_mul_mode() != 2 || !(self.s.m.may_be_nonfinite(a) || self.s.m.may_be_nonfinite(b))) {
             return m;
         }
         let zero = self.s.m.f32(0);

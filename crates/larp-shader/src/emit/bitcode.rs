@@ -397,6 +397,75 @@ impl Module {
 
     /// Recognizes `rad * (1/2pi) [+ k]` where `k ∈ {0, ±0.25, ±0.5, ±0.75, ±1.0}`, returning
     /// `(rad, quarter_turns_mod_4)`.
+/// Whether `v` may be an infinity or a NaN where the shader runs: whether it comes, through
+    /// arithmetic, selects and the math operations that carry such a value on, from one of the
+    /// operations that make one out of finite values (a division, `Exp`, `Log`, `Rsqrt`, `Tan`,
+    /// a narrowing to half), from a value a loop carries (a phi), or is such a constant. What
+    /// the shader reads (memory, textures, inputs) is taken as finite. Past `budget` values
+    /// looked at, the answer is yes. For `LARP_IEEE_MUL=2`: the legacy multiplies that keep
+    /// their zero guard (`lower`'s `legacy_mul`).
+    pub(crate) fn may_be_nonfinite(&self, v: V) -> bool {
+        let mut seen = std::collections::HashSet::new();
+        let mut budget = 4096u32;
+        self.nonfinite_in(v, &mut seen, &mut budget)
+    }
+
+    fn nonfinite_in(&self, v: V, seen: &mut std::collections::HashSet<u32>, budget: &mut u32) -> bool {
+        let id = match v {
+            V::Const(c) => {
+                return match self.consts.get(c as usize).map(|c| &c.1) {
+                    Some(Const::Float(b)) => b & 0x7f80_0000 == 0x7f80_0000,
+                    Some(Const::Half(b)) => b & 0x7c00 == 0x7c00,
+                    _ => false,
+                };
+            }
+            V::Inst(id) => id,
+            V::Global(_) | V::Func(_) => return false,
+        };
+        if !seen.insert(id) {
+            // (Looked at already: its answer, if yes, ended the walk.)
+            return false;
+        }
+        if *budget == 0 {
+            return true;
+        }
+        *budget -= 1;
+        let Some(inst) = self.insts.get(id as usize) else { return true };
+        match &inst.op {
+            Op::Bin(Bin::SDiv | Bin::UDiv | Bin::URem, ..) => true,
+            Op::Bin(_, a, b) => self.nonfinite_in(*a, seen, budget) || self.nonfinite_in(*b, seen, budget),
+            Op::Select(_, a, b) => self.nonfinite_in(*a, seen, budget) || self.nonfinite_in(*b, seen, budget),
+            Op::Cast(Cast::FpTrunc, _) => true,
+            Op::Cast(Cast::FpExt, a) => self.nonfinite_in(*a, seen, budget),
+            Op::Cast(..) => false,
+            Op::Extract(a, _) => self.nonfinite_in(*a, seen, budget),
+            Op::Phi(_) => true,
+            Op::Call(_, args) => {
+                let code = match args.first() {
+                    Some(V::Const(c)) => match self.consts.get(*c as usize).map(|c| &c.1) {
+                        Some(Const::Int(k)) => *k,
+                        _ => return true,
+                    },
+                    _ => return true,
+                };
+                match code {
+                    // Tan, Exp, Log, Rsqrt.
+                    14 | 21 | 23 | 25 => true,
+                    // Saturate: never.
+                    7 => false,
+                    // FAbs, Frc, Sqrt, the roundings, FMax, FMin, FMad, Fma, Dot2-4: as their
+                    // operands.
+                    6 | 22 | 24 | 26..=29 | 35 | 36 | 46 | 47 | 54..=56 => {
+                        args[1..].iter().any(|&a| self.nonfinite_in(a, seen, budget))
+                    }
+                    // What the shader reads, and the rest.
+                    _ => false,
+                }
+            }
+            Op::Load(_) | Op::Gep(..) | Op::Store(..) | Op::AtomicRmw(..) | Op::CmpXchg(..) | Op::Cmp(..) => false,
+        }
+    }
+
     pub(crate) fn scaled_by_inv_2pi_phase(&self, x: V) -> Option<(V, u8)> {
         let V::Inst(id) = x else { return None };
         let fbits = |v: V| -> Option<u32> {
