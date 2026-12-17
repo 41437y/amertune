@@ -235,6 +235,7 @@ cargo build --release --bin larp
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\launcher\build-gui.ps1
 ```
+buildcheck-404b123e3a
 
 ## License & Notice
 
