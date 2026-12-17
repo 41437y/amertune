@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/amer-icon.png" alt="AMER Logo" width="112" />
+<img src="assets/amer-icon.png?v=5.2.8" alt="AMER Logo" width="112" />
 
 # AMER
 
@@ -11,9 +11,9 @@ Latest release: [**AMER v5.2.8**](https://github.com/MorizBrasco/amer/releases/t
 
 <br/>
 
-<img src="assets/launcher-dark.png" alt="AMER Launcher Dark" width="32%" />
-<img src="assets/launcher-settings.png" alt="AMER Launcher Settings" width="32%" />
-<img src="assets/launcher-light.png" alt="AMER Launcher Light" width="32%" />
+<img src="assets/launcher-dark.png?v=5.2.8" alt="AMER Launcher Dark" width="32%" />
+<img src="assets/launcher-settings.png?v=5.2.8" alt="AMER Launcher Settings" width="32%" />
+<img src="assets/launcher-light.png?v=5.2.8" alt="AMER Launcher Light" width="32%" />
 
 </div>
 
