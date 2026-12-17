@@ -68,7 +68,6 @@
         "look.options": "Options",
         "look.pending_restart": "Some changes apply when the game restarts.",
         "look.perf.medium": "Medium",
-        "look.perf.screen": "Shown frames (lmb1)",
         "look.perf.small": "Small",
         "look.preset.performance.applied": "Performance preset applied. Select Restore previous to undo it.",
         "look.preset.performance.fixed": "Performance preset not applied: its settings are fixed by environment variables.",

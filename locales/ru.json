@@ -65,7 +65,6 @@
     "look.options": "Варианты",
     "look.pending_restart": "Часть изменений применится после перезапуска игры.",
     "look.perf.medium": "Средняя",
-    "look.perf.screen": "Показанные кадры (lmb1)",
     "look.perf.small": "Малая",
     "look.preset.performance.applied": "Пресет производительности применён. Выберите «Вернуть прежние» для отката.",
     "look.preset.performance.fixed": "Пресет производительности не применён: его настройки заданы переменными среды.",

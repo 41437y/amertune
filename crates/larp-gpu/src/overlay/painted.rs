@@ -85,6 +85,11 @@ pub(super) fn frame(presents: u64) {
     let _ = r.to_paint.send(snapshot);
 }
 
+/// F12 showed or hid the counter of the frames shown.
+pub(super) fn counter(on: bool) {
+    screen::shown(on);
+}
+
 /// F9 or the menu changed the panel's size to `size`: the record goes with the panel.
 pub(super) fn sized(size: super::perf::Size) {
     // Under the record's lock, with the painting thread's showing the picture: what it paints for
@@ -93,7 +98,6 @@ pub(super) fn sized(size: super::perf::Size) {
     if size != super::perf::Size::Small {
         *held = None;
     }
-    screen::sized(size);
     if size == super::perf::Size::Off {
         super::hide_corner();
     }

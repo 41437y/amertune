@@ -69,7 +69,6 @@
         "look.options": "Opciones",
         "look.pending_restart": "Hay cambios que se aplican al reiniciar el juego.",
         "look.perf.medium": "Mediano",
-        "look.perf.screen": "Fotogramas mostrados (lmb1)",
         "look.perf.small": "Pequeño",
         "look.preset.performance.applied": "Perfil de rendimiento aplicado. Selecciona Restaurar valores anteriores para deshacerlo.",
         "look.preset.performance.fixed": "No se aplicó el perfil: las opciones están fijadas por variables de entorno.",

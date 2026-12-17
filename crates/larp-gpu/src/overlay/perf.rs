@@ -6,7 +6,8 @@
 //! textures / budget), what of the card's memory each of the layer's pools holds
 //! (`crate::hostmem`), and the host pipelines made and being made. F9 (`larp_hle`'s gameinput)
 //! goes through its sizes: small (one line painted by [`super::painted`]: the rate, the frame time
-//! and the 1 % low), medium (this panel, as text) and off. Shown from the start with
+//! and the 1 % low), medium (this panel, as text) and off. F12 shows or hides, apart, the counter
+//! of the frames shown (`super::painted::screen`). Shown from the start with
 //! `LARP_PERF_OVERLAY` (`mini`, or `1` or `medium`). The settings menu, in the middle, shows
 //! beside it.
 //!
@@ -17,25 +18,22 @@
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-/// The panel's size: off, small, medium, or the counter of the frames shown
-/// (counted as larp-more-better counts them, `super::painted::screen`).
+/// The panel's size: off, small or medium.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Size {
     Off = 0,
     Small = 1,
     Medium = 2,
-    Screen = 3,
 }
 
 /// How many sizes F9 goes through.
-const SIZES: u32 = 4;
+const SIZES: u32 = 3;
 
 impl Size {
     pub fn of(n: u32) -> Size {
         match n % SIZES {
             1 => Size::Small,
             2 => Size::Medium,
-            3 => Size::Screen,
             _ => Size::Off,
         }
     }
@@ -55,7 +53,8 @@ fn toggles() -> u32 {
     let start = match std::env::var("LARP_PERF_OVERLAY").unwrap_or_default().trim().to_ascii_lowercase().as_str() {
         "" | "0" | "off" => Size::Off,
         "mini" | "small" => Size::Small,
-        "screen" | "shown" => Size::Screen,
+        // (The counter of the frames shown: F12's, [`counter_shown`].)
+        "screen" | "shown" => Size::Off,
         _ => Size::Medium,
     };
     let _ = TOGGLES.compare_exchange(UNREAD, start as u32, Ordering::AcqRel, Ordering::Acquire);
@@ -65,6 +64,46 @@ fn toggles() -> u32 {
 /// The panel's size now.
 pub fn size() -> Size {
     Size::of(toggles())
+}
+
+/// The counter of the frames shown (`super::painted::screen`), F12's, apart from F9's sizes:
+/// 0 hidden, 1 shown, [`UNREAD`] until the environment was read (`LARP_PERF_OVERLAY=screen` or
+/// `LARP_SHOWN_COUNTER=1` show it from the start). It and F9's panel are not shown together.
+static COUNTER: AtomicU32 = AtomicU32::new(UNREAD);
+
+/// Whether the counter of the frames shown is shown.
+pub fn counter_shown() -> bool {
+    let c = COUNTER.load(Ordering::Acquire);
+    if c != UNREAD {
+        return c == 1;
+    }
+    let overlay = std::env::var("LARP_PERF_OVERLAY").unwrap_or_default().trim().to_ascii_lowercase();
+    let start = matches!(overlay.as_str(), "screen" | "shown")
+        || std::env::var("LARP_SHOWN_COUNTER").is_ok_and(|v| matches!(v.trim(), "1" | "on"));
+    let _ = COUNTER.compare_exchange(UNREAD, u32::from(start), Ordering::AcqRel, Ordering::Acquire);
+    COUNTER.load(Ordering::Acquire) == 1
+}
+
+/// Shows or hides the counter of the frames shown; showing it hides F9's panel.
+fn set_counter(on: bool) {
+    counter_shown();
+    if on && size() != Size::Off {
+        set_size(Size::Off);
+    }
+    let _sampler = sampler::lock();
+    COUNTER.store(u32::from(on), Ordering::Release);
+    super::painted::counter(on);
+}
+
+/// Whether F12 is held, as last seen.
+static COUNTER_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// F12 seen held or not (by the title's input or by [`poll_key`]): a press shows or hides the
+/// counter of the frames shown.
+pub fn counter_key(held: bool) {
+    if COUNTER_HELD.swap(held, Ordering::AcqRel) != held && held {
+        set_counter(!counter_shown());
+    }
 }
 
 /// Whether F9 is held, as last seen.
@@ -100,15 +139,20 @@ fn poll_key() {
     if ours {
         // SAFETY: as above.
         key(unsafe { GetAsyncKeyState(0x78) } as u16 & 0x8000 != 0);
+        // SAFETY: as above.
+        counter_key(unsafe { GetAsyncKeyState(0x7B) } as u16 & 0x8000 != 0);
     }
 }
 
 /// The time between two readings of F9 by [`poll_key`].
 const POLL_EVERY_MS: u64 = 50;
 
-/// The next size: small, medium, the frames shown, off, and small again.
+/// The next size: small, medium, off, and small again.
 pub fn toggle() {
     toggles();
+    if counter_shown() {
+        set_counter(false);
+    }
     // Under the sampler's lock, so that a panel being made as it is hidden
     // is not shown after.
     let _sampler = sampler::lock();
@@ -122,6 +166,11 @@ pub fn toggle() {
 /// Shows the panel at `size` from now on (the settings menu): as F9 would after enough presses.
 pub fn set_size(size: Size) {
     let t = toggles();
+    if size != Size::Off && counter_shown() {
+        // (Not shown together: the menu's size hides the counter of the frames shown.)
+        COUNTER.store(0, Ordering::Release);
+        super::painted::counter(false);
+    }
     let _sampler = sampler::lock();
     let ahead = (size as u32 + SIZES - t % SIZES) % SIZES;
     if ahead == 0 {
@@ -281,6 +330,11 @@ mod sampler {
     /// path).
     pub(crate) fn frame() {
         super::poll_key();
+        if super::counter_shown() {
+            // (The counter of the frames shown is painted: its record is `painted::screen`'s.)
+            super::super::painted::screen_frame();
+            return;
+        }
         let size = Size::of(toggles());
         if size == Size::Off {
             return;
@@ -288,11 +342,6 @@ mod sampler {
         if size == Size::Small {
             // (The small panel is painted: its record is `painted`'s.)
             super::super::painted::frame(PRESENTS.load(Ordering::Relaxed));
-            return;
-        }
-        if size == Size::Screen {
-            // (So is the counter of the frames shown.)
-            super::super::painted::screen_frame();
             return;
         }
         let mut held = lock();

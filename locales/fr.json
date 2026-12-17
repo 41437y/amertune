@@ -71,7 +71,6 @@
         "look.options": "Options",
         "look.pending_restart": "Certains changements s’appliquent au redémarrage du jeu.",
         "look.perf.medium": "Moyen",
-        "look.perf.screen": "Images affichées (lmb1)",
         "look.perf.small": "Petit",
         "look.preset.performance.applied": "Préréglage appliqué. Choisissez Restaurer les valeurs précédentes pour l’annuler.",
         "look.preset.performance.fixed": "Préréglage non appliqué : ces réglages sont fixés par des variables d’environnement.",

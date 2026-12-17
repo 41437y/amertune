@@ -1,11 +1,11 @@
-//! The counter of the frames shown, F9's fourth size: the frames counted as larp-more-better's
-//! in-game HUD counts them, the generated ones included. At each of the title's frames, the time
+//! The counter of the frames shown, F12's (`super::super::perf::counter_shown`), apart from F9's
+//! panel: the frames counted as larp-more-better's in-game HUD counts them, the generated ones
+//! included; a rough figure, not a measure. At each of the title's frames, the time
 //! since the one before divided by the frames frame generation shows for it is one sample; the
 //! rate and the frame time are the mean of the last 60 samples, the 1 % low that of the slowest
 //! hundredth of the last 600 (at most six). A gap (a load, a pause) starts the count anew, as a
 //! load does there. Painted as the small panel is (`super::small`), in the same corner: a dot of
-//! the rate's colour (green from 58, amber from 40, red under), the rate and the frame time, the
-//! 1 % low, and frame generation's name and factor.
+//! the rate's colour ([`colour_of`]), the rate (60 at most) and the frame time, and the 1 % low.
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use super::super::panels::{self, Part};
 use super::canvas::{Align, Canvas};
-use super::paint::{O_CYAN, O_LABEL, O_WHITE};
+use super::paint::{O_LABEL, O_WHITE};
 use super::small::scale;
 
 /// The samples the rate and the frame time are the mean of.
@@ -30,10 +30,15 @@ const GAP_MS: f32 = 500.0;
 /// After the counter shows or the count starts anew, frames are not counted for this long.
 const WARM_MS: f64 = 2000.0;
 
-/// The rate's colours: green, amber and red.
+/// The rate's colours: violet above 60, green from 51, yellow from 46, orange from 41, red under.
+const OVER: [u8; 3] = [178, 120, 255];
 const GOOD: [u8; 3] = [86, 214, 140];
-const FAIR: [u8; 3] = [255, 190, 72];
-const POOR: [u8; 3] = [255, 104, 96];
+const FAIR: [u8; 3] = [250, 226, 80];
+const LOW: [u8; 3] = [255, 150, 56];
+const POOR: [u8; 3] = [255, 92, 88];
+
+/// The highest rate the counter shows.
+const SHOWN_MAX: f64 = 60.0;
 
 struct Recorder {
     start: Instant,
@@ -56,8 +61,6 @@ struct Shot {
     low1_fps: f64,
     /// Whether any sample counts yet (until then the figures show "--").
     counted: bool,
-    /// Frame generation's name and the frames it shows for each of the title's (0: off).
-    generation: (&'static str, u32),
     height: u32,
 }
 
@@ -65,7 +68,7 @@ struct Shot {
 pub(in crate::overlay) fn frame() {
     let mut held = RECORDER.lock().unwrap_or_else(|e| e.into_inner());
     // (Read again under the lock that hiding the counter takes, as the small panel does.)
-    if super::super::perf::size() != super::super::perf::Size::Screen {
+    if !super::super::perf::counter_shown() {
         return;
     }
     let r = held.get_or_insert_with(|| Recorder {
@@ -78,7 +81,7 @@ pub(in crate::overlay) fn frame() {
     });
     let at = Instant::now();
     let now = at.duration_since(r.start).as_secs_f64() * 1000.0;
-    let (times, name, _, _) = super::super::perf::generation();
+    let (times, _, _, _) = super::super::perf::generation();
     if let Some(last) = r.last_frame.replace(at) {
         let ms = at.duration_since(last).as_secs_f32() * 1000.0;
         if ms >= GAP_MS {
@@ -95,23 +98,24 @@ pub(in crate::overlay) fn frame() {
         return;
     }
     r.last_paint = now;
-    let shot = r.shot(if times > 1 { (name, times) } else { ("", 0) });
+    let shot = r.shot();
     let _ = r.to_paint.send(shot);
 }
 
-/// F9 or the menu changed the panels' size to `size`: the record goes with the counter.
-pub(super) fn sized(size: super::super::perf::Size) {
-    if size != super::super::perf::Size::Screen {
+/// F12 showed or hid the counter: hidden, the record goes with it.
+pub(super) fn shown(on: bool) {
+    if !on {
         *RECORDER.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        super::super::hide_corner();
     }
 }
 
 impl Recorder {
-    fn shot(&self, generation: (&'static str, u32)) -> Shot {
+    fn shot(&self) -> Shot {
         let (_, height) = super::output();
         let n = self.samples.len().min(MEAN_OF);
         if n == 0 {
-            return Shot { fps: 0.0, frame_ms: 0.0, low1_fps: 0.0, counted: false, generation, height };
+            return Shot { fps: 0.0, frame_ms: 0.0, low1_fps: 0.0, counted: false, height };
         }
         let mean = self.samples.iter().rev().take(n).map(|&ms| f64::from(ms)).sum::<f64>() / n as f64;
         Shot {
@@ -119,7 +123,6 @@ impl Recorder {
             frame_ms: mean,
             low1_fps: 1000.0 / worst_mean(&self.samples),
             counted: true,
-            generation,
             height,
         }
     }
@@ -142,14 +145,26 @@ fn worst_mean(samples: &VecDeque<f32>) -> f64 {
     worst[..k].iter().map(|&v| f64::from(v)).sum::<f64>() / k as f64
 }
 
+/// The dot's colour for a rate, as rounded for showing: violet above 60 (the counter shows 60),
+/// green from 51 to 60, yellow from 46, orange from 41, red under 41.
 fn colour_of(fps: f64) -> [u8; 3] {
-    if fps >= 58.0 {
+    let n = fps.round();
+    if n > SHOWN_MAX {
+        OVER
+    } else if n >= 51.0 {
         GOOD
-    } else if fps >= 40.0 {
+    } else if n >= 46.0 {
         FAIR
+    } else if n >= 41.0 {
+        LOW
     } else {
         POOR
     }
+}
+
+/// A rate as shown: rounded, 60 at most.
+fn shown_rate(fps: f64) -> f64 {
+    fps.round().min(SHOWN_MAX)
 }
 
 /// Starts the painting thread; it ends when the recorder (the sender) goes.
@@ -176,20 +191,19 @@ fn paint_loop(from: Receiver<Shot>) {
         // Under the record's lock, which a change of size takes: a picture made as the counter is
         // hidden is not shown after.
         let held = RECORDER.lock().unwrap_or_else(|e| e.into_inner());
-        if held.is_some() && super::super::perf::size() == super::super::perf::Size::Screen {
+        if held.is_some() && super::super::perf::counter_shown() {
             super::super::show_painted_in_corner(super::shows(strip));
         }
     }
 }
 
-/// The counter: the dot, "90 FPS · 11.1 ms", unless hidden "1% 72", and with frame generation
-/// "DLSS 3×".
+/// The counter: the dot, "60 FPS · 16.7 ms", and unless hidden "1% 48".
 fn paint(s: &Shot) -> Canvas {
     let k = scale(s.height) * panels::scale();
     let dash = |v: String| if s.counted { v } else { "--".into() };
     // (Text, weight, colour, room before it.)
     let mut parts: Vec<(String, i32, [u8; 3], f32)> = vec![
-        (dash(format!("{:.0}", s.fps)), 600, O_WHITE, 0.0),
+        (dash(format!("{:.0}", shown_rate(s.fps))), 600, O_WHITE, 0.0),
         ("FPS".into(), 400, O_LABEL, 6.0),
         ("·".into(), 400, O_LABEL, 8.0),
         (dash(format!("{:.1}", s.frame_ms)), 600, O_WHITE, 8.0),
@@ -197,11 +211,7 @@ fn paint(s: &Shot) -> Canvas {
     ];
     if panels::shows(Part::SmallDetail) && s.counted {
         parts.push(("1%".into(), 400, O_LABEL, 14.0));
-        parts.push((format!("{:.0}", s.low1_fps), 600, O_WHITE, 6.0));
-    }
-    if s.generation.1 > 1 {
-        let name = if s.generation.0.is_empty() { "FG" } else { s.generation.0 };
-        parts.push((format!("{name} {}×", s.generation.1), 600, O_CYAN, 14.0));
+        parts.push((format!("{:.0}", shown_rate(s.low1_fps)), 600, O_WHITE, 6.0));
     }
     let size = 18.0;
     let pad = 14.0;
@@ -255,8 +265,19 @@ mod tests {
 
     #[test]
     fn colours_follow_the_rate() {
-        assert_eq!(colour_of(60.0), GOOD);
-        assert_eq!(colour_of(45.0), FAIR);
-        assert_eq!(colour_of(30.0), POOR);
+        assert_eq!(colour_of(66.0), OVER);
+        assert_eq!(colour_of(60.4), GOOD);
+        assert_eq!(colour_of(51.0), GOOD);
+        assert_eq!(colour_of(50.0), FAIR);
+        assert_eq!(colour_of(46.0), FAIR);
+        assert_eq!(colour_of(45.0), LOW);
+        assert_eq!(colour_of(41.0), LOW);
+        assert_eq!(colour_of(40.0), POOR);
+    }
+
+    #[test]
+    fn the_rate_shown_is_60_at_most() {
+        assert_eq!(shown_rate(66.4), 60.0);
+        assert_eq!(shown_rate(47.6), 48.0);
     }
 }

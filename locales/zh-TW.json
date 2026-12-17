@@ -70,7 +70,6 @@
         "look.options": "選項",
         "look.pending_restart": "部分變更將在遊戲重新啟動後生效。",
         "look.perf.medium": "中",
-        "look.perf.screen": "顯示幀 (lmb1)",
         "look.perf.small": "小",
         "look.preset.performance.applied": "已套用效能預設。選擇「還原先前設定」即可復原。",
         "look.preset.performance.fixed": "未套用效能預設：相關設定已由環境變數固定。",
