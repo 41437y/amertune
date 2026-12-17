@@ -1,4 +1,4 @@
-﻿// ============================================================================
+// ============================================================================
 // LarpUniversalLauncher.cs — AMER Lightweight Universal Launcher (by Moriz Brasco)
 // Native C# WinForms (.NET 4.8, 0 WebView2/Electron, ~145 KB single .exe)
 // Clean gamer-first UX: Play, Settings (Auto-Save), Logs
@@ -25,8 +25,8 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("AMER Launcher")]
 [assembly: AssemblyProduct("AMER")]
-[assembly: AssemblyVersion("5.2.6.0")]
-[assembly: AssemblyFileVersion("5.2.6.0")]
+[assembly: AssemblyVersion("5.2.8.1")]
+[assembly: AssemblyFileVersion("5.2.8.1")]
 
 namespace AmerLauncher
 {
@@ -1448,7 +1448,7 @@ namespace AmerLauncher
     // ========================================================================
     class LauncherForm : Form
     {
-        private const string AppVersion = "5.2.7";
+        private const string AppVersion = "5.2.8.1";
         private readonly string _larpRoot, _configPath;
         private readonly NativeApi.GpuInfo _gpu;
         private readonly Size _nativeRes;
