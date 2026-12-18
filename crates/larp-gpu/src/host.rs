@@ -10219,8 +10219,13 @@ impl Host {
         retire_unique_upload_buffers(
             drained.uploads.into_iter().filter_map(|upload| upload.buffer()),
         );
-        crate::submitzones::DRAIN_MIRRORS[0].fetch_add(drained.mirrors.len() as u64, Ordering::Relaxed);
-        mirror_aside(drained.mirrors);
+        let mut mirrors = drained.mirrors;
+        if mirrors.len() > 1 {
+            mirrors.sort_unstable();
+            mirrors.dedup();
+        }
+        crate::submitzones::DRAIN_MIRRORS[0].fetch_add(mirrors.len() as u64, Ordering::Relaxed);
+        mirror_aside(mirrors);
     }
 
     /// [`Host::texture_send`]'s part for the mip handles (`crate::mips`):
@@ -12989,9 +12994,6 @@ impl Host {
         // Async static BLAS compaction (`crate::rt`): shrinks prebuilt slab
         // BLASes by ~50% on the graphics queue ahead of this submission.
         self.rt_compact(this_submission, Some(&mut pre_lists));
-        // The slots the drain's events wrote, made aside meanwhile: before
-        // anything reads what the lists show.
-        mirrors_made();
         crate::submitzones::to(crate::submitzones::Place::CardBefore);
         let back = declared_writes(runs);
         let card = self.card_before(runs, &back, flown, &mut pending_copyback);
@@ -13050,6 +13052,9 @@ impl Host {
         } else {
             None
         };
+        // Wait for the drain's descriptor mirror slots only after CardBefore
+        // and Touch::of finish, maximizing parallel overlap before Execute.
+        mirrors_made();
         if late {
             crate::submitzones::to(crate::submitzones::Place::Execute);
             let signalled = crate::submitzones::host(|| {
@@ -15302,7 +15307,7 @@ impl HostList {
         // out of `Kind::Card` so permanent 64 KiB indirect buffers never pin
         // ephemeral 32 MiB frame-scratch heaps from emptying.
         let host = host()?;
-        let buffer = host.uav_buffer(Pool::Bind, alloc)?;
+        let buffer = host.uav_buffer_enhanced(Pool::Bind, alloc)?;
         name(&buffer, || format!("indirect arguments {alloc:#x}"));
         let old = slot.replace((buffer.clone(), alloc));
         drop(slot);
@@ -17277,7 +17282,7 @@ impl Meter {
             self.caption = Some(buffer);
         }
         let Some(caption) = &self.caption else { return };
-        let text = format!(" | LarpCity {} {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame", build_name());
+        let text = format!(" | AMER {} {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame", build_name());
         let mut text: Vec<u16> = caption.iter().copied().chain(text.encode_utf16()).collect();
         text.push(0);
         // Setting the text waits for the window's thread (a title thread,
@@ -19462,26 +19467,17 @@ impl Host {
                 to(&mut state, D3D12_RESOURCE_STATE_COPY_DEST);
                 list.CopyResource(&back, texture);
             }
+            let mut xefg_lease = None;
             if xefg {
-                let hudless_copy = crate::hudless::presented(&shown.texture);
-                let hudless_tag = if let Some(ref h) = hudless_copy {
-                    Some((&h.texture, D3D12_RESOURCE_STATE_COPY_DEST))
-                } else if !over.is_empty() {
-                    let hudless_state = if whole {
-                        D3D12_RESOURCE_STATE_COPY_SOURCE
-                    } else {
-                        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE
-                            | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
-                    };
-                    Some((texture, hudless_state))
+                let hudless_state = if whole {
+                    D3D12_RESOURCE_STATE_COPY_SOURCE
                 } else {
-                    None
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE
+                        | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
                 };
-                if let Some(lease) = crate::xefg::tag(list, hudless_tag, [own.0, own.1]) {
-                    copy.hold(Box::new(lease));
-                    if let Some(h) = hudless_copy {
-                        copy.hold(Box::new(h));
-                    }
+                if let Some((inputs, lease)) = crate::xefg::tag(list, texture, hudless_state, [own.0, own.1]) {
+                    copy.hold(Box::new(inputs));
+                    xefg_lease = Some(lease);
                 }
             }
             if drawn {
@@ -19536,6 +19532,13 @@ impl Host {
                     0
                 }
             };
+            if xefg {
+                let g_val = self.signalled[crate::queues::GRAPHICS].load(Ordering::Acquire);
+                if let Some(lease) = xefg_lease {
+                    lease.retire(&self.fences[crate::queues::GRAPHICS], g_val);
+                }
+                crate::dlssfg::note_xefg_frame_fence(&self.fences[crate::queues::GRAPHICS], g_val);
+            }
             #[cfg(feature = "diagnostics")]
             crate::passrec::rows_sent(rows, flown);
             if let Some(panel) = overlay {
@@ -20445,6 +20448,61 @@ impl Host {
             }),
             Err(e) => {
                 tracing::warn!(error = %e, size, "host buffers: no unordered-access buffer");
+                None
+            }
+        }
+    }
+
+    /// A device-local UAV buffer created via `ID3D12Device10::CreateCommittedResource3`
+    /// (`D3D12_BARRIER_LAYOUT_UNDEFINED`) so Enhanced Buffer Barriers
+    /// (`D3D12_BARRIER_TYPE_BUFFER`) stay in the same barrier model without
+    /// mixing legacy `CreateCommittedResource` state tracking. Falls back to
+    /// [`Host::uav_buffer`] if `ID3D12Device10` is unavailable.
+    #[track_caller]
+    pub(crate) fn uav_buffer_enhanced(&self, pool: Pool, size: u64) -> Option<ID3D12Resource> {
+        let Ok(device) = self.device.cast::<ID3D12Device10>() else {
+            return self.uav_buffer(pool, size);
+        };
+        crate::made::at("card buffer", size);
+        MADE[4].fetch_add(1, Ordering::Relaxed);
+        MADE[5].fetch_add(size, Ordering::Relaxed);
+        let heap = D3D12_HEAP_PROPERTIES {
+            Type: D3D12_HEAP_TYPE_DEFAULT,
+            ..Default::default()
+        };
+        let desc = D3D12_RESOURCE_DESC1 {
+            Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+            Width: size.max(1),
+            Height: 1,
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+            ..Default::default()
+        };
+        let mut buffer: Option<ID3D12Resource> = None;
+        // SAFETY: plain creation of an Enhanced-Barriers device-local buffer.
+        let made = unsafe {
+            device.CreateCommittedResource3(
+                &heap,
+                D3D12_HEAP_FLAG_NONE,
+                &desc,
+                D3D12_BARRIER_LAYOUT_UNDEFINED,
+                None,
+                None,
+                None,
+                &mut buffer,
+            )
+        };
+        match made {
+            Ok(()) => buffer.inspect(|b| {
+                crate::hostmem::committed(pool, &heap, b);
+                crate::residency::set_resource(&self.device, b, crate::residency::Priority::Elevated);
+                note_buffer("unordered access (enhanced)", b, size);
+            }),
+            Err(e) => {
+                tracing::warn!(error = %e, size, "host buffers: no enhanced unordered-access buffer");
                 None
             }
         }
