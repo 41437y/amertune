@@ -520,9 +520,9 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
         let attempt = pools()[kind as usize].creation.begin(Instant::now)?;
         let size = kind_heap_size(kind);
         let not_zeroed = match kind {
-            Kind::Upload | Kind::ReadBack | Kind::CardSlabs | Kind::CardRtTiles => {
-                D3D12_HEAP_FLAG_CREATE_NOT_ZEROED
-            }
+            // amertune: RT sparse tile heaps are zeroed again, as in 5.2.7 (5.2.8's
+            // NOT_ZEROED there left clusters of stray pixels in shadows and lights).
+            Kind::Upload | Kind::ReadBack | Kind::CardSlabs => D3D12_HEAP_FLAG_CREATE_NOT_ZEROED,
             _ => D3D12_HEAP_FLAG_NONE,
         };
         let desc = D3D12_HEAP_DESC {
