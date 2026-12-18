@@ -1580,7 +1580,6 @@ pub(crate) fn wait_copy_buffer_before(list: &HostList, resource: &ID3D12Resource
 /// created via `CreateCommittedResource3`). Keeping `SYNC_COMPUTE_SHADING` and
 /// `ACCESS_UNORDERED_ACCESS` on the after-side keeps subsequent bump-allocated
 /// clamps into `dst` spec-legal without a second barrier.
-#[allow(dead_code)] // amertune: unused while 5.2.8's scoped clamp barrier is reverted.
 pub(crate) fn wait_clamp_after(list: &HostList, dst: &ID3D12Resource) {
     list.noted_barrier();
     #[cfg(feature = "diagnostics")]
