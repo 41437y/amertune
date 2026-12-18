@@ -1573,6 +1573,29 @@ pub(crate) fn wait_copy_buffer_before(list: &HostList, resource: &ID3D12Resource
     record(&list.list7, &[], &[b], &[]);
 }
 
+/// Scoped `D3D12_BARRIER_TYPE_BUFFER` wait after an indirect-argument clamp
+/// (`crate::indirect::clamp_into_at`), replacing a global compute-to-indirect
+/// pipeline drain with a resource-scoped barrier on the private Enhanced
+/// Barriers scratch buffer `dst` (`HostList::indirect_slot`, non-aliased,
+/// created via `CreateCommittedResource3`). Keeping `SYNC_COMPUTE_SHADING` and
+/// `ACCESS_UNORDERED_ACCESS` on the after-side keeps subsequent bump-allocated
+/// clamps into `dst` spec-legal without a second barrier.
+pub(crate) fn wait_clamp_after(list: &HostList, dst: &ID3D12Resource) {
+    list.noted_barrier();
+    #[cfg(feature = "diagnostics")]
+    {
+        list.note_op(|| "wait (ours, after a clamp): scoped buffer barrier".to_owned());
+        recorded(list, stats::SITE_CLAMP_AFTER);
+        crate::passes::by(stats::SITE_CLAMP_AFTER);
+    }
+    let b = Buffer::of(
+        dst,
+        [SYNC_COMPUTE_SHADING, SYNC_EXECUTE_INDIRECT | SYNC_COMPUTE_SHADING],
+        [ACCESS_UNORDERED_ACCESS, ACCESS_INDIRECT_ARGUMENT | ACCESS_UNORDERED_ACCESS],
+    );
+    record(&list.list7, &[], &[b], &[]);
+}
+
 /// Scoped `D3D12_BARRIER_TYPE_BUFFER` wait between the two copies of an
 /// overlapping same-buffer copy through a scratch staging buffer.
 pub(crate) fn wait_copy_buffer_between(list: &HostList, resource: &ID3D12Resource) {
@@ -2748,6 +2771,17 @@ mod tests {
             assert_spec_legal_side(g.sync[0], g.access[0], false, "Wait before");
             assert_spec_legal_side(g.sync[1], g.access[1], false, "Wait after");
         }
+    }
+
+    #[test]
+    fn gate5_wait_clamp_after_spec_legal() {
+        assert_spec_legal_side(SYNC_COMPUTE_SHADING, ACCESS_UNORDERED_ACCESS, true, "wait_clamp_after before");
+        assert_spec_legal_side(
+            SYNC_EXECUTE_INDIRECT | SYNC_COMPUTE_SHADING,
+            ACCESS_INDIRECT_ARGUMENT | ACCESS_UNORDERED_ACCESS,
+            true,
+            "wait_clamp_after after",
+        );
     }
 
     #[test]

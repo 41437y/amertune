@@ -300,9 +300,17 @@ $cscArgs = @(
     "/r:System.Drawing.dll",
     "/r:System.IO.Compression.dll",
     "/r:System.IO.Compression.FileSystem.dll",
-    "/r:System.Windows.Forms.dll",
-    $srcFile
+    "/r:System.Windows.Forms.dll"
 )
+$drawnSeedGz = Join-Path $scriptDir "pipeline-seed-drawn.txt.gz"
+$quadSeedGz  = Join-Path $scriptDir "pipeline-seed-quad.txt.gz"
+if (Test-Path -LiteralPath $drawnSeedGz) {
+    $cscArgs += "/resource:$drawnSeedGz,amer_seed_drawn.txt.gz"
+}
+if (Test-Path -LiteralPath $quadSeedGz) {
+    $cscArgs += "/resource:$quadSeedGz,amer_seed_quad.txt.gz"
+}
+$cscArgs += $srcFile
 
 $prevEap = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
