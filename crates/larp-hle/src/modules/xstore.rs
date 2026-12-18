@@ -1,11 +1,14 @@
 //! XStore as an offline console answers it: the game's own licence is
-//! local and active (a full, owned game); the user owns no add-ons; what
+//! local and active (a full, owned game); the user owns the add-ons named
+//! in `LARP_OWNED` (none by default, [`owned_ids`]); what
 //! needs the store service (catalog, consumables, purchase and update
 //! pages, collection ids, update checks) fails with the documented store
 //! network error.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
+use std::collections::BTreeSet;
 use std::ffi::{c_char, c_void};
+use std::sync::Mutex;
 
 use super::xasync::{self, AsyncBlock, E_ILLEGAL_METHOD_CALL};
 use super::xgameruntime::{
@@ -141,18 +144,39 @@ extern "system" fn license_for_package_async(
     let ours = text(package).is_some_and(|p| p == xpackage::identifier());
     license_for(ours, block)
 }
-/// The user owns no durables: their licences are not valid.
+/// The store ids of the add-ons the user owns, from `LARP_OWNED` (comma
+/// separated, any case; ported from larp-more-better's `owned_addons`).
+fn owned_ids_from(raw: Option<&str>) -> Vec<String> {
+    raw.unwrap_or_default()
+        .split(',')
+        .map(|id| id.trim().to_ascii_uppercase())
+        .filter(|id| !id.is_empty() && id != "NONE" && id.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .collect()
+}
+
+fn owned_ids() -> Vec<String> {
+    owned_ids_from(std::env::var("LARP_OWNED").ok().as_deref())
+}
+
+/// Whether this store id's licence was asked for already (logged once).
+fn first_ask(store_id: &str) -> bool {
+    static ASKED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    ASKED.lock().is_ok_and(|mut asked| asked.insert(store_id.to_owned()))
+}
+
+/// A durable's licence is valid when the user owns it (`LARP_OWNED`).
 extern "system" fn license_for_durables_async(
     _: This,
     _: Handle,
     store_id: *const c_char,
     block: *mut AsyncBlock,
 ) -> HRESULT {
-    tracing::debug!(
-        store_id = text(store_id).unwrap_or_default(),
-        "store: durable not owned"
-    );
-    license_for(false, block)
+    let store_id = text(store_id).unwrap_or_default();
+    let owned = owned_ids().iter().any(|id| id.eq_ignore_ascii_case(&store_id));
+    if first_ask(&store_id) {
+        tracing::info!(store_id, owned, "store: durable licence asked");
+    }
+    license_for(owned, block)
 }
 extern "system" fn license_result(_: This, block: *mut AsyncBlock, out: *mut Handle) -> HRESULT {
     xasync::result(block, (&raw const LICENSE_CALL).cast(), out)
@@ -410,3 +434,18 @@ static VTABLE: Methods<76> = Methods([
     missing::<74> as *const (),              // 0x250
     product_page_ui_async as *const (),      // 0x258
 ]);
+
+#[cfg(test)]
+mod owned_tests {
+    use super::owned_ids_from;
+
+    #[test]
+    fn owned_ids_are_trimmed_uppercased_and_checked() {
+        assert!(owned_ids_from(None).is_empty());
+        assert!(owned_ids_from(Some(" , none ,")).is_empty());
+        assert_eq!(
+            owned_ids_from(Some(" 9pn4llbr8rch ,9PLVSSH8849X,\t9x-bad\n")),
+            ["9PN4LLBR8RCH", "9PLVSSH8849X"]
+        );
+    }
+}
