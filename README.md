@@ -68,6 +68,19 @@ Tout est rétabli à la fermeture du jeu, sauf le plan d'alimentation. Fermer de
 
 Pour les utilisateurs avancés : chaque ligne `NOM=valeur` d'un fichier `amertune-env.ini`, à côté du lanceur, est ajoutée au lancement, après les réglages du lanceur.
 
+Quelques lignes utiles :
+
+- `LARP_DENSITY=auto` : la foule et la circulation baissent (jusqu'à 60 %) quand le processeur n'arrive plus à suivre, puis remontent (jusqu'à 100 %). `LARP_DENSITY_TARGET_FPS=30` règle la cible, en vraies images par seconde avant la génération d'images. `LARP_DENSITY=0.8` fixe la densité à 80 %.
+- `LARP_SHADER_REPLACE=0` : sans les shaders de remplacement d'AMER. À essayer sur une carte AMD si le jeu plante au lancement dans `amdxc64.dll`.
+- `LARP_ACHIEVEMENTS=0` : sans les succès hors ligne. `LARP_EXIT_GAME=0` : le « Quitter » du menu pause redevient celui du jeu.
+
+## Nouveautés de la 1.0.4
+
+- **Succès hors ligne** : enregistrés dans `achievements.json`, avec une notification en bas de l'écran.
+- **Quitter le jeu** depuis le menu pause.
+- **Densité automatique** de la foule et de la circulation (`LARP_DENSITY=auto`, voir plus haut).
+- **Longues parties** : les textures gardées en réserve sont libérées quand la mémoire vidéo dépasse sa limite, au lieu de rester bloquées au-dessus.
+
 ## Quelle famille de processeur ?
 
 Le lanceur la détecte ; le tableau sert si tu veux la choisir toi-même.
@@ -162,6 +175,19 @@ Everything comes back when the game closes, except the power plan. Closing servi
 ### Extra variables
 
 For advanced users: each `NAME=value` line of an `amertune-env.ini` file beside the launcher is added at launch, after the launcher's own settings.
+
+A few useful lines:
+
+- `LARP_DENSITY=auto`: crowds and traffic thin out (down to 60 %) when the CPU cannot keep up, then come back (up to 100 %). `LARP_DENSITY_TARGET_FPS=30` sets the target, in real frames per second before frame generation. `LARP_DENSITY=0.8` holds the density at 80 %.
+- `LARP_SHADER_REPLACE=0`: without AMER's replacement shaders. Worth a try on an AMD card if the game crashes at launch in `amdxc64.dll`.
+- `LARP_ACHIEVEMENTS=0`: no offline achievements. `LARP_EXIT_GAME=0`: the pause menu's Exit goes back to the game's own.
+
+## What's new in 1.0.4
+
+- **Offline achievements**: saved in `achievements.json`, with a notice at the bottom of the screen.
+- **Exit the game** from the pause menu.
+- **Automatic crowd and traffic density** (`LARP_DENSITY=auto`, see above).
+- **Long sessions**: kept textures are released when video memory goes over its limit, instead of staying stuck above it.
 
 ## Which CPU family?
 
