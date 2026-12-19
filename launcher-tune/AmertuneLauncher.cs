@@ -1155,6 +1155,12 @@ namespace Amertune
             _discord = Check(t, L.T("Discord : optimisation de l'usage RAM", "Discord: RAM usage optimisation"), cfg.TrimDiscord);
             _power = Check(t, L.T("Plan d'alimentation « Performances élevées »", "\"High performance\" power plan"), cfg.PowerPlan);
             _defender = Check(t, L.T("Microsoft Defender : couper la protection en temps réel pendant la partie", "Microsoft Defender: turn real-time protection off while playing"), cfg.Defender);
+            t.Controls.Add(new Label
+            {
+                Text = L.T("⚠ Ton PC est exposé aux menaces tant que la partie dure. Il faut aussi désactiver « Protection contre les falsifications » dans Sécurité Windows, sinon Windows refuse de couper Defender.",
+                           "⚠ Your PC is exposed to threats while you play. \"Tamper Protection\" must also be turned off in Windows Security, otherwise Windows refuses to turn Defender off."),
+                AutoSize = true, MaximumSize = new Size(440, 0), ForeColor = Color.Firebrick, Margin = new Padding(20, 0, 3, 6)
+            });
             _intro = Check(t, L.T("Passer l'intro", "Skip the intro"), cfg.SkipIntro);
             _bypass = Check(t, L.T("Lancer le jeu directement, sans ouvrir le lanceur", "Start the game directly, without opening the launcher"), cfg.Bypass);
 
