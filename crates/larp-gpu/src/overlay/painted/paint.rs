@@ -15,6 +15,8 @@ pub(super) struct Snapshot {
     /// Whether any frame counts yet (until then the figures show "--").
     pub(super) counted: bool,
     pub(super) height: u32,
+    /// Crowd and traffic density in percent, when amertune sets it (`LARP_DENSITY`).
+    pub(super) density: Option<u32>,
 }
 
 // AMER Capcom Vignette palette (sRGB 0..255).

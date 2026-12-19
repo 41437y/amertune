@@ -31,6 +31,7 @@ macro_rules! assert_layout {
 pub mod achievements;
 pub mod firstperson;
 pub mod native_pause;
+pub mod population;
 mod host;
 pub mod mousehook;
 pub mod modules;

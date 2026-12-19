@@ -1411,7 +1411,9 @@ static INGAME_TICK: AtomicUsize = AtomicUsize::new(0);
 extern "system" fn ingame_ticking(state: usize) -> usize {
     // SAFETY: the function as it was; its caller passes the state alone.
     let original: extern "system" fn(usize) -> usize = unsafe { std::mem::transmute(INGAME_TICK.load(Ordering::Acquire)) };
+    let entered = larp_hle::population::tick_entered();
     larp_hle::reflex::tick_begin();
+    larp_hle::population::tick_begun(entered);
     let result = original(state);
     larp_hle::reflex::tick_end();
     result
@@ -3920,4 +3922,91 @@ mod tests {
             assert_eq!(map_upscaler_mode(mode, 0x40, true), mode);
         }
     }
+}
+
+// Crowd and traffic density detours: from VODKA v0.6.3 (github.com/skuza-oss/vodka,
+// GPL-3.0-or-later), after larp #2563, as GIMZZY larp carries them. Each calls the getter as it
+// was and multiplies the `f32` it returns in `xmm0` by the scale `larp_hle::population` sets.
+static ORIG_PED_DESIRED_SCALE: AtomicUsize = AtomicUsize::new(0);
+static ORIG_PED_DENSITY: AtomicUsize = AtomicUsize::new(0);
+static ORIG_PED_SCENARIO_DENSITY: AtomicUsize = AtomicUsize::new(0);
+static ORIG_VEHICLE_DENSITY: AtomicUsize = AtomicUsize::new(0);
+static ORIG_VEHICLE_PARKED_DENSITY: AtomicUsize = AtomicUsize::new(0);
+
+static HOOK_CROWD_CAP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1.0_f32.to_bits());
+static HOOK_CROWD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1.0_f32.to_bits());
+static HOOK_TRAFFIC: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1.0_f32.to_bits());
+
+macro_rules! pop_density_hook {
+    ($name:ident, $orig:ident, $scale:ident) => {
+        #[unsafe(naked)]
+        extern "C" fn $name() {
+            core::arch::naked_asm!(
+                "pushfq",
+                "sub rsp, 0x20",
+                "call qword ptr [rip + {orig}]",
+                "vmulss xmm0, xmm0, dword ptr [rip + {scale}]",
+                "add rsp, 0x20",
+                "popfq",
+                "ret",
+                orig = sym $orig,
+                scale = sym $scale,
+            )
+        }
+    };
+}
+
+pop_density_hook!(ped_desired_scale_hook, ORIG_PED_DESIRED_SCALE, HOOK_CROWD_CAP);
+pop_density_hook!(ped_density_hook, ORIG_PED_DENSITY, HOOK_CROWD);
+pop_density_hook!(ped_scenario_density_hook, ORIG_PED_SCENARIO_DENSITY, HOOK_CROWD);
+pop_density_hook!(vehicle_density_hook, ORIG_VEHICLE_DENSITY, HOOK_TRAFFIC);
+pop_density_hook!(vehicle_parked_density_hook, ORIG_VEHICLE_PARKED_DENSITY, HOOK_TRAFFIC);
+
+/// Detours the title's population density getters in the image at `base`, when `LARP_DENSITY`
+/// asks for them: pedestrians and traffic thinned together, live (`larp_hle::population`). Every
+/// prologue is checked first; if one differs, none is placed and the title keeps its density.
+pub fn population(blake3_hex: &str, base: usize) {
+    if !larp_hle::population::wanted() {
+        return;
+    }
+    let Some(p) = larp_game::hooks::hooks(blake3_hex).and_then(|h| h.population.as_ref()) else {
+        tracing::warn!("hook: none for this build (population): LARP_DENSITY does nothing");
+        return;
+    };
+    let specs = [
+        ("ped desired scale", &p.ped_desired_scale, ped_desired_scale_hook as *const () as usize, &ORIG_PED_DESIRED_SCALE),
+        ("ped density", &p.ped_density, ped_density_hook as *const () as usize, &ORIG_PED_DENSITY),
+        ("ped scenario density", &p.ped_scenario_density, ped_scenario_density_hook as *const () as usize, &ORIG_PED_SCENARIO_DENSITY),
+        ("vehicle density", &p.vehicle_density, vehicle_density_hook as *const () as usize, &ORIG_VEHICLE_DENSITY),
+        ("vehicle parked density", &p.vehicle_parked_density, vehicle_parked_density_hook as *const () as usize, &ORIG_VEHICLE_PARKED_DENSITY),
+    ];
+    for (name, f, _, _) in &specs {
+        // SAFETY: the image is mapped at `base` and `f.rva` lies in it (this build's table).
+        let found = unsafe { std::slice::from_raw_parts((base + f.rva) as *const u8, f.entry.len()) };
+        let same = found
+            .iter()
+            .zip(f.entry)
+            .enumerate()
+            .all(|(i, (a, b))| a == b || f.rip_relative.iter().any(|&r| (r..r + 4).contains(&i)));
+        if !same {
+            tracing::warn!("hook: {name} at title+{:#x} is not as expected: crowd and traffic density left to the title", f.rva);
+            return;
+        }
+    }
+    let mut placed = 0;
+    for (name, f, hook, slot) in &specs {
+        // SAFETY: prologue checked above in the mapped image, before the title runs.
+        match unsafe { larp_loader::detour(base + f.rva, f.entry, f.rip_relative, *hook, slot) } {
+            Ok(()) => {
+                placed += 1;
+                tracing::debug!("hook: {name} at title+{:#x}", f.rva);
+            }
+            Err(e) => tracing::warn!("hook: {name} at title+{:#x} not placed: {e}", f.rva),
+        }
+    }
+    let all = placed == specs.len();
+    if !all {
+        tracing::warn!("hook: {placed} of {} population hooks placed; density stays at 100 %", specs.len());
+    }
+    larp_hle::population::hooked(all, &HOOK_CROWD_CAP, &HOOK_CROWD, &HOOK_TRAFFIC);
 }

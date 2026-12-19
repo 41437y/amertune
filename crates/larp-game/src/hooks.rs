@@ -1409,6 +1409,8 @@ pub struct Hooks {
     /// earlier is followed by a new one. With 100h the constants lie on
     /// 256 bytes, which a constant buffer view on the PC must.
     pub constant_alignments: &'static [usize],
+    /// Crowd and traffic density getters (`larp_hle::population`).
+    pub population: Option<Population>,
 }
 
 const HOOKS: &[Hooks] = &[Hooks {
@@ -2159,7 +2161,42 @@ const HOOKS: &[Hooks] = &[Hooks {
     }),
     // ja +326h becomes nops.
     turn_limit: Some(Load { rva: 0x87_52D4, old: &[0x0F, 0x87, 0x26, 0x03, 0, 0], new: &[0x90; 6] }),
+    // From VODKA v0.6.3 (github.com/skuza-oss/vodka, GPL-3.0-or-later), after larp #2563,
+    // as GIMZZY larp carries them.
+    population: Some(Population {
+        // sub rsp, 48h; vmovaps [rsp+30h], xmm7.
+        ped_desired_scale: Function {
+            rva: 0x4_0580,
+            entry: &[0x48, 0x83, 0xEC, 0x48, 0xC5, 0xF8, 0x29, 0x7C, 0x24, 0x30],
+            rip_relative: &[],
+        },
+        // vmovss xmm0, [rip+disp32]: each of the four others is a leaf returning its multiplier in xmm0.
+        ped_density: Function { rva: 0x4ED_4F00, entry: &[0xC5, 0xFA, 0x10, 0x05, 0x78, 0x09, 0xF0, 0x01], rip_relative: &[4] },
+        ped_scenario_density: Function { rva: 0xE_9F40, entry: &[0xC5, 0xFA, 0x10, 0x05, 0x3C, 0xB9, 0xCE, 0x06], rip_relative: &[4] },
+        vehicle_density: Function { rva: 0x513_F300, entry: &[0xC5, 0xFA, 0x10, 0x05, 0x0C, 0x8A, 0x36, 0x05], rip_relative: &[4] },
+        vehicle_parked_density: Function {
+            rva: 0x4F5_66A0,
+            entry: &[0xC5, 0xFA, 0x10, 0x05, 0x78, 0x16, 0x55, 0x05],
+            rip_relative: &[4],
+        },
+    }),
 }];
+
+/// Population density getters in the title (`larp_hle::population`): what they return is
+/// scaled on the way out, which changes ambient pedestrians and traffic live.
+#[derive(Debug, Clone, Copy)]
+pub struct Population {
+    /// `CPedPopulation`'s desired share of active peds (`0..=1`, in `xmm0`).
+    pub ped_desired_scale: Function,
+    /// `CPedPopulation`'s ambient density multiplier.
+    pub ped_density: Function,
+    /// `CPedPopulation`'s scenario density multiplier.
+    pub ped_scenario_density: Function,
+    /// `CVehiclePopulation`'s road traffic density multiplier.
+    pub vehicle_density: Function,
+    /// `CVehiclePopulation`'s parked vehicle density multiplier.
+    pub vehicle_parked_density: Function,
+}
 
 /// The title's first-person view, which no control of its reaches
 /// (`larp_hle::firstperson`). Seen working in this build on foot and in a

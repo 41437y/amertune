@@ -129,6 +129,7 @@ impl Recorder {
                 title
             },
             counted: lows.is_some(),
+            density: super::density_shown(),
 
             height,
         }
@@ -307,6 +308,7 @@ mod tests {
                 screen_fps: 120.0,
                 counted: true,
                 height: h,
+                density: Some(85),
             };
             let mut canvas = small::paint(&s, h);
             shade(&mut canvas.px, canvas.w, |_| {

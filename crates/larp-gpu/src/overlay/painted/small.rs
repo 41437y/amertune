@@ -46,6 +46,13 @@ pub(super) fn paint(s: &Snapshot, height: u32) -> Canvas {
         x += 8.0;
         x += c.text(x * k, (pad_top + 18.0) * k, 17.5 * k, 400, O_LABEL, 1.0, Align::Left, "fps") / k;
     }
+    // Crowd and traffic density (amertune, `LARP_DENSITY`): `85%` and a muted `density`.
+    if let Some(percent) = s.density {
+        x += 22.0;
+        x += c.text(x * k, (pad_top + 13.5) * k, 21.0 * k, 600, O_WHITE, 1.0, Align::Left, &format!("{percent}%")) / k;
+        x += 6.0;
+        x += c.text(x * k, (pad_top + 18.0) * k, 17.5 * k, 400, O_LABEL, 1.0, Align::Left, "density") / k;
+    }
     let mut max_x = x;
 
     // Row 2: thin Capcom Wine accent bar (#da6084) + frametime ms
