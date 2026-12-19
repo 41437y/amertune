@@ -930,7 +930,9 @@ mod dyn_lod {
     /// the title's characters fall to their coarsest models (and vanish in
     /// cutscenes), the world around the camera thins out and streamed
     /// models arrive late (AURA 1.0.1 and 1.0.2 at 0.25, 11/12).
-    const FLOOR: f32 = 0.5;
+    /// (amertune: lowered from AURA's 0.5 so `min` may go under it; AURA saw those troubles
+    /// at 0.25, which stays the bottom.)
+    const FLOOR: f32 = 0.25;
 
     static GOV: Mutex<Option<Gov>> = Mutex::new(None);
 
