@@ -1010,17 +1010,9 @@ mod dyn_lod {
             was
         };
         if (next - was).abs() > 1e-4 {
+            // (Not written to the log: the change is silent, amertune.)
             g.scale = next;
             g.changes += 1;
-            if g.changes <= 30 || g.changes % 25 == 0 {
-                tracing::info!(
-                    fps = format_args!("{fps:.1}"),
-                    from = format_args!("{was:.3}"),
-                    to = format_args!("{next:.3}"),
-                    changes = g.changes,
-                    "dynamic object detail distance"
-                );
-            }
         }
         Some(g.scale.to_bits())
     }
