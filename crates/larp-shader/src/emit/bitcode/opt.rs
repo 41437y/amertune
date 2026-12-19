@@ -10462,6 +10462,8 @@ impl Module {
                 ty: inv_ty,
                 op: Op::Select(active_init, inv_v, zero_inv),
             });
+            repl.push(None);
+            uses.push(0);
             self.blocks[pre].body.push(safe_inv_id);
             repl[picked_id as usize] = Some(V::Inst(safe_inv_id));
 
@@ -10492,6 +10494,8 @@ impl Module {
                     ty: acc_ty,
                     op: Op::Select(active_init, val_m, pre_acc),
                 });
+                repl.push(None);
+                uses.push(0);
                 self.blocks[pre].body.push(out_sel_id);
                 repl[upd_id as usize] = Some(V::Inst(out_sel_id));
             }
