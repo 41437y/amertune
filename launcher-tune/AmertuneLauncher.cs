@@ -268,6 +268,8 @@ namespace Amertune
         public string FrameGen = "off";      // off / 2x / 3x / 4x
         public string VramLock = "";         // 6 / 8 / off ("" = selon la carte)
         public bool SkipIntro = false;
+        public string Resolution = "native";  // native ou LARGEURxHAUTEUR
+        public bool OwnsDlc = false;
         // Raccourci de lancement
         public string CutApps = "gamebar,xboxapp,widgets,phonelink,onedrive,edge,winupdate,search,telemetry";
         public bool TrimDiscord = true, Defender = false, PowerPlan = true, Bypass = true;
@@ -294,6 +296,8 @@ namespace Amertune
                         case "frame_generation": c.FrameGen = v; break;
                         case "vram_lock": c.VramLock = v; break;
                         case "skip_intro": c.SkipIntro = v == "1"; break;
+                        case "resolution": c.Resolution = v; break;
+                        case "owns_dlc": c.OwnsDlc = v == "1"; break;
                         case "cut_apps": c.CutApps = v; break;
                         case "trim_discord": c.TrimDiscord = v == "1"; break;
                         case "defender_off": c.Defender = v == "1"; break;
@@ -320,6 +324,8 @@ namespace Amertune
                 sb.AppendLine("frame_generation = " + FrameGen);
                 sb.AppendLine("vram_lock = " + VramLock);
                 sb.AppendLine("skip_intro = " + (SkipIntro ? "1" : "0"));
+                sb.AppendLine("resolution = " + Resolution);
+                sb.AppendLine("owns_dlc = " + (OwnsDlc ? "1" : "0"));
                 sb.AppendLine("cut_apps = " + CutApps);
                 sb.AppendLine("trim_discord = " + (TrimDiscord ? "1" : "0"));
                 sb.AppendLine("defender_off = " + (Defender ? "1" : "0"));
@@ -346,7 +352,9 @@ namespace Amertune
         private ComboBox _cbCpu, _cbUpscaler, _cbScale, _cbFrameGen;
         private RadioButton _rbSeriesS, _rbSeriesX;
         private TrackBar _tbSharp;
-        private CheckBox _chk6, _chk8, _chkIntro;
+        private CheckBox _chk6, _chk8, _chkIntro, _chkDlc;
+        private ComboBox _cbRes;
+        private static readonly string[] Resolutions = { "native", "3840x2160", "2560x1440", "1920x1080", "1600x900", "1366x768", "1280x720" };
         private Button _btnPlay;
         private ProgressBar _progress;
 
@@ -444,6 +452,12 @@ namespace Amertune
             consoleRow.Controls.Add(_rbSeriesX);
             Row(tPic, L.T("Version", "Version"), consoleRow);
 
+            Rectangle scrB = Screen.PrimaryScreen.Bounds;
+            _cbRes = Combo(Resolutions.Select(r => r == "native"
+                ? string.Format(CultureInfo.InvariantCulture, L.T("Native de l'écran ({0}x{1})", "Screen native ({0}x{1})"), scrB.Width, scrB.Height)
+                : r).ToArray());
+            Row(tPic, L.T("Résolution", "Resolution"), _cbRes);
+
             _cbUpscaler = Combo(new[] { "DLSS", "FSR", L.T("Aucun", "None") });
             Row(tPic, L.T("Mise à l'échelle", "Upscaler"), _cbUpscaler);
 
@@ -471,6 +485,9 @@ namespace Amertune
             _chkIntro = new CheckBox { Text = L.T("Passer l'intro", "Skip the intro"), AutoSize = true };
             _chkIntro.CheckedChanged += (s, e) => Changed();
             Row(tPic, L.T("Intro", "Intro"), _chkIntro);
+            _chkDlc = new CheckBox { Text = L.T("Je possède toutes les extensions (DLC) du jeu", "I own all the game's add-ons (DLC)"), AutoSize = true };
+            _chkDlc.CheckedChanged += (s, e) => Changed();
+            Row(tPic, L.T("Extensions", "Add-ons"), _chkDlc);
             gPic.Controls.Add(tPic);
             main.Controls.Add(gPic);
 
@@ -560,6 +577,9 @@ namespace Amertune
             _chk6.Checked = _cfg.VramLock == "6";
             _chk8.Checked = _cfg.VramLock == "8";
             _chkIntro.Checked = _cfg.SkipIntro;
+            _chkDlc.Checked = _cfg.OwnsDlc;
+            int ri = Array.IndexOf(Resolutions, _cfg.Resolution);
+            _cbRes.SelectedIndex = ri < 0 ? 0 : ri;
 
             _lblCpu.Text = Cpu.Name;
             _lblGpu.Text = string.Format(CultureInfo.InvariantCulture, "{0} ({1:0.#} {2})", Gpu.Name, Gpu.VramGb, L.T("Go", "GB"));
@@ -577,6 +597,8 @@ namespace Amertune
             _cfg.FrameGen = new[] { "off", "2x", "3x", "4x" }[Math.Max(0, _cbFrameGen.SelectedIndex)];
             _cfg.VramLock = _chk6.Checked ? "6" : (_chk8.Checked ? "8" : "off");
             _cfg.SkipIntro = _chkIntro.Checked;
+            _cfg.OwnsDlc = _chkDlc.Checked;
+            _cfg.Resolution = Resolutions[Math.Max(0, _cbRes.SelectedIndex)];
             _cfg.Save(_cfgPath);
             RefreshState();
         }
@@ -854,7 +876,11 @@ namespace Amertune
 
             // Image
             env["LARP_DISPLAY_MODE"] = "fullscreen";
-            env["LARP_RESOLUTION"] = scr.Width.ToString(CultureInfo.InvariantCulture) + "x" + scr.Height.ToString(CultureInfo.InvariantCulture);
+            env["LARP_RESOLUTION"] = _cfg.Resolution != "native" && Resolutions.Contains(_cfg.Resolution)
+                ? _cfg.Resolution
+                : scr.Width.ToString(CultureInfo.InvariantCulture) + "x" + scr.Height.ToString(CultureInfo.InvariantCulture);
+            // Extensions : seulement si l'utilisateur dit les posséder (leurs fichiers doivent être dans le dossier du jeu).
+            if (_cfg.OwnsDlc) env["LARP_OWNED"] = "9PN4LLBR8RCH,9PLVSSH8849X";
             env["LARP_FORCE_AF"] = "8";
             env["LARP_PROMPTS"] = "auto";
             env["LARP_UPSCALER"] = _cfg.Upscaler;
