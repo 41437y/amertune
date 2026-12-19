@@ -1,217 +1,196 @@
 <div align="center">
 
-<img src="assets/amer-logo-v528.png" alt="AMER Logo" width="112" />
+# amertune
 
-# AMER
+Fork d'[AMER](https://github.com/MorizBrasco/amer) par **41437** — exes taillés pour chaque famille de processeur, première personne, et un lanceur léger.<br/>
+AMER fork by **41437** — per-CPU builds, first person, and a lightweight launcher.
 
-Custom Windows compatibility layer and native launcher by Moriz Brasco.<br/>
-Latest release: [**AMER v5.2.8.1**](https://github.com/MorizBrasco/amer/releases/tag/v5.2.8.1) — tuned for 6 GB & 8 GB VRAM GPUs, faster on higher-VRAM cards too.
-
-[English](#english) | [Bahasa Indonesia](#bahasa-indonesia) | [Performance](#performance) | [Build](#building-from-source) | [Credits](CREDITS.md) | [GPL-3.0](LICENSE)
-
-<br/>
-
-<img src="assets/launcher-dark-v528.png" alt="AMER Launcher Dark" width="32%" />
-<img src="assets/launcher-settings-v528.png" alt="AMER Launcher Settings" width="32%" />
-<img src="assets/launcher-light-v528.png" alt="AMER Launcher Light" width="32%" />
+[Français](#français) | [English](#english) | [Crédits / Credits](CREDITS.md) | [GPL-3.0](LICENSE)
 
 </div>
 
+# Français
+
+## Ce qu'amertune ajoute à AMER
+
+- **Un exe par famille de processeur** : le lanceur choisit tout seul celui qui va à ton processeur (voir le tableau plus bas).
+- **Première personne** : visée réglable, trois champs de vision (à pied, en visée, en véhicule), cycle des caméras.
+- **Compteur F12** : images réelles et affichées, avec l'indication « Smooth » quand le rythme des images est régulier.
+- **Distance de détail dynamique** (reprise d'AURA) : elle baisse sous 25 images réelles par seconde et remonte au-dessus de 29.
+- **Instructions de la console remplacées sur les processeurs Intel** (reprise d'AURA) : remplacées une fois pour toutes au lieu de provoquer une exception à chaque passage.
+- **Décompression rapide** via libdeflate (reprise de PengVIn).
+- **Vignettage et flou de profondeur retirés** (repris de PengVIn).
+- **Amertune Launcher** : un lanceur simple, décrit plus bas.
+
+## Configuration requise
+
+La même qu'AMER : Windows 10 ou 11 64 bits, une carte RTX 20 ou plus récente ou une RX 6000 ou plus récente (6 Go de mémoire vidéo au minimum), 16 Go de mémoire vive avec un fichier d'échange sur SSD. Les détails sont dans le [README d'AMER](docs/README-AMER.md).
+
+## Installation
+
+1. Télécharge la dernière archive depuis la page [Releases](https://github.com/41437y/amertune/releases) et extrais-la sur un SSD.
+2. Lance **`AmertuneLauncher.exe`**. Si Windows SmartScreen s'affiche (l'exe n'est pas signé), clique sur **Informations complémentaires → Exécuter quand même**, ou compile-le toi-même (voir plus bas).
+3. Clique sur **Parcourir…** et choisis le dossier du jeu, celui qui contient `game_scarlett_master.exe`.
+4. Règle les options, puis clique sur **JOUER**. Les fichiers DLSS, FSR, Streamline et MFG Unlocker se téléchargent d'eux-mêmes au premier lancement : ils ne sont jamais fournis dans l'archive.
+
+La première partie compile les shaders : elle saccade au début. Pour les compiler d'un coup avant de jouer, utilise une fois **Compile Shaders** dans `AmerLauncher.exe`, fourni dans l'archive.
+
+## Amertune Launcher
+
+| Réglage | Rôle |
+|---|---|
+| Dossier du jeu | Enregistré dans `game-dir.txt` (partagé avec AmerLauncher). |
+| Processeur | Automatique, ou une famille au choix. Si l'exe de la famille manque, `bin\larp.exe` est utilisé. |
+| Version | Series S ou Series X. |
+| Mise à l'échelle | DLSS (cartes NVIDIA), FSR ou aucune, avec la qualité (de 0.333 à natif) et la netteté. |
+| Génération d'images | Désactivée, x2, x3 ou x4. Sur RTX 20 et 30, x3 et x4 passent par MFG Unlocker. |
+| Intro | La passer ou non. |
+| Verrou 6 Go | Tier A et interface en demi-résolution, pour les cartes de 6 Go. |
+| Verrou 8 Go | Budget de 6400 Mo et aucune texture gardée en réserve, pour les cartes de 8 Go. |
+
+Le lanceur se ferme dès que la fenêtre du jeu apparaît. Si le jeu s'arrête avant, il reste ouvert et affiche la fin du journal (`logs\play.log`).
+
+### Raccourci de lancement
+
+**Créer un raccourci de lancement…** pose un raccourci **Amertune** sur le Bureau. Il lance un fichier `amertune-jouer.cmd` fait d'après tes choix :
+
+- **les applis à fermer pendant la partie**, choisies dans une liste : navigateurs, launchers (Steam, Epic, GOG, EA, Ubisoft…), Xbox Game Bar, application Xbox, OneDrive, Windows Update, et d'autres ;
+- **Discord** : sa mémoire vidée toutes les 30 secondes ;
+- **le plan d'alimentation « Performances élevées »** ;
+- **Microsoft Defender** : sa protection en temps réel coupée pendant la partie ;
+- **passer l'intro** ;
+- **lancer le jeu directement**, sans ouvrir le lanceur.
+
+Tout est rétabli à la fermeture du jeu, sauf le plan d'alimentation. Fermer des services demande les droits administrateur : Windows les demande au lancement. En lancement direct, le `.cmd` garde les réglages du lanceur au moment de sa création : recrée-le après un changement.
+
+### Variables en plus
+
+Pour les utilisateurs avancés : chaque ligne `NOM=valeur` d'un fichier `amertune-env.ini`, à côté du lanceur, est ajoutée au lancement, après les réglages du lanceur.
+
+## Quelle famille de processeur ?
+
+Le lanceur la détecte ; le tableau sert si tu veux la choisir toi-même.
+
+| Exe | Pour |
+|---|---|
+| `larp-alderlake.exe` | Intel Core 12e, 13e et 14e génération |
+| `larp-znver4.exe` | AMD Ryzen 7000 et plus récents (Zen 4, Zen 5) |
+| `larp-x86-64-v4.exe` | Autres processeurs avec AVX-512 |
+| `larp-x86-64-v3.exe` | Processeurs avec AVX2 : Intel 4e génération et plus, AMD Ryzen 1000 à 5000 |
+| `larp-x86-64-v2.exe` | Tous les autres (version générique) |
+
+Un exe d'une famille que ton processeur ne connaît pas plante au démarrage : le lanceur prévient avant.
+
+## Compiler soi-même
+
+Il faut Rust (la version de `rust-toolchain.toml`) et les outils de compilation C++ de Visual Studio. Depuis le dossier du dépôt, dans PowerShell :
+
+```powershell
+.\tools\build-cpu-exes.ps1 -BinDir C:\chemin\vers\amertune\bin
+```
+
+compile les cinq exes (une seule famille : `-Families znver4`), et
+
+```powershell
+.\launcher-tune\build-launcher.ps1
+```
+
+compile le lanceur avec le compilateur fourni avec Windows.
+
+## Licence et crédits
+
+GNU GPL v3 ou ultérieure, comme AMER et larp. Le code source est ce dépôt. Les crédits complets (larp, AMER, VODKA, AURA, PengVIn…) sont dans [CREDITS.md](CREDITS.md).
+
+---
+
 # English
+
+## What amertune adds to AMER
+
+- **One executable per CPU family**: the launcher picks the one that fits your processor (table below).
+- **First person**: adjustable aiming, three fields of view (on foot, aiming, in vehicles), camera cycling.
+- **F12 counter**: real and shown frames, with "Smooth" when frames come at an even pace.
+- **Dynamic detail distance** (from AURA): lowered below 25 real frames per second, raised again above 29.
+- **Console instructions replaced on Intel CPUs** (from AURA): replaced once instead of faulting on every pass.
+- **Fast decompression** through libdeflate (from PengVIn).
+- **Vignette and depth of field removed** (from PengVIn).
+- **Amertune Launcher**: a simple launcher, described below.
 
 ## Requirements
 
-| | Minimum (6 GB) | Recommended (8 GB+) |
-|---|---|---|
-| **OS** | Windows 10 / 11 64-bit | Windows 11 64-bit |
-| **CPU** | x86-64-v3 (AVX2 required) | 6+ cores with AVX2 |
-| **GPU** | RTX 20-series+ / RX 6000+ (DX12 SM 6.6, Mesh Shaders, DXR 1.1; 6 GB VRAM) | RTX 30/40/50 (8 GB+ VRAM) |
-| **RAM** | 16 GB dual-channel + SSD pagefile | 16–32 GB |
-| **Disk** | SSD (~20 GB free for shader cache) | NVMe SSD |
+Same as AMER: Windows 10 or 11 64-bit, an RTX 20-series or newer or an RX 6000 or newer (6 GB of video memory at least), 16 GB of RAM with a pagefile on an SSD. Details in [AMER's README](docs/README-AMER.md).
 
-> **NVIDIA note:** driver **616.92** is the most stable version tested so far (**621.x** currently has known DXGI crash and Frame Generation issues).
+## Setup
 
-### GPU Modes & Ray Tracing Toggle (updated in v5.2.8)
+1. Download the latest archive from [Releases](https://github.com/41437y/amertune/releases) and extract it to an SSD.
+2. Run **`AmertuneLauncher.exe`**. If Windows SmartScreen shows up (the executable is unsigned), click **More info → Run anyway**, or build it yourself (below).
+3. Click **Browse…** and pick the game folder, the one holding `game_scarlett_master.exe`.
+4. Set the options, then click **PLAY**. DLSS, FSR, Streamline and MFG Unlocker files download on the first launch: they are never shipped in the archive.
 
-The **GPU Mode** dropdown on the **Play** page (default **Auto**, detected from your GPU) picks the appropriate runtime:
+The first session compiles shaders, so it stutters at first. To compile them all before playing, use **Compile Shaders** once in `AmerLauncher.exe`, included in the archive.
 
-| Mode | For | Description | Status |
-|---|---|---|---|
-| `Standard (RTX / RX 6000+)` | RTX 20/30/40/50, RX 6000+ | Full Ray Tracing + Mesh Shaders | Verified on RTX 4050 |
-| `No-RT (GTX 16xx)` | GTX 1650 / 1660 (or RTX with RT OFF) | Lighter lighting with Ray Tracing disabled (higher FPS) | Verified on RTX 4050; community GTX 16xx reports welcome |
-| `Legacy (GTX 10xx)` | GTX 9xx / 10xx (Pascal / Maxwell / Volta) | No-RT mode with mesh-shader compatibility layer | Experimental; needs community reports |
+## Amertune Launcher
 
-Each mode keeps a separate shader cache, so switching modes never wipes the other. AMD RX 5000 and older are unverified.
+| Setting | What it does |
+|---|---|
+| Game folder | Saved in `game-dir.txt` (shared with AmerLauncher). |
+| Processor | Automatic, or a family of your choice. If that family's executable is missing, `bin\larp.exe` is used. |
+| Version | Series S or Series X. |
+| Upscaler | DLSS (NVIDIA cards), FSR or none, with quality (0.333 to native) and sharpening. |
+| Frame generation | Off, x2, x3 or x4. On RTX 20 and 30 cards, x3 and x4 go through MFG Unlocker. |
+| Intro | Skip it or not. |
+| 6 GB lock | Tier A and a half-resolution UI, for 6 GB cards. |
+| 8 GB lock | A 6400 MB budget and no textures kept in reserve, for 8 GB cards. |
 
-## Setup Guide
+The launcher closes as soon as the game window shows up. If the game stops before that, it stays open and shows the end of the log (`logs\play.log`).
 
-### 1. Windows Pagefile Setup (12–16 GB RAM — Do First)
+### Launch shortcut
 
-Recommended on 12–16 GB RAM PCs before compiling shaders or playing to avoid out-of-memory crashes (`AmerLauncher.exe` checks this automatically and provides a 1-click **Fix Pagefile** button):
+**Create a launch shortcut…** puts an **Amertune** shortcut on the desktop. It runs an `amertune-jouer.cmd` file made from your choices:
 
-1. Press `Win + R`, type `SystemPropertiesPerformance.exe`, and press **Enter**.
-2. Open the **Advanced** tab, then click **Change...** under **Virtual memory**.
-3. Uncheck **Automatically manage paging file size for all drives**.
-4. Select an **SSD** with at least **35 GB** free, choose **Custom size**, and set **Initial:** `16384` (or `24576`) and **Maximum:** `32768` *(or select **System managed size** on your SSD)*.
-5. Click **Set**, then **OK**, and restart Windows.
+- **apps to close while playing**, picked from a list: web browsers, launchers (Steam, Epic, GOG, EA, Ubisoft…), Xbox Game Bar, the Xbox app, OneDrive, Windows Update, and more;
+- **Discord**: its memory emptied every 30 seconds;
+- **the "High performance" power plan**;
+- **Microsoft Defender**: real-time protection off while playing;
+- **skipping the intro**;
+- **starting the game directly**, without opening the launcher.
 
-### 2. Download & Extract
+Everything comes back when the game closes, except the power plan. Closing services needs administrator rights: Windows asks at launch. When it starts the game directly, the `.cmd` keeps the launcher's settings from when it was made: create it again after a change.
 
-1. Download the latest `AMER-*-Win64.zip` from [Releases](https://github.com/MorizBrasco/amer/releases) and verify it against `SHA256SUMS.txt`:
+### Extra variables
 
-   ```powershell
-   Get-FileHash -Algorithm SHA256 .\AMER-*-Win64.zip
-   ```
+For advanced users: each `NAME=value` line of an `amertune-env.ini` file beside the launcher is added at launch, after the launcher's own settings.
 
-2. Extract to an SSD folder (e.g. `D:\AMER`).
-3. **DLSS / FSR / XeSS:** Official upscaler DLLs are not bundled in the ZIP. Copy them from an existing install or download verified official DLLs directly inside **`AmerLauncher.exe`** (**Play** prompt or **Setup -> Upscaler DLLs**).
+## Which CPU family?
 
-### 3. First Launch
+The launcher detects it; the table is for picking it yourself.
 
-1. Run **`AmerLauncher.exe`** (~444 KB, `.NET 4.8` native). If Windows SmartScreen appears because the binary is unsigned, click **More info -> Run anyway**, or compile it yourself from `launcher/`.
-2. Click **Select Game Folder** (or **Setup -> Fix Recommended**) and choose your game folder.
-3. Adjust options on the **Play** page (all changes auto-save).
-4. **Existing saves:** AMER never overwrites saves. Existing saves from previous installs are detected and carried over automatically. For saves stored elsewhere, use **Setup -> Import Saves...**.
+| Executable | For |
+|---|---|
+| `larp-alderlake.exe` | Intel Core 12th, 13th and 14th gen |
+| `larp-znver4.exe` | AMD Ryzen 7000 and newer (Zen 4, Zen 5) |
+| `larp-x86-64-v4.exe` | Other CPUs with AVX-512 |
+| `larp-x86-64-v3.exe` | CPUs with AVX2: Intel 4th gen and newer, AMD Ryzen 1000 to 5000 |
+| `larp-x86-64-v2.exe` | Everything else (generic build) |
 
-### 4. Recommended Settings
+An executable for a family your CPU does not support crashes at start: the launcher warns you first.
 
-| Setting | 6 GB GPU | 8 GB+ GPU |
-|---|---|---|
-| Resolution | Native (1920x1080) | Native (1080p / 1440p) |
-| Frame Rate Cap | `30`, `60`, or `Uncap` | `60` or `Uncap` |
-| Upscaler & Scale | `dlss` / `fsr` at `0.50` | `dlss` / `fsr` at `0.58` – `0.667` |
-| Frame Generation | `off` (Native) or `2x` `dlss` | `off`, `2x` `dlss`, or `3x–4x` MFG |
-| NVIDIA Reflex (`Settings`) | `Auto` | `Auto` |
-| Texture Detail | `full` | `full` |
-| VRAM Optimizer | **6 GB** (auto on <= 6 GB) | **8 GB** or **OFF** (12 GB+) |
-| Console Profile (`Advanced`) | `series-s` | `series-x` or `series-s` |
+## Building
 
-- **VRAM Optimizer (`6 GB` / `8 GB`):** Automatically configures safe memory limits and scaling for smoother gameplay without visual downgrade.
-- **`default` in Settings:** Uses the console profile's stock value. Changed options show a red dot, and a backup is saved automatically.
-
-### 5. Compile Shaders & Play
-
-1. On first setup or after a core update, click **`Compile Shaders`** once and wait for it to finish.
-2. Click **`PLAY`**.
-
-### 6. Controls & In-Game Menu
-
-- Gamepads work out of the box. Change button icons in **Settings -> Controls -> Button Prompts**.
-- Press **F9** for the performance overlay and **F10** for the in-game settings menu.
-
-## Troubleshooting
-
-- **FPS drops to ~15 FPS on 6 GB GPUs:** VRAM spilled into system RAM. Keep **6 GB VRAM Optimizer ON**, **Frame Generation OFF**, and **Console Profile** on `series-s`.
-- **Optimus laptop using iGPU:** Open **Settings -> Advanced -> Set High-Perf GPU** (no admin required).
-- **NVIDIA `0x887A0005` Device Lost crash:** Click **Fix Shader Heap** on the **Play** tab (or **Settings -> Advanced -> Set Shader Heap**).
-- **Freezes or low memory headroom (12–16 GB RAM):** Click **Fix Pagefile** inside `AmerLauncher.exe` and restart Windows.
-- **Crash or bad setting change:** Check the **Logs** tab (`logs\play.log`), or click **Restore Backup** in **Settings -> Advanced**.
-- **Uneven 30/60 FPS pacing on 144 Hz laptops:** Enable **Temporary 60 Hz** in **Settings -> Advanced** (auto-restores 144 Hz on exit).
-
-# Bahasa Indonesia
-
-## Syarat Sistem
-
-| | Minimal (6 GB) | Rekomendasi (8 GB+) |
-|---|---|---|
-| **OS** | Windows 10 / 11 64-bit | Windows 11 64-bit |
-| **CPU** | x86-64-v3 (wajib AVX2) | 6+ core AVX2 |
-| **GPU** | RTX 20-series+ / RX 6000+ (DX12 SM 6.6, Mesh Shaders, DXR 1.1; 6 GB VRAM) | RTX 30/40/50 (8 GB+ VRAM) |
-| **RAM** | 16 GB dual-channel + pagefile SSD | 16–32 GB |
-| **Disk** | SSD (sisa ~20 GB untuk cache shader) | NVMe SSD |
-
-> **Catatan NVIDIA:** driver **616.92** paling stabil sejauh ini (**621.x** masih sering kena crash DXGI dan masalah Frame Generation).
-
-### Mode GPU & Toggle Ray Tracing (diperbarui di v5.2.8)
-
-Dropdown **GPU Mode** di halaman **Play** (default **Auto**, dideteksi otomatis dari GPU kamu):
-
-| Mode | Untuk | Keterangan | Status |
-|---|---|---|---|
-| `Standard (RTX / RX 6000+)` | RTX 20/30/40/50, RX 6000+ | Ray Tracing penuh + Mesh Shaders | Teruji di RTX 4050 |
-| `No-RT (GTX 16xx)` | GTX 1650 / 1660 (atau RTX dengan RT OFF) | Pencahayaan lebih ringan tanpa RT (FPS lebih tinggi) | Teruji di RTX 4050; laporan GTX 16xx sangat membantu |
-| `Legacy (GTX 10xx)` | GTX 9xx / 10xx | Mode No-RT dengan lapisan kompatibilitas mesh shader | Eksperimental; butuh laporan komunitas |
-
-Cache tiap mode terpisah, jadi pindah mode tidak merusak cache mode lain.
-
-## Tutorial Instalasi & Pemakaian
-
-### 1. Atur Pagefile Windows (RAM 12–16 GB — Lakukan Pertama)
-
-Disarankan sebelum compile shader atau main supaya tidak crash kehabisan memori (`AmerLauncher.exe` juga menyediakan tombol 1-klik **Fix Pagefile**):
-
-1. Tekan `Win + R`, ketik `SystemPropertiesPerformance.exe`, lalu **Enter**.
-2. Buka tab **Advanced** → **Change...** di bagian **Virtual memory**.
-3. Hilangkan centang **Automatically manage paging file size for all drives**.
-4. Pilih drive **SSD** (sisa minimal **35 GB**), pilih **Custom size**, isi **Initial:** `16384` (atau `24576`) dan **Maximum:** `32768` *(atau pilih **System managed size** di SSD)*.
-5. Klik **Set** → **OK**, lalu restart Windows.
-
-### 2. Download & Ekstrak
-
-1. Download `AMER-*-Win64.zip` terbaru di [Releases](https://github.com/MorizBrasco/amer/releases) dan cek hash-nya terhadap `SHA256SUMS.txt`.
-2. Ekstrak ke folder di SSD (misal `D:\AMER`).
-3. **DLSS / FSR / XeSS:** DLL resmi tidak ikut dibundel di ZIP. Salin dari instalasi lama atau download langsung versi resmi terverifikasi SHA-256 lewat **`AmerLauncher.exe`** (**Play** atau **Setup -> Upscaler DLLs**).
-
-### 3. Jalankan Pertama Kali
-
-1. Buka **`AmerLauncher.exe`** (~444 KB, native `.NET 4.8`). Jika Windows SmartScreen muncul karena file belum di-sign, klik **More info -> Run anyway**, atau compile sendiri dari `launcher/`.
-2. Klik **Select Game Folder** (atau **Setup -> Fix Recommended**), lalu pilih folder game kamu.
-3. Atur konfigurasi di halaman **Play** (tersimpan otomatis).
-4. **Lanjut save lama:** AMER tidak menimpa save game. Save dari instalasi sebelumnya otomatis terdeteksi. Jika di folder lain, pakai **Setup -> Import Saves...**.
-
-### 4. Rekomendasi Setting
-
-| Setting | GPU 6 GB | GPU 8 GB+ |
-|---|---|---|
-| Resolution | Resolusi asli (1920x1080) | Resolusi asli (1080p / 1440p) |
-| Frame Rate Cap | `30`, `60`, atau `Uncap` | `60` atau `Uncap` |
-| Upscaler & Scale | `dlss` / `fsr` di `0.50` | `dlss` / `fsr` di `0.58` – `0.667` |
-| Frame Generation | `off` (Native) atau `2x` `dlss` | `off`, `2x` `dlss`, atau `3x–4x` MFG |
-| NVIDIA Reflex (`Settings`) | `Auto` | `Auto` |
-| Texture Detail | `full` | `full` |
-| VRAM Optimizer | **6 GB** (otomatis di <= 6 GB) | **8 GB** atau **OFF** (12 GB+) |
-| Console Profile (`Advanced`) | `series-s` | `series-x` atau `series-s` |
-
-### 5. Compile Shaders & Main
-
-1. Saat pertama kali pasang atau setelah update inti, klik **`Compile Shaders`** sekali dan tunggu sampai selesai.
-2. Klik **`PLAY`**.
-
-### 6. Stik & Menu In-Game
-
-- Stik langsung jalan otomatis. Ikon tombol bisa diganti di **Settings -> Controls -> Button Prompts**.
-- Tekan **F9** untuk overlay performa dan **F10** untuk menu pengaturan di dalam game.
-
-## Troubleshooting
-
-- **FPS anjlok ke ~15 FPS di GPU 6 GB:** VRAM penuh ke RAM. Pastikan **VRAM Optimizer 6 GB ON**, **Frame Generation OFF**, dan **Console Profile** di `series-s`.
-- **Laptop Optimus jalan di iGPU:** Buka **Settings -> Advanced** → **Set High-Perf GPU** (tanpa perlu Admin).
-- **Crash NVIDIA `0x887A0005`:** Klik **Fix Shader Heap** di tab **Play** (atau **Settings -> Advanced -> Set Shader Heap**).
-- **Crash atau salah ubah setting:** Cek tab **Logs** (`logs\play.log`), atau klik **Restore Backup** di **Settings -> Advanced**.
-- **30/60 FPS kurang rata di layar 144 Hz:** Aktifkan **Temporary 60 Hz** di **Settings -> Advanced** (otomatis balik ke 144 Hz saat keluar game).
-
-## Performance
-
-Reference range on **RTX 4050 Laptop 6 GB** + **16 GB RAM**, `1920x1080`, `DLSS Performance`, `Texture Detail = Full`:
-
-| Mode | Typical City / Outdoor FPS | Notes |
-|---|---|---|
-| Native (RT ON, FG OFF) | `28 – 36 FPS` | Full Ray Tracing enabled |
-| DLSS FG `2x` (RT ON) | `~55 – 65 FPS` displayed | Smooth 60 FPS target on 6 GB VRAM |
-| No-RT Native (RT OFF) | `34 – 43 FPS` | Lighter lighting, higher native headroom |
-
-Desktop GPUs and 8 GB+ VRAM cards achieve higher base FPS and render scales.
-
-## Building From Source
-
-**Launcher (`AmerLauncher.exe`)** — built-in Windows `.NET Framework 4.8` `csc.exe`:
+You need Rust (the version in `rust-toolchain.toml`) and Visual Studio's C++ build tools. From the repository folder, in PowerShell:
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\launcher\build-gui.ps1
+.\tools\build-cpu-exes.ps1 -BinDir C:\path\to\amertune\bin
 ```
 
-## License & Credits
+builds the five executables (a single family: `-Families znver4`), and
 
-Licensed under **GNU GPL v3.0** ([LICENSE](LICENSE)). Full upstream and community attributions are listed in [CREDITS.md](CREDITS.md).
+```powershell
+.\launcher-tune\build-launcher.ps1
+```
 
-No game files, copyrighted assets, or download links are included.
+builds the launcher with the compiler that ships with Windows.
+
+## License & credits
+
+GNU GPL v3 or later, like AMER and larp. The source code is this repository. Full credits (larp, AMER, VODKA, AURA, PengVIn…) are in [CREDITS.md](CREDITS.md).
