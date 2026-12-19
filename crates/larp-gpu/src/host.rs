@@ -10219,13 +10219,9 @@ impl Host {
         retire_unique_upload_buffers(
             drained.uploads.into_iter().filter_map(|upload| upload.buffer()),
         );
-        let mut mirrors = drained.mirrors;
-        if mirrors.len() > 1 {
-            mirrors.sort_unstable();
-            mirrors.dedup();
-        }
-        crate::submitzones::DRAIN_MIRRORS[0].fetch_add(mirrors.len() as u64, Ordering::Relaxed);
-        mirror_aside(mirrors);
+        // amertune: in the order drained, as in 5.2.7 (5.2.8 sorted and deduplicated them).
+        crate::submitzones::DRAIN_MIRRORS[0].fetch_add(drained.mirrors.len() as u64, Ordering::Relaxed);
+        mirror_aside(drained.mirrors);
     }
 
     /// [`Host::texture_send`]'s part for the mip handles (`crate::mips`):
@@ -15307,7 +15303,9 @@ impl HostList {
         // out of `Kind::Card` so permanent 64 KiB indirect buffers never pin
         // ephemeral 32 MiB frame-scratch heaps from emptying.
         let host = host()?;
-        let buffer = host.uav_buffer_enhanced(Pool::Bind, alloc)?;
+        // amertune: 5.2.7's legacy-made buffer (5.2.8's enhanced-made one is set aside
+        // while hunting stray blocks in textures and lights).
+        let buffer = host.uav_buffer(Pool::Bind, alloc)?;
         name(&buffer, || format!("indirect arguments {alloc:#x}"));
         let old = slot.replace((buffer.clone(), alloc));
         drop(slot);
@@ -20459,6 +20457,7 @@ impl Host {
     /// mixing legacy `CreateCommittedResource` state tracking. Falls back to
     /// [`Host::uav_buffer`] if `ID3D12Device10` is unavailable.
     #[track_caller]
+    #[allow(dead_code)]
     pub(crate) fn uav_buffer_enhanced(&self, pool: Pool, size: u64) -> Option<ID3D12Resource> {
         let Ok(device) = self.device.cast::<ID3D12Device10>() else {
             return self.uav_buffer(pool, size);
