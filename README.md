@@ -2,8 +2,8 @@
 
 # amertune
 
-Fork d'[AMER](https://github.com/MorizBrasco/amer) par **41437** — exes taillés pour chaque famille de processeur, première personne, et un lanceur léger.<br/>
-AMER fork by **41437** — per-CPU builds, first person, and a lightweight launcher.
+Fork d'[AMER](https://github.com/MorizBrasco/amer) par **41437** — exes taillés pour chaque famille de processeur et un lanceur léger.<br/>
+AMER fork by **41437** — per-CPU builds and a lightweight launcher.
 
 [Français](#français) | [English](#english) | [Crédits / Credits](CREDITS.md) | [GPL-3.0](LICENSE)
 
@@ -14,7 +14,6 @@ AMER fork by **41437** — per-CPU builds, first person, and a lightweight launc
 ## Ce qu'amertune ajoute à AMER
 
 - **Un exe par famille de processeur** : le lanceur choisit tout seul celui qui va à ton processeur (voir le tableau plus bas).
-- **Première personne** : visée réglable, trois champs de vision (à pied, en visée, en véhicule), cycle des caméras.
 - **Compteur F12** : images réelles et affichées, avec l'indication « Smooth » quand le rythme des images est régulier.
 - **Distance de détail dynamique** (reprise d'AURA) : elle baisse sous 25 images réelles par seconde et remonte au-dessus de 29.
 - **Instructions de la console remplacées sur les processeurs Intel** (reprise d'AURA) : remplacées une fois pour toutes au lieu de provoquer une exception à chaque passage.
@@ -108,7 +107,6 @@ GNU GPL v3 ou ultérieure, comme AMER et larp. Le code source est ce dépôt. Le
 ## What amertune adds to AMER
 
 - **One executable per CPU family**: the launcher picks the one that fits your processor (table below).
-- **First person**: adjustable aiming, three fields of view (on foot, aiming, in vehicles), camera cycling.
 - **F12 counter**: real and shown frames, with "Smooth" when frames come at an even pace.
 - **Dynamic detail distance** (from AURA): lowered below 25 real frames per second, raised again above 29.
 - **Console instructions replaced on Intel CPUs** (from AURA): replaced once instead of faulting on every pass.
