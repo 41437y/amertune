@@ -255,20 +255,6 @@ pub(crate) fn hide_bottom() {
     take_away(Place::Bottom);
 }
 
-/// The crowd and traffic density in percent the F12 counter shows (0: not shown, the title's
-/// own density).
-static DENSITY_SHOWN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-
-/// Shows `percent` as the crowd and traffic density in the F12 counter (`larp_hle::population`).
-pub fn set_density_shown(percent: u32) {
-    DENSITY_SHOWN.store(percent, Ordering::Relaxed);
-}
-
-/// The density the counter shows, if any.
-pub(crate) fn density_shown() -> Option<u32> {
-    Some(DENSITY_SHOWN.load(Ordering::Relaxed)).filter(|&p| p != 0)
-}
-
 /// Shows an achievement's notice at the bottom for a few seconds (after those already waiting):
 /// `heading` ("Achievement Unlocked · 40G") over `title`, with a dot in the tier's `colour`.
 pub fn achievement_toast(heading: &str, title: &str, colour: [u8; 3]) {

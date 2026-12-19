@@ -15,7 +15,7 @@
 //! `LARP_DENSITY_TARGET_FPS` (default 30): the game frames a second (before frame generation) the
 //! regulator aims for. The time it measures is the game frame's minus the waits outside the
 //! processor's work (the driver's Reflex sleep and the wait for the card before a game tick): a
-//! frame the graphics card holds back does not thin the city.
+//! frame the graphics card holds back does not thin the city. Each change of density is logged.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -142,7 +142,6 @@ fn apply(scale: f32) {
     t.crowd_cap.store(scale.to_bits(), Ordering::Release);
     t.crowd.store(scale.to_bits(), Ordering::Release);
     t.traffic.store(scale.to_bits(), Ordering::Release);
-    larp_gpu::overlay::set_density_shown((scale * 100.0).round() as u32);
 }
 
 /// Whether the hooks need placing at all.
@@ -215,7 +214,7 @@ pub fn tick_begun(entered: u64) {
     drop(regulator);
     if after != before {
         apply(after);
-        tracing::debug!("density: {:.0} %", after * 100.0);
+        tracing::info!("density: crowd and traffic at {:.0} %", after * 100.0);
     }
 }
 
