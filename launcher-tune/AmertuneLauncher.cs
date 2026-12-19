@@ -10,6 +10,7 @@
 //  - verrous mémoire vidéo 6 Go / 8 Go (mêmes réglages qu'AMER) ;
 //  - téléchargement vérifié (SHA-256) des DLL DLSS / Streamline / FSR /
 //    MFG Unlocker, jamais redistribuées (code repris d'AMER, GPL v3) ;
+//  - variables en plus dans amertune-env.ini (NOM=valeur, une par ligne) ;
 //  - se ferme dès que la fenêtre du jeu apparaît.
 //
 // Licence : GNU GPL v3 ou ultérieure, comme AMER.
@@ -810,6 +811,24 @@ namespace Amertune
                         env["LARP_FG_BACKEND"] = "streamline";
                     }
                 }
+            }
+
+            // Variables en plus, au choix de chacun : une ligne NOM=valeur par variable dans
+            // amertune-env.ini, à côté du lanceur. Elles passent après celles du lanceur.
+            string extra = Path.Combine(_root, "amertune-env.ini");
+            if (File.Exists(extra))
+            {
+                try
+                {
+                    foreach (string raw in File.ReadAllLines(extra, Encoding.UTF8))
+                    {
+                        string line = raw.Trim();
+                        if (line.Length == 0 || line.StartsWith(";") || line.StartsWith("#")) continue;
+                        int eq = line.IndexOf('=');
+                        if (eq > 0) env[line.Substring(0, eq).Trim()] = line.Substring(eq + 1).Trim();
+                    }
+                }
+                catch { }
             }
 
             string log = Path.Combine(_root, @"logs\play.log");
