@@ -52,10 +52,24 @@ namespace Amertune
         [STAThread]
         static void Main()
         {
+            AppDomain.CurrentDomain.UnhandledException += (s, e) => Crash(e.ExceptionObject as Exception);
+            Application.ThreadException += (s, e) => Crash(e.Exception);
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
             try { SetProcessDPIAware(); } catch { }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new LauncherForm());
+            try { Application.Run(new LauncherForm()); }
+            catch (Exception ex) { Crash(ex); }
+        }
+
+        /// Toute erreur imprévue est écrite dans amertune-launcher-erreur.txt et affichée, au lieu d'une fermeture muette.
+        private static void Crash(Exception ex)
+        {
+            string text = (ex == null ? "?" : ex.ToString());
+            string file = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "amertune-launcher-erreur.txt");
+            try { File.WriteAllText(file, DateTime.Now.ToString("s") + Environment.NewLine + text, Encoding.UTF8); } catch { }
+            try { MessageBox.Show(text, "Amertune - erreur", MessageBoxButtons.OK, MessageBoxIcon.Error); } catch { }
+            Environment.Exit(1);
         }
     }
 
