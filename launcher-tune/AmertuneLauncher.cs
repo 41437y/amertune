@@ -3,7 +3,7 @@
 // WinForms .NET Framework 4.8, un seul fichier, compilé par le csc.exe livré
 // avec Windows (voir build-launcher.ps1).
 //
-//  - choix du dossier du jeu (game-dir.txt, partagé avec AmerLauncher) ;
+//  - choix du dossier du jeu (game-dir.txt) ;
 //  - choix de l'exe selon la famille de processeur (bin\larp-<famille>.exe) ;
 //  - réglages rapides : console Series S/X, upscaler, qualité, netteté,
 //    génération d'images ;
@@ -372,7 +372,7 @@ namespace Amertune
         /// Le dossier d'AMER : celui du lanceur, ou son parent s'il est rangé dans un sous-dossier.
         private static string FindRoot()
         {
-            string dir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
+            string dir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd(new[] { '\\' });
             if (Directory.Exists(Path.Combine(dir, "bin"))) return dir;
             DirectoryInfo parent = Directory.GetParent(dir);
             if (parent != null && Directory.Exists(Path.Combine(parent.FullName, "bin"))) return parent.FullName;
@@ -633,7 +633,7 @@ namespace Amertune
             {
                 foreach (string line in File.ReadAllLines(f, Encoding.UTF8))
                 {
-                    string t = line.Trim().Trim('"').TrimEnd('\\');
+                    string t = line.Trim().Trim(new[] { '"' }).TrimEnd(new[] { '\\' });
                     if (t.Length > 0) return t;
                 }
             }
@@ -649,7 +649,7 @@ namespace Amertune
                 d.ShowNewFolderButton = false;
                 if (Directory.Exists(_txtGame.Text)) d.SelectedPath = _txtGame.Text;
                 if (d.ShowDialog(this) != DialogResult.OK) return;
-                string dir = d.SelectedPath.TrimEnd('\\');
+                string dir = d.SelectedPath.TrimEnd(new[] { '\\' });
                 // Accepte aussi le dossier parent qui contient "Game".
                 if (!File.Exists(Path.Combine(dir, "game_scarlett_master.exe")))
                 {
@@ -1003,7 +1003,7 @@ namespace Amertune
                 using (FileStream fs = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
                 using (StreamReader r = new StreamReader(fs))
                 {
-                    string[] lines = r.ReadToEnd().Split('\n');
+                    string[] lines = r.ReadToEnd().Split(new[] { '\n' });
                     return string.Join("\n", lines.Skip(Math.Max(0, lines.Length - 12)).ToArray()).Trim();
                 }
             }
