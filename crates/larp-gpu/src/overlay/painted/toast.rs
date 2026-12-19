@@ -1,5 +1,5 @@
 //! Achievement notices (`larp_hle::achievements`), painted as the F12 counter is and shown at
-//! the middle of the output's top for [`HOLD`] each, one after the other: a dot of the tier's
+//! the middle of the output's bottom for [`HOLD`] each, one after the other: a dot of the tier's
 //! colour, the heading ("Achievement Unlocked · 40G") and the achievement's name under it.
 //! Ported for amertune from larp-more-better v0.7.0's offline achievements (GPL-3.0-or-later),
 //! drawn with this overlay's own canvas instead of its in-game UI crate.
@@ -64,9 +64,9 @@ fn show_loop() {
         let mut canvas = paint(&n, height);
         super::shade(&mut canvas.px, canvas.w, |_| 0.9 * super::super::panels::opacity());
         let strip = std::sync::Arc::new((canvas.w, canvas.h, super::straight(&canvas.px)));
-        super::super::show_painted_at_top(super::shows(strip));
+        super::super::show_painted_at_bottom(super::shows(strip));
         std::thread::sleep(HOLD);
-        super::super::hide_top();
+        super::super::hide_bottom();
     }
 }
 

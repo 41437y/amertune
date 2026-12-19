@@ -150,9 +150,10 @@ enum Place {
     Middle = 0,
     Corner = 1,
     Top = 2,
+    Bottom = 3,
 }
 
-const PLACES: [Place; 3] = [Place::Middle, Place::Corner, Place::Top];
+const PLACES: [Place; 4] = [Place::Middle, Place::Corner, Place::Top, Place::Bottom];
 
 /// A place's panel: whether it shows, and the panel with its number (one
 /// more at each show, over all places).
@@ -173,7 +174,7 @@ enum Content {
     Painted(Painter),
 }
 
-static SLOTS: [Slot; 3] = [const { Slot { shown: AtomicBool::new(false), panel: Mutex::new(None) } }; 3];
+static SLOTS: [Slot; 4] = [const { Slot { shown: AtomicBool::new(false), panel: Mutex::new(None) } }; 4];
 /// Whether any panel shows: the one thing the present reads while none does.
 static SHOWN: AtomicBool = AtomicBool::new(false);
 /// Held while a place's flag and [`SHOWN`] change together, so that one
@@ -249,7 +250,17 @@ pub(crate) fn show_painted_at_top(painter: Painter) {
     put_content(Place::Top, Content::Painted(painter));
 }
 
-/// Shows an achievement's notice at the top for a few seconds (after those already waiting):
+/// Shows at the middle of the bottom, from the next present on, the picture `painter` paints.
+pub(crate) fn show_painted_at_bottom(painter: Painter) {
+    put_content(Place::Bottom, Content::Painted(painter));
+}
+
+/// Shows no panel at the bottom from the next present on.
+pub(crate) fn hide_bottom() {
+    take_away(Place::Bottom);
+}
+
+/// Shows an achievement's notice at the bottom for a few seconds (after those already waiting):
 /// `heading` ("Achievement Unlocked · 40G") over `title`, with a dot in the tier's `colour`.
 pub fn achievement_toast(heading: &str, title: &str, colour: [u8; 3]) {
     painted::toast::push(heading, title, colour);
@@ -1017,7 +1028,7 @@ mod copy {
                     (s > 0).then_some(())?;
                     (raster(panel, Look::menu(s)), 0)
                 }
-                Place::Corner | Place::Top => {
+                Place::Corner | Place::Top | Place::Bottom => {
                     let look = Look::corner(corner_scale(height));
                     let (w, h) = size(panel, &look);
                     (look.px(w + 2 * CORNER_INSET) <= width && look.px(h + 2 * CORNER_INSET) <= height).then_some(())?;
@@ -1082,6 +1093,7 @@ mod copy {
             Place::Middle => ((width - f.Width) / 2, (height - f.Height) / 2),
             Place::Corner => super::panels::place((f.Width, f.Height), (width, height), inset),
             Place::Top => ((width - f.Width) / 2, inset),
+            Place::Bottom => ((width - f.Width) / 2, height - f.Height - inset),
         };
         let from = D3D12_TEXTURE_COPY_LOCATION {
             // SAFETY: a borrowed pointer the location never releases.
@@ -1121,6 +1133,7 @@ mod copy {
         let at = match place {
             Place::Corner => super::panels::place((f.Width, f.Height), (width, height), (14 * height).div_ceil(941)),
             Place::Top => ((width - f.Width) / 2, (14 * height).div_ceil(941)),
+            Place::Bottom => ((width - f.Width) / 2, height - f.Height - (14 * height).div_ceil(941)),
             Place::Middle => ((width - f.Width) / 2, (height - f.Height) / 2),
         };
         super::blend::draw(host, list, back, format, (width, height), buffer, f.RowPitch, at, (f.Width, f.Height))
