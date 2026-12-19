@@ -1473,6 +1473,10 @@ switch ($Mode) {
                     Download(i.Source, tmp, i.Sha256, (p, txt) => report(Pct(cur, p, steps), i.FileName + " " + txt));
                     Replace(tmp, dst);
                 }
+                catch (Exception) when (IsLicense(i))
+                {
+                    // Un texte de licence introuvable ou modifié en ligne n'empêche pas de jouer.
+                }
                 finally { SafeDelete(tmp); }
                 step++;
             }
@@ -1481,7 +1485,12 @@ switch ($Mode) {
             report(100, L.T("Fichiers vérifiés.", "Files verified."));
         }
 
-        private static int Pct(int step, int p, int steps) { return (int)Math.Round((step + p / 100.0) / steps * 100.0); }
+        private static bool IsLicense(Item i)
+        {
+            return i.FileName.StartsWith("LICENSE", StringComparison.OrdinalIgnoreCase);
+        }
+
+                private static int Pct(int step, int p, int steps) { return (int)Math.Round((step + p / 100.0) / steps * 100.0); }
 
         private static string Target(string root, Item i)
         {
@@ -1494,6 +1503,7 @@ switch ($Mode) {
         {
             string p = Path.Combine(root, Path.Combine(i.SubDir, i.FileName));
             if (!File.Exists(p)) return false;
+            if (IsLicense(i)) return true;
             try { return string.Equals(Sha256(p), i.Sha256, StringComparison.OrdinalIgnoreCase); } catch { return false; }
         }
 
@@ -1507,19 +1517,31 @@ switch ($Mode) {
                 {
                     foreach (Item i in items)
                     {
-                        ZipArchiveEntry entry = zip.Entries.FirstOrDefault(e =>
+                        // Le fichier au chemin exact, sinon le moins profond : une archive peut contenir
+                        // plusieurs license.txt dans des sous-dossiers.
+                        ZipArchiveEntry entry = zip.Entries
+                            .Where(e =>
+                            {
+                                string n = e.FullName.Replace('\\', '/');
+                                return string.Equals(n, i.Source, StringComparison.OrdinalIgnoreCase) || n.EndsWith("/" + i.Source, StringComparison.OrdinalIgnoreCase);
+                            })
+                            .OrderBy(e => e.FullName.Replace('\\', '/').Count(c => c == '/'))
+                            .FirstOrDefault();
+                        if (entry == null)
                         {
-                            string n = e.FullName.Replace('\\', '/');
-                            return string.Equals(n, i.Source, StringComparison.OrdinalIgnoreCase) || n.EndsWith("/" + i.Source, StringComparison.OrdinalIgnoreCase);
-                        });
-                        if (entry == null) throw new InvalidDataException(L.T("Fichier absent de l'archive : ", "Missing archive entry: ") + i.Source);
+                            if (IsLicense(i)) continue;
+                            throw new InvalidDataException(L.T("Fichier absent de l'archive : ", "Missing archive entry: ") + i.Source);
+                        }
                         string dst = Target(root, i);
                         string tmp = dst + ".extract.tmp";
                         try
                         {
                             entry.ExtractToFile(tmp, true);
                             if (!string.Equals(Sha256(tmp), i.Sha256, StringComparison.OrdinalIgnoreCase))
-                                throw new InvalidDataException("SHA-256 : " + i.FileName);
+                            {
+                                // Un texte de licence qui diffère n'empêche pas de jouer : on le garde quand même.
+                                if (!IsLicense(i)) throw new InvalidDataException("SHA-256 : " + i.FileName);
+                            }
                             Replace(tmp, dst);
                         }
                         finally { SafeDelete(tmp); }
