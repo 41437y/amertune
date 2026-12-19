@@ -5,8 +5,8 @@
 
 .DESCRIPTION
     Ne prend que ce qui peut etre redistribue, rien de personnel :
-      - racine : AmertuneLauncher.exe, AmerLauncher.exe (compilation des shaders),
-                 controls.example.ini, et README.md / CREDITS.md / LICENSE du depot ;
+      - racine : AmertuneLauncher.exe, controls.example.ini, et README.md /
+                 CREDITS.md / LICENSE du depot ;
       - bin    : les 5 larp-<famille>.exe, larp.exe (copie de la version x86-64-v3),
                  SDL3.dll, les DLL Visual C++, D3D12\, shader-replace\.
     Jamais : DLSS, Streamline, FSR, MFG Unlocker (telecharges par le lanceur),
@@ -38,7 +38,7 @@ $bin = Join-Path $AmerDir "bin"
 $families = @("x86-64-v2", "x86-64-v3", "x86-64-v4", "znver4", "alderlake")
 $missing = @()
 foreach ($f in $families) { if (-not (Test-Path -LiteralPath (Join-Path $bin "larp-$f.exe"))) { $missing += "bin\larp-$f.exe" } }
-foreach ($f in @("AmertuneLauncher.exe", "AmerLauncher.exe")) { if (-not (Test-Path -LiteralPath (Join-Path $AmerDir $f))) { $missing += $f } }
+foreach ($f in @("AmertuneLauncher.exe")) { if (-not (Test-Path -LiteralPath (Join-Path $AmerDir $f))) { $missing += $f } }
 if ($missing.Count -gt 0) { throw ("Fichiers manquants dans $AmerDir : " + ($missing -join ", ")) }
 
 New-Item -ItemType Directory -Force -Path (Join-Path $stage "bin") | Out-Null
@@ -52,7 +52,6 @@ function Copy-One([string]$from, [string]$to) {
 
 # Racine
 Copy-One (Join-Path $AmerDir "AmertuneLauncher.exe") (Join-Path $stage "AmertuneLauncher.exe")
-Copy-One (Join-Path $AmerDir "AmerLauncher.exe") (Join-Path $stage "AmerLauncher.exe")
 Copy-One (Join-Path $AmerDir "controls.example.ini") (Join-Path $stage "controls.example.ini")
 Copy-One (Join-Path $repo "README.md") (Join-Path $stage "README.md")
 Copy-One (Join-Path $repo "CREDITS.md") (Join-Path $stage "CREDITS.md")

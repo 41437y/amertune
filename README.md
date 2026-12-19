@@ -32,13 +32,13 @@ La même qu'AMER : Windows 10 ou 11 64 bits, une carte RTX 20 ou plus récente o
 3. Clique sur **Parcourir…** et choisis le dossier du jeu, celui qui contient `game_scarlett_master.exe`.
 4. Règle les options, puis clique sur **JOUER**. Les fichiers DLSS, FSR, Streamline et MFG Unlocker se téléchargent d'eux-mêmes au premier lancement : ils ne sont jamais fournis dans l'archive.
 
-La première partie compile les shaders : elle saccade au début. Pour les compiler d'un coup avant de jouer, utilise une fois **Compile Shaders** dans `AmerLauncher.exe`, fourni dans l'archive.
+La première partie compile les shaders : elle saccade au début, puis tout reste en cache.
 
 ## Amertune Launcher
 
 | Réglage | Rôle |
 |---|---|
-| Dossier du jeu | Enregistré dans `game-dir.txt` (partagé avec AmerLauncher). |
+| Dossier du jeu | Enregistré dans `game-dir.txt`. |
 | Processeur | Automatique, ou une famille au choix. Si l'exe de la famille manque, `bin\larp.exe` est utilisé. |
 | Version | Series S ou Series X. |
 | Mise à l'échelle | DLSS (cartes NVIDIA), FSR ou aucune, avec la qualité (de 0.333 à natif) et la netteté. |
@@ -125,13 +125,13 @@ Same as AMER: Windows 10 or 11 64-bit, an RTX 20-series or newer or an RX 6000 o
 3. Click **Browse…** and pick the game folder, the one holding `game_scarlett_master.exe`.
 4. Set the options, then click **PLAY**. DLSS, FSR, Streamline and MFG Unlocker files download on the first launch: they are never shipped in the archive.
 
-The first session compiles shaders, so it stutters at first. To compile them all before playing, use **Compile Shaders** once in `AmerLauncher.exe`, included in the archive.
+The first session compiles shaders, so it stutters at first; after that they stay cached.
 
 ## Amertune Launcher
 
 | Setting | What it does |
 |---|---|
-| Game folder | Saved in `game-dir.txt` (shared with AmerLauncher). |
+| Game folder | Saved in `game-dir.txt`. |
 | Processor | Automatic, or a family of your choice. If that family's executable is missing, `bin\larp.exe` is used. |
 | Version | Series S or Series X. |
 | Upscaler | DLSS (NVIDIA cards), FSR or none, with quality (0.333 to native) and sharpening. |
