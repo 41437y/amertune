@@ -11,7 +11,7 @@ $ErrorActionPreference = "Stop"
 $dir = $PSScriptRoot
 if ([string]::IsNullOrWhiteSpace($OutputPath)) { $OutputPath = Join-Path (Split-Path -Parent $dir) "AmertuneLauncher.exe" }
 $src = Join-Path $dir "AmertuneLauncher.cs"
-$ico = Join-Path (Split-Path -Parent $dir) "launcher\amer.ico"
+$ico = Join-Path $dir "amertune.ico"
 $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 if (-not (Test-Path -LiteralPath $csc)) { throw "csc.exe (.NET Framework 4.8) introuvable : $csc" }
 
