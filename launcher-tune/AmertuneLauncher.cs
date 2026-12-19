@@ -1,0 +1,1100 @@
+// ============================================================================
+// AmertuneLauncher.cs - lanceur léger d'amertune (fork d'AMER), par 41437.
+// WinForms .NET Framework 4.8, un seul fichier, compilé par le csc.exe livré
+// avec Windows (voir build-launcher.ps1).
+//
+//  - choix du dossier du jeu (game-dir.txt, partagé avec AmerLauncher) ;
+//  - choix de l'exe selon la famille de processeur (bin\larp-<famille>.exe) ;
+//  - réglages rapides : console Series S/X, upscaler, qualité, netteté,
+//    génération d'images ;
+//  - verrous mémoire vidéo 6 Go / 8 Go (mêmes réglages qu'AMER) ;
+//  - téléchargement vérifié (SHA-256) des DLL DLSS / Streamline / FSR /
+//    MFG Unlocker, jamais redistribuées (code repris d'AMER, GPL v3) ;
+//  - se ferme dès que la fenêtre du jeu apparaît.
+//
+// Licence : GNU GPL v3 ou ultérieure, comme AMER.
+// ============================================================================
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Net;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+[assembly: AssemblyTitle("Amertune Launcher")]
+[assembly: AssemblyProduct("amertune")]
+[assembly: AssemblyCompany("41437")]
+[assembly: AssemblyCopyright("GPL-3.0-or-later - 41437, d'après AMER (Moriz Brasco) et larp")]
+[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyFileVersion("1.0.0.0")]
+
+namespace Amertune
+{
+    static class Program
+    {
+        [DllImport("user32.dll")]
+        private static extern bool SetProcessDPIAware();
+
+        [STAThread]
+        static void Main()
+        {
+            try { SetProcessDPIAware(); } catch { }
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.Run(new LauncherForm());
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Textes : français si Windows est en français, anglais sinon.
+    // ------------------------------------------------------------------------
+    static class L
+    {
+        public static readonly bool Fr = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "fr";
+        public static string T(string fr, string en) { return Fr ? fr : en; }
+    }
+
+    // ------------------------------------------------------------------------
+    // Processeur : familles et détection
+    // ------------------------------------------------------------------------
+    sealed class CpuFamily
+    {
+        public string Id, Label;
+        public CpuFamily(string id, string label) { Id = id; Label = label; }
+        public override string ToString() { return Label; }
+    }
+
+    static class Cpu
+    {
+        [DllImport("kernel32.dll")]
+        private static extern bool IsProcessorFeaturePresent(uint feature);
+
+        private const uint PF_AVX2 = 40;
+        private const uint PF_AVX512F = 41;
+
+        public static readonly CpuFamily[] Families =
+        {
+            new CpuFamily("x86-64-v2", L.T("Générique (x86-64-v2, tout processeur)", "Generic (x86-64-v2, any CPU)")),
+            new CpuFamily("x86-64-v3", L.T("AVX2 (x86-64-v3 : Intel 4e gén.+, AMD Zen 1 à 3)", "AVX2 (x86-64-v3: Intel 4th gen+, AMD Zen 1-3)")),
+            new CpuFamily("x86-64-v4", L.T("AVX-512 (x86-64-v4)", "AVX-512 (x86-64-v4)")),
+            new CpuFamily("znver4", L.T("AMD Zen 4 / Zen 5 (Ryzen 7000+)", "AMD Zen 4 / Zen 5 (Ryzen 7000+)")),
+            new CpuFamily("alderlake", L.T("Intel Alder / Raptor Lake (12e à 14e gén.)", "Intel Alder / Raptor Lake (12th-14th gen)")),
+        };
+
+        public static string Name = "?";
+        public static string Vendor = "";
+        public static int FamilyNum = -1, Model = -1;
+        public static bool Avx2, Avx512;
+
+        // Alder Lake, Alder Lake-N, Raptor Lake (modèles de la famille 6).
+        private static readonly int[] AlderModels = { 0x97, 0x9A, 0xBE, 0xB7, 0xBA, 0xBF };
+
+        public static bool IsAmd { get { return Vendor.IndexOf("AMD", StringComparison.OrdinalIgnoreCase) >= 0; } }
+        public static bool IsIntel { get { return Vendor.IndexOf("Intel", StringComparison.OrdinalIgnoreCase) >= 0; } }
+
+        public static void Detect()
+        {
+            try
+            {
+                using (RegistryKey k = Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\CentralProcessor\0"))
+                {
+                    if (k != null)
+                    {
+                        Name = ((k.GetValue("ProcessorNameString") as string) ?? "?").Trim();
+                        Vendor = ((k.GetValue("VendorIdentifier") as string) ?? "").Trim();
+                        string id = (k.GetValue("Identifier") as string) ?? "";
+                        Match m = Regex.Match(id, @"Family\s+(\d+)\s+Model\s+(\d+)", RegexOptions.IgnoreCase);
+                        if (m.Success)
+                        {
+                            FamilyNum = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+                            Model = int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture);
+                        }
+                    }
+                }
+            }
+            catch { }
+            try { Avx2 = IsProcessorFeaturePresent(PF_AVX2); } catch { }
+            try { Avx512 = IsProcessorFeaturePresent(PF_AVX512F); } catch { }
+        }
+
+        public static string Recommended()
+        {
+            if (Supports("alderlake")) return "alderlake";
+            if (Supports("znver4")) return "znver4";
+            if (Avx512) return "x86-64-v4";
+            if (Avx2) return "x86-64-v3";
+            return "x86-64-v2";
+        }
+
+        public static bool Supports(string fam)
+        {
+            switch (fam)
+            {
+                case "alderlake": return IsIntel && FamilyNum == 6 && Array.IndexOf(AlderModels, Model) >= 0 && Avx2;
+                case "znver4": return IsAmd && FamilyNum >= 25 && Avx512;
+                case "x86-64-v4": return Avx512;
+                case "x86-64-v3": return Avx2;
+                default: return true;
+            }
+        }
+
+        public static CpuFamily Find(string id)
+        {
+            foreach (CpuFamily f in Families) if (f.Id == id) return f;
+            return null;
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Carte graphique (DXGI), repris d'AMER
+    // ------------------------------------------------------------------------
+    static class Gpu
+    {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct DXGI_ADAPTER_DESC1
+        {
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Description;
+            public uint VendorId, DeviceId, SubSysId, Revision;
+            public UIntPtr DedicatedVideoMemory, DedicatedSystemMemory, SharedSystemMemory;
+            public ulong AdapterLuid;
+            public uint Flags;
+        }
+
+        [DllImport("dxgi.dll")]
+        private static extern int CreateDXGIFactory1(ref Guid riid, out IntPtr ppFactory);
+
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        private delegate int EnumAdapters1Delegate(IntPtr factory, uint index, out IntPtr adapter);
+
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        private delegate int GetDesc1Delegate(IntPtr adapter, out DXGI_ADAPTER_DESC1 desc);
+
+        public static string Name = "?";
+        public static uint VendorId;
+        public static ulong VramBytes;
+
+        public static bool IsNvidia { get { return VendorId == 0x10DE; } }
+        public static double VramGb { get { return VramBytes / (1024.0 * 1024.0 * 1024.0); } }
+        public static bool IsAdaOrNewer
+        {
+            get { return IsNvidia && Regex.IsMatch(Name, @"\bRTX\s*(?:40|50|60)\d{2}\b|\bAda\b|\bBlackwell\b", RegexOptions.IgnoreCase); }
+        }
+
+        /// "6", "8" ou "off", comme le mode Auto d'AMER.
+        public static string RecommendedVramLock()
+        {
+            if (VramBytes == 0) return "off";
+            if (VramBytes <= 6800UL << 20) return "6";
+            if (VramBytes <= 9200UL << 20) return "8";
+            return "off";
+        }
+
+        public static void Detect()
+        {
+            Guid iid = new Guid("770aae78-f26f-4dba-a829-253c83d1b387");
+            IntPtr factory = IntPtr.Zero;
+            try
+            {
+                if (CreateDXGIFactory1(ref iid, out factory) != 0 || factory == IntPtr.Zero) return;
+                IntPtr vtbl = Marshal.ReadIntPtr(factory);
+                var enumAdapters = (EnumAdapters1Delegate)Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(vtbl, 12 * IntPtr.Size), typeof(EnumAdapters1Delegate));
+                for (uint i = 0; i < 16; i++)
+                {
+                    IntPtr adapter;
+                    if (enumAdapters(factory, i, out adapter) != 0 || adapter == IntPtr.Zero) break;
+                    try
+                    {
+                        IntPtr aVtbl = Marshal.ReadIntPtr(adapter);
+                        var getDesc = (GetDesc1Delegate)Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(aVtbl, 10 * IntPtr.Size), typeof(GetDesc1Delegate));
+                        DXGI_ADAPTER_DESC1 d;
+                        if (getDesc(adapter, out d) == 0 && (d.Flags & 2) == 0)
+                        {
+                            ulong vram = d.DedicatedVideoMemory.ToUInt64();
+                            if (vram > VramBytes)
+                            {
+                                Name = (d.Description ?? "GPU").Trim();
+                                VendorId = d.VendorId;
+                                VramBytes = vram;
+                            }
+                        }
+                    }
+                    finally { Marshal.Release(adapter); }
+                }
+            }
+            catch { }
+            finally { if (factory != IntPtr.Zero) Marshal.Release(factory); }
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Réglages du lanceur (amertune-launcher.ini à côté du lanceur)
+    // ------------------------------------------------------------------------
+    sealed class Config
+    {
+        public string Cpu = "auto";          // auto ou un identifiant de famille
+        public string Console = "series-s";  // series-s / series-x
+        public string Upscaler = "";         // dlss / fsr / off ("" = selon la carte)
+        public string Scale = "0.667";
+        public int Sharpening = 0;           // 0 à 10 (dixièmes)
+        public string FrameGen = "off";      // off / 2x / 3x / 4x
+        public string VramLock = "";         // 6 / 8 / off ("" = selon la carte)
+
+        public static Config Load(string path)
+        {
+            Config c = new Config();
+            if (!File.Exists(path)) return c;
+            try
+            {
+                foreach (string raw in File.ReadAllLines(path, Encoding.UTF8))
+                {
+                    int eq = raw.IndexOf('=');
+                    if (eq <= 0) continue;
+                    string k = raw.Substring(0, eq).Trim().ToLowerInvariant();
+                    string v = raw.Substring(eq + 1).Trim();
+                    switch (k)
+                    {
+                        case "cpu": c.Cpu = v; break;
+                        case "console": c.Console = v; break;
+                        case "upscaler": c.Upscaler = v; break;
+                        case "scale": c.Scale = v; break;
+                        case "sharpening": int.TryParse(v, out c.Sharpening); break;
+                        case "frame_generation": c.FrameGen = v; break;
+                        case "vram_lock": c.VramLock = v; break;
+                    }
+                }
+            }
+            catch { }
+            return c;
+        }
+
+        public void Save(string path)
+        {
+            try
+            {
+                StringBuilder sb = new StringBuilder();
+                sb.AppendLine("; Amertune Launcher");
+                sb.AppendLine("cpu = " + Cpu);
+                sb.AppendLine("console = " + Console);
+                sb.AppendLine("upscaler = " + Upscaler);
+                sb.AppendLine("scale = " + Scale);
+                sb.AppendLine("sharpening = " + Sharpening.ToString(CultureInfo.InvariantCulture));
+                sb.AppendLine("frame_generation = " + FrameGen);
+                sb.AppendLine("vram_lock = " + VramLock);
+                File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
+            }
+            catch { }
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Fenêtre principale
+    // ------------------------------------------------------------------------
+    sealed class LauncherForm : Form
+    {
+        private readonly string _root;
+        private readonly string _cfgPath;
+        private readonly Config _cfg;
+        private bool _loading = true;
+
+        private TextBox _txtGame;
+        private Label _lblGameState, _lblCpu, _lblExe, _lblGpu, _lblSharp, _lblStatus;
+        private ComboBox _cbCpu, _cbUpscaler, _cbScale, _cbFrameGen;
+        private RadioButton _rbSeriesS, _rbSeriesX;
+        private TrackBar _tbSharp;
+        private CheckBox _chk6, _chk8;
+        private Button _btnPlay;
+        private ProgressBar _progress;
+
+        private static readonly string[] Scales = { "1.00", "0.77", "0.667", "0.58", "0.50", "0.333" };
+
+        public LauncherForm()
+        {
+            _root = FindRoot();
+            _cfgPath = Path.Combine(_root, "amertune-launcher.ini");
+            Cpu.Detect();
+            Gpu.Detect();
+            _cfg = Config.Load(_cfgPath);
+            if (_cfg.VramLock == "") _cfg.VramLock = Gpu.RecommendedVramLock();
+            if (_cfg.Upscaler == "") _cfg.Upscaler = Gpu.IsNvidia ? "dlss" : "fsr";
+            if (!Gpu.IsNvidia && _cfg.Upscaler == "dlss") _cfg.Upscaler = "fsr";
+
+            BuildUi();
+            LoadIntoUi();
+            _loading = false;
+            RefreshState();
+        }
+
+        /// Le dossier d'AMER : celui du lanceur, ou son parent s'il est rangé dans un sous-dossier.
+        private static string FindRoot()
+        {
+            string dir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
+            if (Directory.Exists(Path.Combine(dir, "bin"))) return dir;
+            DirectoryInfo parent = Directory.GetParent(dir);
+            if (parent != null && Directory.Exists(Path.Combine(parent.FullName, "bin"))) return parent.FullName;
+            return dir;
+        }
+
+        // ---------------- Interface ----------------
+
+        private void BuildUi()
+        {
+            Text = "Amertune";
+            FormBorderStyle = FormBorderStyle.FixedSingle;
+            MaximizeBox = false;
+            StartPosition = FormStartPosition.CenterScreen;
+            AutoScaleMode = AutoScaleMode.Dpi;
+            Font = new Font("Segoe UI", 9f);
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+
+            TableLayoutPanel main = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(12), AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink
+            };
+            Controls.Add(main);
+
+            // En-tête
+            Label title = new Label { Text = "Amertune", Font = new Font("Segoe UI", 16f, FontStyle.Bold), AutoSize = true };
+            Label by = new Label { Text = L.T("fork d'AMER, par 41437", "AMER fork, by 41437"), ForeColor = SystemColors.GrayText, AutoSize = true, Margin = new Padding(3, 0, 3, 8) };
+            main.Controls.Add(title);
+            main.Controls.Add(by);
+
+            // Jeu
+            GroupBox gGame = Group(L.T("Jeu", "Game"));
+            TableLayoutPanel tGame = Grid(2);
+            _txtGame = new TextBox { ReadOnly = true, Width = 360, Anchor = AnchorStyles.Left | AnchorStyles.Right };
+            Button btnBrowse = new Button { Text = L.T("Parcourir…", "Browse…"), AutoSize = true };
+            btnBrowse.Click += (s, e) => BrowseGame();
+            _lblGameState = new Label { AutoSize = true };
+            tGame.Controls.Add(_txtGame, 0, 0);
+            tGame.Controls.Add(btnBrowse, 1, 0);
+            tGame.Controls.Add(_lblGameState, 0, 1);
+            tGame.SetColumnSpan(_lblGameState, 2);
+            gGame.Controls.Add(tGame);
+            main.Controls.Add(gGame);
+
+            // Processeur
+            GroupBox gCpu = Group(L.T("Processeur", "Processor"));
+            TableLayoutPanel tCpu = Grid(2);
+            _lblCpu = new Label { AutoSize = true };
+            _cbCpu = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 360 };
+            _cbCpu.Items.Add(L.T("Automatique", "Automatic"));
+            foreach (CpuFamily f in Cpu.Families) _cbCpu.Items.Add(f);
+            _cbCpu.SelectedIndexChanged += (s, e) => Changed();
+            _lblExe = new Label { AutoSize = true };
+            tCpu.Controls.Add(_lblCpu, 0, 0); tCpu.SetColumnSpan(_lblCpu, 2);
+            tCpu.Controls.Add(_cbCpu, 0, 1); tCpu.SetColumnSpan(_cbCpu, 2);
+            tCpu.Controls.Add(_lblExe, 0, 2); tCpu.SetColumnSpan(_lblExe, 2);
+            gCpu.Controls.Add(tCpu);
+            main.Controls.Add(gCpu);
+
+            // Image
+            GroupBox gPic = Group(L.T("Réglages rapides", "Quick settings"));
+            TableLayoutPanel tPic = Grid(2);
+            FlowLayoutPanel consoleRow = new FlowLayoutPanel { AutoSize = true, Margin = Padding.Empty };
+            _rbSeriesS = new RadioButton { Text = "Series S", AutoSize = true };
+            _rbSeriesX = new RadioButton { Text = "Series X", AutoSize = true };
+            _rbSeriesS.CheckedChanged += (s, e) => Changed();
+            consoleRow.Controls.Add(_rbSeriesS);
+            consoleRow.Controls.Add(_rbSeriesX);
+            Row(tPic, L.T("Version", "Version"), consoleRow);
+
+            _cbUpscaler = Combo(new[] { "DLSS", "FSR", L.T("Aucun", "None") });
+            Row(tPic, L.T("Mise à l'échelle", "Upscaler"), _cbUpscaler);
+
+            _cbScale = Combo(new[]
+            {
+                L.T("Natif (1.00)", "Native (1.00)"),
+                L.T("Ultra qualité (0.77)", "Ultra quality (0.77)"),
+                L.T("Qualité (0.667)", "Quality (0.667)"),
+                L.T("Équilibré (0.58)", "Balanced (0.58)"),
+                L.T("Performance (0.50)", "Performance (0.50)"),
+                L.T("Ultra performance (0.333)", "Ultra performance (0.333)")
+            });
+            Row(tPic, L.T("Qualité", "Quality"), _cbScale);
+
+            FlowLayoutPanel sharpRow = new FlowLayoutPanel { AutoSize = true, Margin = Padding.Empty };
+            _tbSharp = new TrackBar { Minimum = 0, Maximum = 10, TickFrequency = 1, Width = 200, AutoSize = false, Height = 30 };
+            _lblSharp = new Label { AutoSize = true, Margin = new Padding(3, 6, 3, 0) };
+            _tbSharp.ValueChanged += (s, e) => { _lblSharp.Text = SharpText(); Changed(); };
+            sharpRow.Controls.Add(_tbSharp);
+            sharpRow.Controls.Add(_lblSharp);
+            Row(tPic, L.T("Netteté", "Sharpening"), sharpRow);
+
+            _cbFrameGen = Combo(new[] { L.T("Désactivée", "Off"), "x2", "x3", "x4" });
+            Row(tPic, L.T("Génération d'images", "Frame generation"), _cbFrameGen);
+            gPic.Controls.Add(tPic);
+            main.Controls.Add(gPic);
+
+            // Mémoire vidéo
+            GroupBox gVram = Group(L.T("Mémoire vidéo", "Video memory"));
+            TableLayoutPanel tVram = Grid(1);
+            _lblGpu = new Label { AutoSize = true };
+            _chk6 = new CheckBox { Text = L.T("Verrou 6 Go : Tier A, interface en demi-résolution", "6 GB lock: Tier A, half-resolution UI"), AutoSize = true };
+            _chk8 = new CheckBox { Text = L.T("Verrou 8 Go : budget de 6400 Mo, pas de textures gardées", "8 GB lock: 6400 MB budget, no kept textures"), AutoSize = true };
+            _chk6.CheckedChanged += (s, e) => { if (_chk6.Checked) _chk8.Checked = false; Changed(); };
+            _chk8.CheckedChanged += (s, e) => { if (_chk8.Checked) _chk6.Checked = false; Changed(); };
+            tVram.Controls.Add(_lblGpu);
+            tVram.Controls.Add(_chk6);
+            tVram.Controls.Add(_chk8);
+            gVram.Controls.Add(tVram);
+            main.Controls.Add(gVram);
+
+            // Bas
+            _progress = new ProgressBar { Width = 460, Height = 8, Visible = false, Anchor = AnchorStyles.Left | AnchorStyles.Right };
+            _lblStatus = new Label { AutoSize = true, MaximumSize = new Size(470, 0), Margin = new Padding(3, 6, 3, 6) };
+            _btnPlay = new Button
+            {
+                Text = L.T("JOUER", "PLAY"), Font = new Font("Segoe UI", 12f, FontStyle.Bold),
+                Height = 44, Anchor = AnchorStyles.Left | AnchorStyles.Right
+            };
+            _btnPlay.Click += (s, e) => Play();
+            main.Controls.Add(_progress);
+            main.Controls.Add(_lblStatus);
+            main.Controls.Add(_btnPlay);
+            AcceptButton = _btnPlay;
+
+            AutoSize = true;
+            AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        }
+
+        private static GroupBox Group(string text)
+        {
+            return new GroupBox { Text = text, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(8), Margin = new Padding(3, 3, 3, 8), Anchor = AnchorStyles.Left | AnchorStyles.Right, MinimumSize = new Size(480, 0) };
+        }
+
+        private static TableLayoutPanel Grid(int cols)
+        {
+            return new TableLayoutPanel { ColumnCount = cols, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Fill };
+        }
+
+        private ComboBox Combo(string[] items)
+        {
+            ComboBox cb = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 230 };
+            cb.Items.AddRange(items);
+            cb.SelectedIndexChanged += (s, e) => Changed();
+            return cb;
+        }
+
+        private static void Row(TableLayoutPanel t, string label, Control c)
+        {
+            int r = t.RowCount;
+            t.RowCount = r + 1;
+            t.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(3, 7, 12, 3) }, 0, r);
+            t.Controls.Add(c, 1, r);
+        }
+
+        private string SharpText()
+        {
+            return _tbSharp.Value == 0 ? L.T("désactivée", "off") : (_tbSharp.Value / 10.0).ToString("0.0", CultureInfo.InvariantCulture);
+        }
+
+        private void LoadIntoUi()
+        {
+            _txtGame.Text = LoadGameDir();
+
+            CpuFamily f = Cpu.Find(_cfg.Cpu);
+            _cbCpu.SelectedIndex = f == null ? 0 : Array.IndexOf(Cpu.Families, f) + 1;
+
+            _rbSeriesX.Checked = _cfg.Console == "series-x";
+            _rbSeriesS.Checked = !_rbSeriesX.Checked;
+
+            _cbUpscaler.SelectedIndex = _cfg.Upscaler == "dlss" ? 0 : (_cfg.Upscaler == "fsr" ? 1 : 2);
+            int si = Array.IndexOf(Scales, _cfg.Scale);
+            _cbScale.SelectedIndex = si < 0 ? 2 : si;
+            _tbSharp.Value = Math.Max(0, Math.Min(10, _cfg.Sharpening));
+            _lblSharp.Text = SharpText();
+            _cbFrameGen.SelectedIndex = _cfg.FrameGen == "2x" ? 1 : (_cfg.FrameGen == "3x" ? 2 : (_cfg.FrameGen == "4x" ? 3 : 0));
+
+            _chk6.Checked = _cfg.VramLock == "6";
+            _chk8.Checked = _cfg.VramLock == "8";
+
+            _lblCpu.Text = Cpu.Name;
+            _lblGpu.Text = string.Format(CultureInfo.InvariantCulture, "{0} ({1:0.#} {2})", Gpu.Name, Gpu.VramGb, L.T("Go", "GB"));
+        }
+
+        private void Changed()
+        {
+            if (_loading) return;
+            int ci = _cbCpu.SelectedIndex;
+            _cfg.Cpu = ci <= 0 ? "auto" : Cpu.Families[ci - 1].Id;
+            _cfg.Console = _rbSeriesX.Checked ? "series-x" : "series-s";
+            _cfg.Upscaler = _cbUpscaler.SelectedIndex == 0 ? "dlss" : (_cbUpscaler.SelectedIndex == 1 ? "fsr" : "off");
+            _cfg.Scale = Scales[Math.Max(0, _cbScale.SelectedIndex)];
+            _cfg.Sharpening = _tbSharp.Value;
+            _cfg.FrameGen = new[] { "off", "2x", "3x", "4x" }[Math.Max(0, _cbFrameGen.SelectedIndex)];
+            _cfg.VramLock = _chk6.Checked ? "6" : (_chk8.Checked ? "8" : "off");
+            _cfg.Save(_cfgPath);
+            RefreshState();
+        }
+
+        private string ChosenFamily()
+        {
+            return _cfg.Cpu == "auto" || Cpu.Find(_cfg.Cpu) == null ? Cpu.Recommended() : _cfg.Cpu;
+        }
+
+        /// L'exe de la famille, sinon bin\larp.exe.
+        private string ExeFor(string fam, out bool fallback)
+        {
+            string exe = Path.Combine(_root, @"bin\larp-" + fam + ".exe");
+            fallback = !File.Exists(exe);
+            return fallback ? Path.Combine(_root, @"bin\larp.exe") : exe;
+        }
+
+        private void RefreshState()
+        {
+            string game = _txtGame.Text;
+            bool ok = game.Length > 0 && File.Exists(Path.Combine(game, "game_scarlett_master.exe"));
+            _lblGameState.Text = game.Length == 0
+                ? L.T("Choisis le dossier qui contient game_scarlett_master.exe.", "Pick the folder that holds game_scarlett_master.exe.")
+                : (ok ? L.T("✔ Jeu trouvé.", "✔ Game found.") : L.T("✘ game_scarlett_master.exe introuvable dans ce dossier.", "✘ game_scarlett_master.exe is not in this folder."));
+            _lblGameState.ForeColor = ok ? Color.SeaGreen : Color.Firebrick;
+
+            string fam = ChosenFamily();
+            CpuFamily f = Cpu.Find(fam);
+            bool fallback;
+            string exe = ExeFor(fam, out fallback);
+            string head = _cfg.Cpu == "auto" ? L.T("Détecté : ", "Detected: ") + f.Label + "\n" : "";
+            if (!File.Exists(exe))
+                _lblExe.Text = head + L.T("✘ Aucun exe trouvé dans bin.", "✘ No executable found in bin.");
+            else if (fallback)
+                _lblExe.Text = head + string.Format(L.T("larp-{0}.exe absent : bin\\larp.exe sera utilisé.", "larp-{0}.exe missing: bin\\larp.exe will be used."), fam);
+            else
+                _lblExe.Text = head + "bin\\" + Path.GetFileName(exe);
+            if (!Cpu.Supports(fam))
+                _lblExe.Text += L.T("\n⚠ Ce processeur ne semble pas compatible avec cette famille.", "\n⚠ This processor does not look compatible with this family.");
+            _lblExe.ForeColor = !File.Exists(exe) || !Cpu.Supports(fam) ? Color.Firebrick : SystemColors.ControlText;
+
+            _cbScale.Enabled = _cfg.Upscaler != "off";
+            _tbSharp.Enabled = _cfg.Upscaler != "off";
+            _btnPlay.Enabled = ok && File.Exists(exe);
+        }
+
+        // ---------------- Dossier du jeu ----------------
+
+        private string LoadGameDir()
+        {
+            string f = Path.Combine(_root, "game-dir.txt");
+            if (!File.Exists(f)) return "";
+            try
+            {
+                foreach (string line in File.ReadAllLines(f, Encoding.UTF8))
+                {
+                    string t = line.Trim().Trim('"').TrimEnd('\\');
+                    if (t.Length > 0) return t;
+                }
+            }
+            catch { }
+            return "";
+        }
+
+        private void BrowseGame()
+        {
+            using (FolderBrowserDialog d = new FolderBrowserDialog())
+            {
+                d.Description = L.T("Dossier du jeu (celui qui contient game_scarlett_master.exe)", "Game folder (the one holding game_scarlett_master.exe)");
+                d.ShowNewFolderButton = false;
+                if (Directory.Exists(_txtGame.Text)) d.SelectedPath = _txtGame.Text;
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                string dir = d.SelectedPath.TrimEnd('\\');
+                // Accepte aussi le dossier parent qui contient "Game".
+                if (!File.Exists(Path.Combine(dir, "game_scarlett_master.exe")))
+                {
+                    string sub = Path.Combine(dir, "Game");
+                    if (File.Exists(Path.Combine(sub, "game_scarlett_master.exe"))) dir = sub;
+                }
+                _txtGame.Text = dir;
+                try { File.WriteAllText(Path.Combine(_root, "game-dir.txt"), dir + Environment.NewLine, new UTF8Encoding(false)); } catch { }
+                RefreshState();
+            }
+        }
+
+        // ---------------- Lancement ----------------
+
+        private void Play()
+        {
+            string game = _txtGame.Text;
+            string fam = ChosenFamily();
+            bool fallback;
+            string exe = ExeFor(fam, out fallback);
+
+            if (!Cpu.Supports(fam))
+            {
+                DialogResult r = MessageBox.Show(this,
+                    L.T("Ce processeur ne semble pas avoir les instructions de la famille choisie : le jeu risque de planter au démarrage.\n\nLancer quand même ?",
+                        "This processor does not seem to have the chosen family's instructions: the game may crash at start.\n\nLaunch anyway?"),
+                    "Amertune", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                if (r != DialogResult.Yes) return;
+            }
+
+            // Ce dont la configuration a besoin.
+            bool fg = _cfg.FrameGen != "off";
+            string generator = "off";
+            if (fg)
+            {
+                if (Gpu.IsNvidia) generator = "dlss";
+                else generator = _cfg.FrameGen == "2x" ? "fsr" : "mvfg";
+            }
+            bool needDlss = _cfg.Upscaler == "dlss";
+            bool needStreamline = generator == "dlss";
+            bool needMfg = generator == "dlss" && !Gpu.IsAdaOrNewer;
+            bool needFsr = _cfg.Upscaler == "fsr" || generator == "fsr";
+
+            if (needDlss && !Gpu.IsNvidia)
+            {
+                MessageBox.Show(this, L.T("DLSS demande une carte NVIDIA : choisis FSR.", "DLSS needs an NVIDIA card: pick FSR."), "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            SetBusy(true, L.T("Vérification des fichiers…", "Checking files…"));
+            Thread t = new Thread(() =>
+            {
+                try
+                {
+                    Downloader.Install(_root, needDlss, needStreamline, needFsr, needMfg, (p, txt) => BeginInvoke((Action)(() =>
+                    {
+                        _progress.Value = Math.Max(0, Math.Min(100, p));
+                        _lblStatus.Text = txt;
+                    })));
+                    BeginInvoke((Action)(() => Launch(exe, game, generator)));
+                }
+                catch (Exception ex)
+                {
+                    BeginInvoke((Action)(() =>
+                    {
+                        SetBusy(false, "");
+                        MessageBox.Show(this, L.T("Téléchargement impossible :\n", "Download failed:\n") + ex.Message, "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }));
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private void SetBusy(bool busy, string text)
+        {
+            _btnPlay.Enabled = !busy;
+            _progress.Visible = busy;
+            _progress.Value = 0;
+            _lblStatus.Text = text;
+        }
+
+        private void Launch(string exe, string game, string generator)
+        {
+            string bin = Path.Combine(_root, "bin");
+            foreach (string sub in new[] { "cache", "data", "logs", "mods" })
+                Directory.CreateDirectory(Path.Combine(_root, sub));
+
+            // Le jeu toujours sur la carte graphique dédiée (portables).
+            try
+            {
+                using (RegistryKey k = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\DirectX\UserGpuPreferences"))
+                    k.SetValue(Path.GetFullPath(exe), "GpuPreference=2;SwapEffectUpgradeEnable=1;", RegistryValueKind.String);
+            }
+            catch { }
+
+            Dictionary<string, string> env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            Rectangle scr = Screen.PrimaryScreen.Bounds;
+
+            // Dossiers
+            env["LARP_GAME_DIR"] = game;
+            env["LARP_CACHE_DIR"] = Path.Combine(_root, "cache");
+            env["LARP_DATA_DIR"] = Path.Combine(_root, "data");
+            env["LARP_DLSS_PATH"] = Path.Combine(bin, "dlss");
+            env["LARP_FSR_PATH"] = Path.Combine(bin, "fsr");
+            env["LARP_STREAMLINE_DIR"] = Path.Combine(bin, "streamline");
+            env["LARP_SDL_PATH"] = bin;
+            string sr = Path.Combine(bin, "shader-replace");
+            if (Directory.Exists(sr)) env["LARP_SHADER_REPLACE"] = sr;
+            // Les mods et MFG Unlocker voient toujours "larp.exe", quel que soit le nom de l'exe.
+            if (!string.Equals(Path.GetFileName(exe), "larp.exe", StringComparison.OrdinalIgnoreCase))
+                env["LARP_HOST_NAME"] = "larp.exe";
+
+            // Streaming, comme AMER
+            long freeGb = 0;
+            try { freeGb = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(_root))).AvailableFreeSpace >> 30; } catch { }
+            env["MIMALLOC_PURGE_DELAY"] = "10";
+            env["LARP_DSTORAGE_CACHE_GB"] = DstorageCapGb(freeGb).ToString(CultureInfo.InvariantCulture);
+            env["LARP_DSTORAGE_WORKERS"] = Math.Max(2, Math.Min(4, Environment.ProcessorCount / 3)).ToString(CultureInfo.InvariantCulture);
+            env["LARP_DSTORAGE_STAGING_MB"] = "32";
+            env["LARP_KEEP_WORLD_LOAD"] = "1";
+            env["LARP_XMA_PRIORITY"] = "1";
+            env["LARP_TITLE_WATCHDOG"] = "0";
+            env["LARP_SEND_AS_PREPARED"] = "0";
+            env["LARP_HOST_FLOAT"] = "1";
+            env["LARP_DRIVER_CACHE_QUIET"] = "1";
+            env["LARP_ASYNC_RESIDENT"] = "1";
+
+            // Optimisations amertune
+            env["LARP_DYN_LOD"] = "25,29,0.25,1";
+            env["LARP_FRAME_THREAD_PRIORITY"] = "1";
+            if (!Cpu.IsAmd)
+            {
+                // Instructions AMD de la console absentes des Intel : remplacées à leur première faute (AURA).
+                env["LARP_SSE4A_PATCH"] = "1";
+                env["LARP_MWAITX_PATCH"] = "1";
+                env["LARP_CLZERO_PATCH"] = "1";
+                env["LARP_CLZERO_PTR_LOOP"] = "1";
+            }
+
+            // Verrous mémoire vidéo, comme AMER
+            List<string> args = new List<string> { "run", "\"" + Path.Combine(game, "game_scarlett_master.exe") + "\"", "--console", _cfg.Console, "--execute" };
+            if (_cfg.VramLock == "6")
+            {
+                env["LARP_TIER_A_TUNE"] = "1";
+                env["LARP_UI_HALF"] = "1";
+            }
+            else if (_cfg.VramLock == "8")
+            {
+                env["LARP_UI_HALF"] = "0";
+                env["LARP_KEPT_MIPS_MB"] = "0";
+                args.Add("--card-budget");
+                args.Add("6400");
+            }
+            else env["LARP_UI_HALF"] = "0";
+
+            // Image
+            env["LARP_DISPLAY_MODE"] = "fullscreen";
+            env["LARP_RESOLUTION"] = scr.Width.ToString(CultureInfo.InvariantCulture) + "x" + scr.Height.ToString(CultureInfo.InvariantCulture);
+            env["LARP_FORCE_AF"] = "8";
+            env["LARP_PROMPTS"] = "auto";
+            env["LARP_UPSCALER"] = _cfg.Upscaler;
+            if (_cfg.Upscaler != "off")
+            {
+                env["LARP_UPSCALER_SCALE"] = _cfg.Scale;
+                env["LARP_SHARPENING"] = (_cfg.Sharpening / 10.0).ToString("0.0", CultureInfo.InvariantCulture);
+            }
+            env["LARP_FRAME_RATE"] = "60";
+
+            // Génération d'images
+            env["LARP_FRAME_GENERATION"] = _cfg.FrameGen;
+            if (generator == "off")
+            {
+                env["LARP_PRESENT_QUEUE"] = Gpu.IsNvidia ? "1" : "0";
+                env["LARP_REFLEX"] = "off";
+            }
+            else
+            {
+                env["LARP_FRAME_GENERATOR"] = generator;
+                env["LARP_PRESENT_QUEUE"] = "1";
+                if (generator == "mvfg") env["LARP_FG_TURN_RESET"] = "8";
+                if (generator == "dlss")
+                {
+                    env["LARP_REFLEX"] = "boost";
+                    if (_cfg.FrameGen != "2x" || !Gpu.IsAdaOrNewer) env["LARP_MFG_UNLOCKER"] = "1";
+                    if (!Gpu.IsAdaOrNewer)
+                    {
+                        // RTX 20/30 : Streamline depuis bin\dlss, à côté de nvngx_dlssg.dll.
+                        string dlss = Path.Combine(bin, "dlss");
+                        foreach (string dll in new[] { "sl.interposer.dll", "sl.common.dll", "sl.dlss_g.dll", "sl.reflex.dll", "sl.pcl.dll" })
+                        {
+                            try
+                            {
+                                string src = Path.Combine(bin, @"streamline\" + dll), dst = Path.Combine(dlss, dll);
+                                if (File.Exists(src) && !File.Exists(dst)) File.Copy(src, dst, false);
+                            }
+                            catch { }
+                        }
+                        env["LARP_STREAMLINE_DIR"] = dlss;
+                        env["LARP_FG_BACKEND"] = "streamline";
+                    }
+                }
+            }
+
+            string log = Path.Combine(_root, @"logs\play.log");
+            ProcessStartInfo psi = new ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                Arguments = string.Format("/c \"\"{0}\" {1} > \"{2}\" 2>&1\"", exe, string.Join(" ", args), log),
+                WorkingDirectory = _root,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            List<string> stale = new List<string>();
+            foreach (string k in psi.EnvironmentVariables.Keys)
+                if (k.StartsWith("LARP_", StringComparison.OrdinalIgnoreCase) || k.Equals("MIMALLOC_PURGE_DELAY", StringComparison.OrdinalIgnoreCase)) stale.Add(k);
+            foreach (string k in stale) psi.EnvironmentVariables.Remove(k);
+            foreach (var kv in env) psi.EnvironmentVariables[kv.Key] = kv.Value;
+
+            Process shell;
+            try { shell = Process.Start(psi); }
+            catch (Exception ex)
+            {
+                SetBusy(false, "");
+                MessageBox.Show(this, L.T("Lancement impossible :\n", "Launch failed:\n") + ex.Message, "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            _progress.Style = ProgressBarStyle.Marquee;
+            _lblStatus.Text = L.T("Lancement… le lanceur se fermera dès que le jeu s'affiche.", "Launching… the launcher closes as soon as the game shows up.");
+            WaitForGame(shell, exe, log);
+        }
+
+        /// Attend la fenêtre du jeu, puis ferme le lanceur. Si le jeu s'arrête avant, on reste ouvert et on le dit.
+        private void WaitForGame(Process shell, string exe, string log)
+        {
+            string name = Path.GetFileNameWithoutExtension(exe);
+            DateTime start = DateTime.Now;
+            System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 500 };
+            timer.Tick += (s, e) =>
+            {
+                bool shown = false, alive = false;
+                foreach (Process p in Process.GetProcessesByName(name))
+                {
+                    try
+                    {
+                        alive = true;
+                        p.Refresh();
+                        if (p.MainWindowHandle != IntPtr.Zero) shown = true;
+                    }
+                    catch { }
+                    finally { p.Dispose(); }
+                }
+                if (shown)
+                {
+                    timer.Stop();
+                    Close();
+                    return;
+                }
+                bool shellDone = false;
+                try { shellDone = shell.HasExited; } catch { }
+                if (shellDone && !alive)
+                {
+                    timer.Stop();
+                    _progress.Style = ProgressBarStyle.Blocks;
+                    SetBusy(false, "");
+                    MessageBox.Show(this,
+                        L.T("Le jeu s'est arrêté avant d'afficher sa fenêtre. Fin du journal :\n\n", "The game stopped before showing its window. End of the log:\n\n") + LogTail(log),
+                        "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return;
+                }
+                // Sécurité : au bout de 10 minutes on ferme quand même (compilation des shaders très longue).
+                if ((DateTime.Now - start).TotalMinutes > 10 && alive) { timer.Stop(); Close(); }
+            };
+            timer.Start();
+        }
+
+        private static string LogTail(string log)
+        {
+            try
+            {
+                using (FileStream fs = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using (StreamReader r = new StreamReader(fs))
+                {
+                    string[] lines = r.ReadToEnd().Split('\n');
+                    return string.Join("\n", lines.Skip(Math.Max(0, lines.Length - 12)).ToArray()).Trim();
+                }
+            }
+            catch { return log; }
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MEMORYSTATUSEX
+        {
+            public uint dwLength, dwMemoryLoad;
+            public ulong ullTotalPhys, ullAvailPhys, ullTotalPageFile, ullAvailPageFile, ullTotalVirtual, ullAvailVirtual, ullAvailExtendedVirtual;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX m);
+
+        /// Taille du cache de streaming selon la place libre et la mémoire, comme AMER.
+        private static int DstorageCapGb(long freeGb)
+        {
+            MEMORYSTATUSEX ms = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf(typeof(MEMORYSTATUSEX)) };
+            double ramGb = GlobalMemoryStatusEx(ref ms) ? ms.ullTotalPhys / (1024.0 * 1024.0 * 1024.0) : 16.0;
+            int diskCap = freeGb >= 22 ? 12 : freeGb >= 14 ? 6 : freeGb >= 10 ? 4 : freeGb >= 6 ? 2 : 0;
+            int ramCap = ramGb > 18.0 ? 12 : ramGb > 13.0 ? 6 : ramGb > 10.0 ? 4 : 2;
+            return Math.Min(diskCap, ramCap);
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Téléchargement des DLL des constructeurs, vérifiées par SHA-256.
+    // Adresses et empreintes reprises du lanceur d'AMER (GPL v3).
+    // ------------------------------------------------------------------------
+    static class Downloader
+    {
+        private sealed class Item
+        {
+            public string Source, SubDir, FileName, Sha256;
+            public Item(string source, string subDir, string fileName, string sha) { Source = source; SubDir = subDir; FileName = fileName; Sha256 = sha; }
+        }
+
+        private const string DlssBase = "https://github.com/NVIDIA/DLSS/raw/9981c6350dc58c0ce21f024fd65e31e851c31689";
+        private const string FsrBase = "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/raw/7539ae8b6568ad29ed78a753404351daf3b5cca7/Kits/FidelityFX";
+        private const string StreamlineUrl = "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip";
+        private const string StreamlineZipSha = "32041E51DB0CAB709A271B72A352281B690C2ABBD669A827809401A5DD23956B";
+        private const string MfgUrl = "https://github.com/dashdogy/MFG-Unlocker/releases/download/v1.7.3/MFGUnlocker-v1.7.3.zip";
+        private const string MfgZipSha = "004A22747FD00AA0EA906B5D9A6F2F7EF35578631B7F3849DA73CBA811CD1222";
+
+        private static readonly Item[] Dlss =
+        {
+            new Item(DlssBase + "/lib/Windows_x86_64/rel/nvngx_dlss.dll", @"bin\dlss", "nvngx_dlss.dll", "D00B5B0AB29C3CA101B70C3A5ECB3A01B7EF33766A3383A28A18623083E6123E"),
+            new Item(DlssBase + "/LICENSE.txt", @"bin\dlss", "LICENSE.txt", "D4216E39EBEF5F9B50A6712EBB37BEEB5379862A67733A9999C651F21592AAF0")
+        };
+
+        private static readonly Item[] Fsr =
+        {
+            new Item(FsrBase + "/signedbin/amd_fidelityfx_loader_dx12.dll", @"bin\fsr", "amd_fidelityfx_loader_dx12.dll", "E2191D3C0828BE45EB8AFFD4E3EC0378F2293ADC345B772A7170EDCF3B021ECB"),
+            new Item(FsrBase + "/signedbin/amd_fidelityfx_upscaler_dx12.dll", @"bin\fsr", "amd_fidelityfx_upscaler_dx12.dll", "AAD4FCCCCB29084A655F9A4F9F613BD22C8C03FB4A0F8840148CC6543B4CCACE"),
+            new Item(FsrBase + "/signedbin/amd_fidelityfx_framegeneration_dx12.dll", @"bin\fsr", "amd_fidelityfx_framegeneration_dx12.dll", "E6843252F58B0341A0D80F6A20BC0D840643EE95BC48C22CAC08745344577BB6"),
+            new Item(FsrBase + "/docs/license.md", @"bin\fsr", "LICENSE.md", "32357259B965D6A8001E9E508BA60EDA6034027C5923A7D226FFBAFF813C2BFB")
+        };
+
+        // Entrées de l'archive Streamline.
+        private static readonly Item[] Streamline =
+        {
+            new Item("bin/x64/nvngx_dlssg.dll", @"bin\dlss", "nvngx_dlssg.dll", "8D59D49B36410DD6B62FEF2503A5871D347415BD85D943FA0848563A95DD50C7"),
+            new Item("bin/x64/sl.interposer.dll", @"bin\streamline", "sl.interposer.dll", "B1D7395AEBD7B9722841D64DCF7433680020B6A8E421F851C16D5BA0C2182EDF"),
+            new Item("bin/x64/sl.common.dll", @"bin\streamline", "sl.common.dll", "38EEA3B4209AFC455636EA372B5933D65FCC13BECEC6C84D101DCFC4D8648F75"),
+            new Item("bin/x64/sl.dlss_g.dll", @"bin\streamline", "sl.dlss_g.dll", "3ED9538DF724993BEA8A050195A6A78B9C8C8A566D5B05ADE477AAB3C390E90F"),
+            new Item("bin/x64/sl.reflex.dll", @"bin\streamline", "sl.reflex.dll", "443577E869352436FF7EC8F4D9C90418D3E95368436CE219261E0F4F07A38122"),
+            new Item("bin/x64/sl.pcl.dll", @"bin\streamline", "sl.pcl.dll", "5698C38E722318681F215C9FE68E45B9BEDD51378ACC699D8EEE26E961E57770"),
+            new Item("license.txt", @"bin\streamline", "license.txt", "7B6F23E7D6F3AD6292F9308D2B42CDC3D82AE4E9B2ABB55F230279D83BEDD43D")
+        };
+
+        private static readonly Item[] Mfg =
+        {
+            new Item("MFGUnlocker.dll", @"bin\mfg", "winmm.dll", "AE31D1D40AD47C017E7A61C94B40EE828475EBC544BF4A84711C70B7FA46DB7C")
+        };
+
+        public static void Install(string root, bool dlss, bool streamline, bool fsr, bool mfg, Action<int, string> report)
+        {
+            ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; // TLS 1.2
+
+            List<Item> direct = new List<Item>();
+            if (dlss) direct.AddRange(Dlss.Where(i => !Matches(root, i)));
+            if (fsr) direct.AddRange(Fsr.Where(i => !Matches(root, i)));
+            List<Item> sl = streamline ? Streamline.Where(i => !Matches(root, i)).ToList() : new List<Item>();
+            // MFG Unlocker : un MFGUnlocker.dll déjà posé à la main suffit.
+            bool mfgPresent = File.Exists(Path.Combine(root, @"bin\mfg\MFGUnlocker.dll")) || File.Exists(Path.Combine(root, @"bin\mfg\winmm.dll"));
+            List<Item> mf = mfg && !mfgPresent ? Mfg.Where(i => !Matches(root, i)).ToList() : new List<Item>();
+
+            int steps = direct.Count + (sl.Count > 0 ? 1 : 0) + (mf.Count > 0 ? 1 : 0);
+            if (steps == 0) { report(100, L.T("Fichiers vérifiés.", "Files verified.")); return; }
+
+            int step = 0;
+            foreach (Item i in direct)
+            {
+                string dst = Target(root, i);
+                string tmp = dst + ".download.tmp";
+                int cur = step;
+                try
+                {
+                    Download(i.Source, tmp, i.Sha256, (p, txt) => report(Pct(cur, p, steps), i.FileName + " " + txt));
+                    Replace(tmp, dst);
+                }
+                finally { SafeDelete(tmp); }
+                step++;
+            }
+            if (sl.Count > 0) { FromZip(root, StreamlineUrl, StreamlineZipSha, sl, "Streamline", step, steps, report); step++; }
+            if (mf.Count > 0) { FromZip(root, MfgUrl, MfgZipSha, mf, "MFG Unlocker", step, steps, report); }
+            report(100, L.T("Fichiers vérifiés.", "Files verified."));
+        }
+
+        private static int Pct(int step, int p, int steps) { return (int)Math.Round((step + p / 100.0) / steps * 100.0); }
+
+        private static string Target(string root, Item i)
+        {
+            string dir = Path.Combine(root, i.SubDir);
+            Directory.CreateDirectory(dir);
+            return Path.Combine(dir, i.FileName);
+        }
+
+        private static bool Matches(string root, Item i)
+        {
+            string p = Path.Combine(root, Path.Combine(i.SubDir, i.FileName));
+            if (!File.Exists(p)) return false;
+            try { return string.Equals(Sha256(p), i.Sha256, StringComparison.OrdinalIgnoreCase); } catch { return false; }
+        }
+
+        private static void FromZip(string root, string url, string zipSha, List<Item> items, string label, int step, int steps, Action<int, string> report)
+        {
+            string tmpZip = Path.Combine(Path.GetTempPath(), "amertune-" + Guid.NewGuid().ToString("N") + ".zip");
+            try
+            {
+                Download(url, tmpZip, zipSha, (p, txt) => report(Pct(step, p, steps), label + " " + txt));
+                using (ZipArchive zip = ZipFile.OpenRead(tmpZip))
+                {
+                    foreach (Item i in items)
+                    {
+                        ZipArchiveEntry entry = zip.Entries.FirstOrDefault(e =>
+                        {
+                            string n = e.FullName.Replace('\\', '/');
+                            return string.Equals(n, i.Source, StringComparison.OrdinalIgnoreCase) || n.EndsWith("/" + i.Source, StringComparison.OrdinalIgnoreCase);
+                        });
+                        if (entry == null) throw new InvalidDataException(L.T("Fichier absent de l'archive : ", "Missing archive entry: ") + i.Source);
+                        string dst = Target(root, i);
+                        string tmp = dst + ".extract.tmp";
+                        try
+                        {
+                            entry.ExtractToFile(tmp, true);
+                            if (!string.Equals(Sha256(tmp), i.Sha256, StringComparison.OrdinalIgnoreCase))
+                                throw new InvalidDataException("SHA-256 : " + i.FileName);
+                            Replace(tmp, dst);
+                        }
+                        finally { SafeDelete(tmp); }
+                    }
+                }
+            }
+            finally { SafeDelete(tmpZip); }
+        }
+
+        private static void Download(string url, string dest, string sha, Action<int, string> progress)
+        {
+            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+            req.UserAgent = "Amertune-Launcher/1.0";
+            req.AllowAutoRedirect = true;
+            req.Timeout = 30000;
+            req.ReadWriteTimeout = 30000;
+            using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+            using (Stream input = resp.GetResponseStream())
+            using (FileStream output = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
+            {
+                long total = resp.ContentLength, got = 0;
+                byte[] buf = new byte[65536];
+                int read, last = -1;
+                while ((read = input.Read(buf, 0, buf.Length)) > 0)
+                {
+                    output.Write(buf, 0, read);
+                    got += read;
+                    int pct = total > 0 ? (int)Math.Min(99, got * 100L / total) : 50;
+                    if (pct != last)
+                    {
+                        last = pct;
+                        progress(pct, string.Format(CultureInfo.InvariantCulture, "({0:F1} Mo)", got / 1048576.0));
+                    }
+                }
+            }
+            if (!string.Equals(Sha256(dest), sha, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException(L.T("Empreinte SHA-256 incorrecte : ", "SHA-256 mismatch: ") + Path.GetFileName(url));
+        }
+
+        private static string Sha256(string path)
+        {
+            using (SHA256 h = SHA256.Create())
+            using (FileStream fs = File.OpenRead(path))
+                return BitConverter.ToString(h.ComputeHash(fs)).Replace("-", "");
+        }
+
+        private static void Replace(string tmp, string dst)
+        {
+            if (File.Exists(dst)) File.Delete(dst);
+            File.Move(tmp, dst);
+        }
+
+        private static void SafeDelete(string p) { try { if (File.Exists(p)) File.Delete(p); } catch { } }
+    }
+}

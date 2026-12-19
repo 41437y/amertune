@@ -14,9 +14,17 @@ AMER is built on top of the work of upstream developers and community contributo
 - **[CheatoOfficial/pascalvodka](https://github.com/CheatoOfficial/pascalvodka)**, **[cicicitroen/pascal-gtx10](https://github.com/cicicitroen/pascal-gtx10)**, **[DanShag/deVIant](https://github.com/DanShag/deVIant)**, **[paulotoddy234-coder/larp-pascal-gtx1050ti](https://github.com/paulotoddy234-coder/larp-pascal-gtx1050ti)**, and **[cgz12345/larp-nomesh-patch](https://github.com/cgz12345/larp-nomesh-patch)** (GNU GPL v3.0) — No-RT and legacy GTX GPU compatibility work (including contributors `beloooo` and `avatarmanz`).
 - **meshemu** — Mesh-shader compatibility layer by **JamieTheAnything** and **JimmyMcThiccus** (GNU GPL v3.0), bundling Microsoft DirectX Shader Compiler (`dxcompiler.dll`, LLVM/MIT/Microsoft licenses included alongside the binary).
 
+## amertune
+
+amertune is a fork of AMER by **41437** ([41437y/amertune](https://github.com/41437y/amertune)), GNU GPL v3.0 or later. It adds first-person aiming, fields of view and camera cycling, the F12 counter, per-CPU builds and Amertune Launcher (`launcher-tune/`), and ports:
+
+- **[nogueiraaaabb/aura](https://github.com/nogueiraaaabb/aura)** (GNU GPL v3.0 or later) — dynamic object detail distance (`LARP_DYN_LOD`), console instruction patching for CPUs without SSE4a / MONITORX / CLZERO (`crates/larp-loader/src/console_insn.rs`), and frame thread priority.
+- **PengVIn** ([Radicle `rad:z2K8fticzSEZb5PF9YDFk2GHY3V3b`](https://radicle.network/nodes/iris.radicle.network/rad%3Az2K8fticzSEZb5PF9YDFk2GHY3V3b), GNU GPL v3.0) — fast whole-buffer decompression through libdeflate with zlib as fallback (`crates/larp-hle/src/modules/dstorage.rs`), and the vignette and depth-of-field removal (`apps/larp/src/title_look.rs`).
+
 ## Third-Party Libraries
 
 - **SDL3** (`SDL3.dll`) — zlib License (https://libsdl.org/)
+- **[libdeflater](https://github.com/adamkewley/libdeflater)** / **libdeflate** — Apache License 2.0 (libdeflater), MIT (libdeflate)
 - **DirectX 12 Agility SDK** (`D3D12Core.dll`) — Microsoft Corporation
 - **NVIDIA DLSS / AMD FSR / Intel XeSS** — Proprietary vendor libraries owned by NVIDIA, AMD, and Intel; downloaded on demand by the launcher with SHA-256 verification and not redistributed in release archives.
 - **[dashdogy/MFG-Unlocker](https://github.com/dashdogy/MFG-Unlocker)** (MIT License) — Optional Multi-Frame Generation unlocker; downloaded on demand with SHA-256 verification and not redistributed in release archives.
