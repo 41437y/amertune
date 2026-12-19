@@ -310,6 +310,9 @@ pub fn run(
     crate::hooks::console_insn_fast_paths(&hash, image.base());
     crate::hooks::fence_wait(&hash, image.base());
     crate::hooks::pongo_rt_tune(&hash, image.base());
+    // After PengVIn: the vignette and the depth of field left out (LARP_VIGNETTE=1 /
+    // LARP_DEPTH_OF_FIELD=1 keep them).
+    crate::title_look::install(&hash, image.base());
     let late = LateDlls {
         host: resolver.host.clone(),
         title_dir: title_dir.to_owned(),

@@ -1377,7 +1377,29 @@ fn inflate(source: &[u8], out: &mut [u8]) -> Result<usize, HRESULT> {
 }
 
 fn inflate_into(source: &[u8], out: &mut [u8]) -> Result<usize, HRESULT> {
-    inflate_zlib(source, out).map_err(|_| INVALID_DATA)
+    // libdeflate first (whole buffer at once, as PengVIn does it: faster than a stream for
+    // these), zlib-rs's stream as it was for anything it turns down.
+    inflate_whole(source, out).or_else(|_| inflate_zlib(source, out)).map_err(|_| INVALID_DATA)
+}
+
+/// The whole zlib stream inflated at once by libdeflate into `out`, returning the bytes
+/// written: a stream that ends short of `out` passes, one that needs more fails, as in
+/// [`inflate_zlib`]. `LARP_LIBDEFLATE=0` leaves it to zlib-rs alone.
+fn inflate_whole(source: &[u8], out: &mut [u8]) -> Result<usize, &'static str> {
+    static ON: OnceLock<bool> = OnceLock::new();
+    if !*ON.get_or_init(|| !matches!(std::env::var("LARP_LIBDEFLATE").as_deref(), Ok("0" | "off"))) {
+        return Err("off");
+    }
+    thread_local! {
+        static DECOMPRESSOR: std::cell::RefCell<libdeflater::Decompressor> =
+            std::cell::RefCell::new(libdeflater::Decompressor::new());
+    }
+    DECOMPRESSOR.with_borrow_mut(|d| {
+        d.zlib_decompress(source, out).map_err(|e| {
+            tracing::debug!(?e, "dstorage: zlib stream (libdeflate), zlib-rs takes it");
+            "libdeflate"
+        })
+    })
 }
 
 fn inflate_zlib(source: &[u8], out: &mut [u8]) -> Result<usize, &'static str> {
