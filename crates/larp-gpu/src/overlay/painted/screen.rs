@@ -61,6 +61,8 @@ struct Shot {
     low1_fps: f64,
     /// Whether any sample counts yet (until then the figures show "--").
     counted: bool,
+    /// Whether the frames came at an even pace: [`is_smooth`].
+    smooth: bool,
     height: u32,
 }
 
@@ -115,7 +117,7 @@ impl Recorder {
         let (_, height) = super::output();
         let n = self.samples.len().min(MEAN_OF);
         if n == 0 {
-            return Shot { fps: 0.0, frame_ms: 0.0, low1_fps: 0.0, counted: false, height };
+            return Shot { fps: 0.0, frame_ms: 0.0, low1_fps: 0.0, counted: false, smooth: false, height };
         }
         let mean = self.samples.iter().rev().take(n).map(|&ms| f64::from(ms)).sum::<f64>() / n as f64;
         Shot {
@@ -123,9 +125,27 @@ impl Recorder {
             frame_ms: mean,
             low1_fps: 1000.0 / worst_mean(&self.samples),
             counted: true,
+            smooth: is_smooth(&self.samples),
             height,
         }
     }
+}
+
+/// Under this mean gap between two successive frame times (ms), the pace is even.
+const SMOOTH_MS: f64 = 1.0;
+
+/// Whether the last [`MEAN_OF`] samples came at an even pace, as larp-more-better's HUD says
+/// "Smooth": the mean of how much each frame time differs from the one before is under
+/// [`SMOOTH_MS`]. (The title's frames, each shared out over the frames generated for it: the
+/// generated frames themselves are not seen.)
+fn is_smooth(samples: &VecDeque<f32>) -> bool {
+    let n = samples.len().min(MEAN_OF);
+    if n < 2 {
+        return false;
+    }
+    let last: Vec<f32> = samples.iter().rev().take(n).copied().collect();
+    let jitter = last.windows(2).map(|w| f64::from((w[0] - w[1]).abs())).sum::<f64>() / (n - 1) as f64;
+    jitter < SMOOTH_MS
 }
 
 /// The mean of the slowest hundredth of `samples` (one at least, [`WORST_MAX`] at most).
@@ -230,6 +250,19 @@ fn paint(s: &Shot) -> Canvas {
         let top = mid - lift - drawn * 0.62;
         x += c.text(x * k, top * k, size * k, *weight, *colour, 1.0, Align::Left, t) / k;
     }
+    if s.counted && s.smooth {
+        // "Smooth" on a highlight: a capsule of the good rate's green behind the word.
+        let word = "Smooth";
+        let mut measure = Canvas::new((300.0 * k).ceil() as u32, h);
+        measure.k = k;
+        let width = measure.text(0.0, 0.0, size * k, 600, O_WHITE, 1.0, Align::Left, word) / k;
+        let (padx, ph) = (8.0, 24.0);
+        x += 12.0;
+        c.capsule(x * k, (mid - ph / 2.0) * k, (width + 2.0 * padx) * k, ph * k, GOOD, 0.85);
+        let top = mid - size * 0.62;
+        c.text((x + padx) * k, top * k, size * k, 600, [16, 40, 28], 1.0, Align::Left, word);
+        x += width + 2.0 * padx;
+    }
     // Cut to what it took: the same room at both ends.
     let w = (((x + pad) * k).ceil() as u32).min(c.w);
     let mut out = Canvas::new(w, h);
@@ -273,6 +306,13 @@ mod tests {
         assert_eq!(colour_of(45.0), LOW);
         assert_eq!(colour_of(41.0), LOW);
         assert_eq!(colour_of(40.0), POOR);
+    }
+
+    #[test]
+    fn smooth_is_an_even_pace() {
+        assert!(!is_smooth(&of(&[16.7])));
+        assert!(is_smooth(&of(&[16.7, 16.9, 16.6, 17.0, 16.8])));
+        assert!(!is_smooth(&of(&[16.7, 33.4, 16.7, 33.4, 16.7])));
     }
 
     #[test]

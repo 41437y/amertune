@@ -83,6 +83,21 @@ impl Canvas {
         }
     }
 
+    /// A capsule of `color` at `alpha`: `w` x `h` from `(x, y)`, its ends round, its edge smoothed.
+    #[allow(clippy::too_many_arguments)]
+    pub fn capsule(&mut self, x: f32, y: f32, w: f32, h: f32, color: [u8; 3], alpha: f32) {
+        let r = (h / 2.0).min(w / 2.0);
+        let (cy, left, right) = (y + h / 2.0, x + r, x + w - r);
+        for py in (y - 1.0).floor() as i32..=(y + h + 1.0).ceil() as i32 {
+            for px in (x - 1.0).floor() as i32..=(x + w + 1.0).ceil() as i32 {
+                let (fx, fy) = (px as f32 + 0.5, py as f32 + 0.5);
+                let dx = if fx < left { left - fx } else if fx > right { fx - right } else { 0.0 };
+                let d = (dx * dx + (fy - cy) * (fy - cy)).sqrt();
+                self.put(px, py, color, (r + 0.5 - d).clamp(0.0, 1.0) * alpha);
+            }
+        }
+    }
+
     /// `text` in Segoe UI of `size` pixels and `weight` (400 normal, 600 semibold, 700 bold),
     /// its cell's top at `y`; returns its width.
     #[allow(clippy::too_many_arguments)]
