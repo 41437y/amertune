@@ -1152,7 +1152,7 @@ namespace Amertune
             quick.Controls.Add(none);
             t.Controls.Add(quick);
 
-            _discord = Check(t, L.T("Discord : vider sa mémoire toutes les 30 secondes pendant la partie", "Discord: empty its memory every 30 seconds while playing"), cfg.TrimDiscord);
+            _discord = Check(t, L.T("Discord : optimisation de l'usage RAM", "Discord: RAM usage optimisation"), cfg.TrimDiscord);
             _power = Check(t, L.T("Plan d'alimentation « Performances élevées »", "\"High performance\" power plan"), cfg.PowerPlan);
             _defender = Check(t, L.T("Microsoft Defender : couper la protection en temps réel pendant la partie", "Microsoft Defender: turn real-time protection off while playing"), cfg.Defender);
             _intro = Check(t, L.T("Passer l'intro", "Skip the intro"), cfg.SkipIntro);
@@ -1249,7 +1249,7 @@ namespace Amertune
             if (cfg.TrimDiscord)
             {
                 b.AppendLine("start \"\" /b powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"%ROOT%" + PsName + "\" -Mode discord");
-                b.AppendLine("echo      Discord : memoire videe toutes les 30 secondes.");
+                b.AppendLine("echo      Discord : usage RAM optimise.");
             }
             b.AppendLine("echo.");
 

@@ -54,7 +54,7 @@ Le lanceur se ferme dès que la fenêtre du jeu apparaît. Si le jeu s'arrête a
 **Créer un raccourci de lancement…** pose un raccourci **Amertune** sur le Bureau. Il lance un fichier `amertune-jouer.cmd` fait d'après tes choix :
 
 - **les applis à fermer pendant la partie**, choisies dans une liste : navigateurs, launchers (Steam, Epic, GOG, EA, Ubisoft…), Xbox Game Bar, application Xbox, OneDrive, Windows Update, et d'autres ;
-- **Discord** : sa mémoire vidée toutes les 30 secondes ;
+- **Discord** : optimisation de son usage RAM ;
 - **le plan d'alimentation « Performances élevées »** ;
 - **Microsoft Defender** : sa protection en temps réel coupée pendant la partie ;
 - **passer l'intro** ;
@@ -147,7 +147,7 @@ The launcher closes as soon as the game window shows up. If the game stops befor
 **Create a launch shortcut…** puts an **Amertune** shortcut on the desktop. It runs an `amertune-jouer.cmd` file made from your choices:
 
 - **apps to close while playing**, picked from a list: web browsers, launchers (Steam, Epic, GOG, EA, Ubisoft…), Xbox Game Bar, the Xbox app, OneDrive, Windows Update, and more;
-- **Discord**: its memory emptied every 30 seconds;
+- **Discord**: RAM usage optimisation;
 - **the "High performance" power plan**;
 - **Microsoft Defender**: real-time protection off while playing;
 - **skipping the intro**;
