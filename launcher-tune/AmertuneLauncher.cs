@@ -254,7 +254,7 @@ namespace Amertune
         public string VramLock = "";         // 6 / 8 / off ("" = selon la carte)
         public bool SkipIntro = false;
         // Raccourci de lancement
-        public string CutApps = "gamebar,widgets,phonelink,onedrive,edge,winupdate,search,telemetry";
+        public string CutApps = "gamebar,xboxapp,widgets,phonelink,onedrive,edge,winupdate,search,telemetry";
         public bool TrimDiscord = true, Defender = false, PowerPlan = true, Bypass = true;
 
         public static Config Load(string path)
@@ -1040,7 +1040,8 @@ namespace Amertune
         public static readonly AppGroup[] All =
         {
             new AppGroup("gamebar", "Xbox Game Bar", "Xbox Game Bar", None, None, A("GameBar", "GameBarFTServer", "GameBarPresenceWriter", "XboxGameBarWidgets")),
-            new AppGroup("xboxapp", "Application Xbox et Gaming Services", "Xbox app and Gaming Services", A("XblAuthManager", "XblGameSave", "XboxNetApiSvc", "GamingServices", "GamingServicesNet"), None, A("XboxPcApp", "XboxPcAppFT", "GamingServices", "GamingServicesNet")),
+            new AppGroup("xboxapp", "Application Xbox", "Xbox app", None, None, A("XboxPcApp", "XboxPcAppFT", "XboxPcTray", "XboxApp")),
+            new AppGroup("gamingservices", "Gaming Services et services Xbox Live", "Gaming Services and Xbox Live services", A("XblAuthManager", "XblGameSave", "XboxNetApiSvc", "GamingServices", "GamingServicesNet"), None, A("GamingServices", "GamingServicesNet")),
             new AppGroup("nvapp", "NVIDIA App (overlay et enregistrement)", "NVIDIA App (overlay and recording)", A("NvContainerLocalSystem"), None, A("NVIDIA Overlay", "NVIDIA app", "NVIDIA Share")),
             new AppGroup("edge", "Microsoft Edge", "Microsoft Edge", A("edgeupdate", "edgeupdatem", "MicrosoftEdgeElevationService"), None, A("msedge", "msedgewebview2")),
             new AppGroup("chrome", "Google Chrome", "Google Chrome", A("gupdate", "gupdatem", "GoogleChromeElevationService"), A("Google Updater*"), A("chrome")),
