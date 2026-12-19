@@ -10,6 +10,8 @@
 //  - verrous mémoire vidéo 6 Go / 8 Go (mêmes réglages qu'AMER) ;
 //  - téléchargement vérifié (SHA-256) des DLL DLSS / Streamline / FSR /
 //    MFG Unlocker, jamais redistribuées (code repris d'AMER, GPL v3) ;
+//  - raccourci de lancement : .cmd sur mesure (applis à fermer, Discord,
+//    Defender, plan d'alimentation, intro, lancement direct) ;
 //  - variables en plus dans amertune-env.ini (NOM=valeur, une par ligne) ;
 //  - se ferme dès que la fenêtre du jeu apparaît.
 //
@@ -250,6 +252,10 @@ namespace Amertune
         public int Sharpening = 0;           // 0 à 10 (dixièmes)
         public string FrameGen = "off";      // off / 2x / 3x / 4x
         public string VramLock = "";         // 6 / 8 / off ("" = selon la carte)
+        public bool SkipIntro = false;
+        // Raccourci de lancement
+        public string CutApps = "gamebar,widgets,phonelink,onedrive,edge,winupdate,search,telemetry";
+        public bool TrimDiscord = true, Defender = false, PowerPlan = true, Bypass = true;
 
         public static Config Load(string path)
         {
@@ -272,6 +278,12 @@ namespace Amertune
                         case "sharpening": int.TryParse(v, out c.Sharpening); break;
                         case "frame_generation": c.FrameGen = v; break;
                         case "vram_lock": c.VramLock = v; break;
+                        case "skip_intro": c.SkipIntro = v == "1"; break;
+                        case "cut_apps": c.CutApps = v; break;
+                        case "trim_discord": c.TrimDiscord = v == "1"; break;
+                        case "defender_off": c.Defender = v == "1"; break;
+                        case "power_plan": c.PowerPlan = v == "1"; break;
+                        case "bypass_launcher": c.Bypass = v == "1"; break;
                     }
                 }
             }
@@ -292,6 +304,12 @@ namespace Amertune
                 sb.AppendLine("sharpening = " + Sharpening.ToString(CultureInfo.InvariantCulture));
                 sb.AppendLine("frame_generation = " + FrameGen);
                 sb.AppendLine("vram_lock = " + VramLock);
+                sb.AppendLine("skip_intro = " + (SkipIntro ? "1" : "0"));
+                sb.AppendLine("cut_apps = " + CutApps);
+                sb.AppendLine("trim_discord = " + (TrimDiscord ? "1" : "0"));
+                sb.AppendLine("defender_off = " + (Defender ? "1" : "0"));
+                sb.AppendLine("power_plan = " + (PowerPlan ? "1" : "0"));
+                sb.AppendLine("bypass_launcher = " + (Bypass ? "1" : "0"));
                 File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
             }
             catch { }
@@ -313,7 +331,7 @@ namespace Amertune
         private ComboBox _cbCpu, _cbUpscaler, _cbScale, _cbFrameGen;
         private RadioButton _rbSeriesS, _rbSeriesX;
         private TrackBar _tbSharp;
-        private CheckBox _chk6, _chk8;
+        private CheckBox _chk6, _chk8, _chkIntro;
         private Button _btnPlay;
         private ProgressBar _progress;
 
@@ -435,6 +453,9 @@ namespace Amertune
 
             _cbFrameGen = Combo(new[] { L.T("Désactivée", "Off"), "x2", "x3", "x4" });
             Row(tPic, L.T("Génération d'images", "Frame generation"), _cbFrameGen);
+            _chkIntro = new CheckBox { Text = L.T("Passer l'intro", "Skip the intro"), AutoSize = true };
+            _chkIntro.CheckedChanged += (s, e) => Changed();
+            Row(tPic, L.T("Intro", "Intro"), _chkIntro);
             gPic.Controls.Add(tPic);
             main.Controls.Add(gPic);
 
@@ -461,6 +482,9 @@ namespace Amertune
                 Height = 44, Anchor = AnchorStyles.Left | AnchorStyles.Right
             };
             _btnPlay.Click += (s, e) => Play();
+            Button btnShortcut = new Button { Text = L.T("Créer un raccourci de lancement…", "Create a launch shortcut…"), AutoSize = true, Anchor = AnchorStyles.Left | AnchorStyles.Right };
+            btnShortcut.Click += (s, e) => OpenShortcutMaker();
+            main.Controls.Add(btnShortcut);
             main.Controls.Add(_progress);
             main.Controls.Add(_lblStatus);
             main.Controls.Add(_btnPlay);
@@ -520,6 +544,7 @@ namespace Amertune
 
             _chk6.Checked = _cfg.VramLock == "6";
             _chk8.Checked = _cfg.VramLock == "8";
+            _chkIntro.Checked = _cfg.SkipIntro;
 
             _lblCpu.Text = Cpu.Name;
             _lblGpu.Text = string.Format(CultureInfo.InvariantCulture, "{0} ({1:0.#} {2})", Gpu.Name, Gpu.VramGb, L.T("Go", "GB"));
@@ -536,6 +561,7 @@ namespace Amertune
             _cfg.Sharpening = _tbSharp.Value;
             _cfg.FrameGen = new[] { "off", "2x", "3x", "4x" }[Math.Max(0, _cbFrameGen.SelectedIndex)];
             _cfg.VramLock = _chk6.Checked ? "6" : (_chk8.Checked ? "8" : "off");
+            _cfg.SkipIntro = _chkIntro.Checked;
             _cfg.Save(_cfgPath);
             RefreshState();
         }
@@ -623,7 +649,10 @@ namespace Amertune
 
         // ---------------- Lancement ----------------
 
-        private void Play()
+        private void Play() { Prepare(Launch); }
+
+        /// Vérifie le processeur, télécharge ce qui manque, puis appelle next(exe, jeu, générateur).
+        private void Prepare(Action<string, string, string> next)
         {
             string game = _txtGame.Text;
             string fam = ChosenFamily();
@@ -668,7 +697,7 @@ namespace Amertune
                         _progress.Value = Math.Max(0, Math.Min(100, p));
                         _lblStatus.Text = txt;
                     })));
-                    BeginInvoke((Action)(() => Launch(exe, game, generator)));
+                    BeginInvoke((Action)(() => { SetBusy(false, ""); next(exe, game, generator); }));
                 }
                 catch (Exception ex)
                 {
@@ -683,6 +712,39 @@ namespace Amertune
             t.Start();
         }
 
+        private void OpenShortcutMaker()
+        {
+            if (!_btnPlay.Enabled)
+            {
+                MessageBox.Show(this, L.T("Choisis d'abord le dossier du jeu.", "Pick the game folder first."), "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            using (ShortcutDialog d = new ShortcutDialog(_cfg))
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+            }
+            _loading = true; _chkIntro.Checked = _cfg.SkipIntro; _loading = false;
+            _cfg.Save(_cfgPath);
+            // Le .cmd direct a besoin des fichiers téléchargés et des réglages actuels.
+            Prepare((exe, game, generator) =>
+            {
+                try
+                {
+                    Dictionary<string, string> env = null;
+                    List<string> args = null;
+                    if (_cfg.Bypass) BuildCommand(exe, game, generator, out env, out args);
+                    string lnk = ShortcutMaker.Write(_root, _cfg, exe, env, args);
+                    MessageBox.Show(this, L.T("Raccourci créé sur le Bureau :\n", "Shortcut created on the desktop:\n") + lnk +
+                        L.T("\n\nSi tu changes de réglages ici, recrée-le pour qu'il les prenne.", "\n\nIf you change settings here, create it again so it picks them up."),
+                        "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, L.T("Création impossible :\n", "Could not create it:\n") + ex.Message, "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            });
+        }
+
         private void SetBusy(bool busy, string text)
         {
             _btnPlay.Enabled = !busy;
@@ -692,6 +754,16 @@ namespace Amertune
         }
 
         private void Launch(string exe, string game, string generator)
+        {
+            Dictionary<string, string> env;
+            List<string> args;
+            BuildCommand(exe, game, generator, out env, out args);
+            SetBusy(true, "");
+            LaunchWith(exe, env, args);
+        }
+
+        /// Variables et arguments de lancement, d'après les réglages ; sert au lancement et aux .cmd générés.
+        internal void BuildCommand(string exe, string game, string generator, out Dictionary<string, string> env, out List<string> args)
         {
             string bin = Path.Combine(_root, "bin");
             foreach (string sub in new[] { "cache", "data", "logs", "mods" })
@@ -705,7 +777,7 @@ namespace Amertune
             }
             catch { }
 
-            Dictionary<string, string> env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             Rectangle scr = Screen.PrimaryScreen.Bounds;
 
             // Dossiers
@@ -750,7 +822,7 @@ namespace Amertune
             }
 
             // Verrous mémoire vidéo, comme AMER
-            List<string> args = new List<string> { "run", "\"" + Path.Combine(game, "game_scarlett_master.exe") + "\"", "--console", _cfg.Console, "--execute" };
+            args = new List<string> { "run", "\"" + Path.Combine(game, "game_scarlett_master.exe") + "\"", "--console", _cfg.Console, "--execute" };
             if (_cfg.VramLock == "6")
             {
                 env["LARP_TIER_A_TUNE"] = "1";
@@ -831,6 +903,11 @@ namespace Amertune
                 catch { }
             }
 
+            if (_cfg.SkipIntro) { args.Add("--"); args.Add("-skipToIIS"); }
+        }
+
+        private void LaunchWith(string exe, Dictionary<string, string> env, List<string> args)
+        {
             string log = Path.Combine(_root, @"logs\play.log");
             ProcessStartInfo psi = new ProcessStartInfo
             {
@@ -936,6 +1013,348 @@ namespace Amertune
             int diskCap = freeGb >= 22 ? 12 : freeGb >= 14 ? 6 : freeGb >= 10 ? 4 : freeGb >= 6 ? 2 : 0;
             int ramCap = ramGb > 18.0 ? 12 : ramGb > 13.0 ? 6 : ramGb > 10.0 ? 4 : 2;
             return Math.Min(diskCap, ramCap);
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Raccourci de lancement : un .cmd fait sur mesure + un raccourci sur le Bureau
+    // ------------------------------------------------------------------------
+    sealed class AppGroup
+    {
+        public string Id, Fr, En;
+        public string[] Services, ServiceNames, Processes;
+        public AppGroup(string id, string fr, string en, string[] services, string[] serviceNames, string[] processes)
+        {
+            Id = id; Fr = fr; En = en; Services = services; ServiceNames = serviceNames; Processes = processes;
+        }
+        public override string ToString() { return L.T(Fr, En); }
+        public bool NeedsAdmin { get { return Services.Length > 0 || ServiceNames.Length > 0 || Id == "explorer"; } }
+    }
+
+    static class AppGroups
+    {
+        private static readonly string[] None = new string[0];
+        private static string[] A(params string[] s) { return s; }
+
+        // Services : nom exact ; ServiceNames : nom affiché (jokers) ; Processes : sans .exe.
+        public static readonly AppGroup[] All =
+        {
+            new AppGroup("gamebar", "Xbox Game Bar", "Xbox Game Bar", None, None, A("GameBar", "GameBarFTServer", "GameBarPresenceWriter", "XboxGameBarWidgets")),
+            new AppGroup("xboxapp", "Application Xbox et Gaming Services", "Xbox app and Gaming Services", A("XblAuthManager", "XblGameSave", "XboxNetApiSvc", "GamingServices", "GamingServicesNet"), None, A("XboxPcApp", "XboxPcAppFT", "GamingServices", "GamingServicesNet")),
+            new AppGroup("nvapp", "NVIDIA App (overlay et enregistrement)", "NVIDIA App (overlay and recording)", A("NvContainerLocalSystem"), None, A("NVIDIA Overlay", "NVIDIA app", "NVIDIA Share")),
+            new AppGroup("edge", "Microsoft Edge", "Microsoft Edge", A("edgeupdate", "edgeupdatem", "MicrosoftEdgeElevationService"), None, A("msedge", "msedgewebview2")),
+            new AppGroup("chromeupdate", "Mises à jour de Google Chrome", "Google Chrome updates", A("gupdate", "gupdatem"), A("Google Updater*"), None),
+            new AppGroup("onedrive", "Microsoft OneDrive", "Microsoft OneDrive", None, None, A("OneDrive")),
+            new AppGroup("steam", "Steam", "Steam", A("Steam Client Service"), None, A("steam", "steamwebhelper")),
+            new AppGroup("claude", "Claude (application de bureau)", "Claude (desktop app)", None, None, A("claude")),
+            new AppGroup("parsec", "Parsec", "Parsec", A("Parsec"), A("Parsec*"), A("parsecd", "pservice")),
+            new AppGroup("razer", "Razer Synapse et Chroma", "Razer Synapse and Chroma", None, A("Razer Chroma*"), A("RzSDKServer", "RzSDKClient", "RzSDKService", "RzChromaStreamServer", "RazerAppEngine")),
+            new AppGroup("tailscale", "Tailscale", "Tailscale", A("Tailscale"), A("Tailscale*"), A("tailscale-ipn")),
+            new AppGroup("zerotier", "ZeroTier", "ZeroTier", A("ZeroTierOneService"), A("ZeroTier*"), A("zerotier_desktop_ui", "zerotier-one_x64")),
+            new AppGroup("daemon", "DAEMON Tools", "DAEMON Tools", A("DiscSoftBusServiceLite"), A("Disc Soft*", "DAEMON Tools*"), A("DTShellHlp", "DTAgent")),
+            new AppGroup("xtu", "Intel Extreme Tuning Utility (XTU)", "Intel Extreme Tuning Utility (XTU)", A("XTU3SERVICE"), A("Intel(R) Extreme Tuning*"), None),
+            new AppGroup("3dmark", "3DMark", "3DMark", None, A("Futuremark*"), None),
+            new AppGroup("apple", "iTunes (Apple Mobile Device)", "iTunes (Apple Mobile Device)", A("Apple Mobile Device Service"), None, None),
+            new AppGroup("winrar", "WinRAR", "WinRAR", None, None, A("WinRAR", "Rar", "UnRAR")),
+            new AppGroup("notepad", "Bloc-notes", "Notepad", None, None, A("notepad")),
+            new AppGroup("recomp", "Autres lanceurs (VODKA, Recomp Launcher)", "Other launchers (VODKA, Recomp Launcher)", None, None, A("RecompLauncher", "vodka-launcher")),
+            new AppGroup("phonelink", "Mobile connecté (Phone Link)", "Phone Link", None, None, A("PhoneExperienceHost")),
+            new AppGroup("widgets", "Widgets Windows", "Windows Widgets", None, None, A("Widgets", "WidgetService")),
+            new AppGroup("securitytray", "Sécurité Windows (icône) et SmartScreen", "Windows Security (tray icon) and SmartScreen", None, None, A("SecurityHealthSystray", "smartscreen")),
+            new AppGroup("winupdate", "Windows Update", "Windows Update", A("wuauserv", "UsoSvc", "DoSvc", "BITS"), None, None),
+            new AppGroup("search", "Recherche Windows", "Windows Search", A("WSearch"), None, None),
+            new AppGroup("sysmain", "SysMain (préchargement des applis)", "SysMain (app prefetching)", A("SysMain"), None, None),
+            new AppGroup("telemetry", "Télémétrie et rapports d'erreurs Windows", "Windows telemetry and error reporting", A("DiagTrack", "WerSvc", "PcaSvc"), None, None),
+            new AppGroup("notifications", "Notifications Windows", "Windows notifications", A("WpnService"), None, None),
+            new AppGroup("print", "Impression (spouleur)", "Printing (spooler)", A("Spooler"), None, None),
+            new AppGroup("maps", "Cartes et localisation Windows", "Windows Maps and location", A("MapsBroker", "lfsvc"), None, None),
+            new AppGroup("explorer", "Explorateur Windows (barre des tâches et bureau)", "File Explorer (taskbar and desktop)", None, None, None),
+        };
+
+        public static AppGroup Find(string id)
+        {
+            foreach (AppGroup g in All) if (g.Id == id) return g;
+            return null;
+        }
+    }
+
+    sealed class ShortcutDialog : Form
+    {
+        private readonly Config _cfg;
+        private readonly CheckedListBox _list;
+        private readonly CheckBox _discord, _defender, _power, _intro, _bypass;
+
+        public ShortcutDialog(Config cfg)
+        {
+            _cfg = cfg;
+            Text = L.T("Raccourci de lancement", "Launch shortcut");
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = MinimizeBox = false;
+            StartPosition = FormStartPosition.CenterParent;
+            AutoScaleMode = AutoScaleMode.Dpi;
+            Font = new Font("Segoe UI", 9f);
+            AutoSize = true;
+            AutoSizeMode = AutoSizeMode.GrowAndShrink;
+
+            TableLayoutPanel t = new TableLayoutPanel { ColumnCount = 1, AutoSize = true, Padding = new Padding(12), Dock = DockStyle.Fill };
+            Controls.Add(t);
+
+            t.Controls.Add(new Label
+            {
+                Text = L.T("Le raccourci posé sur le Bureau lance un fichier .cmd fait d'après ces choix. Applis à fermer pendant la partie :",
+                           "The desktop shortcut runs a .cmd file made from these choices. Apps to close while playing:"),
+                AutoSize = true, MaximumSize = new Size(460, 0)
+            });
+            _list = new CheckedListBox { CheckOnClick = true, Width = 460, Height = 300, IntegralHeight = false };
+            HashSet<string> chosen = new HashSet<string>(cfg.CutApps.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).Select(x => x.Trim()));
+            foreach (AppGroup g in AppGroups.All) _list.Items.Add(g, chosen.Contains(g.Id));
+            t.Controls.Add(_list);
+
+            FlowLayoutPanel quick = new FlowLayoutPanel { AutoSize = true };
+            Button all = new Button { Text = L.T("Tout cocher", "Check all"), AutoSize = true };
+            Button none = new Button { Text = L.T("Tout décocher", "Uncheck all"), AutoSize = true };
+            all.Click += (s, e) => { for (int i = 0; i < _list.Items.Count; i++) _list.SetItemChecked(i, true); };
+            none.Click += (s, e) => { for (int i = 0; i < _list.Items.Count; i++) _list.SetItemChecked(i, false); };
+            quick.Controls.Add(all);
+            quick.Controls.Add(none);
+            t.Controls.Add(quick);
+
+            _discord = Check(t, L.T("Discord : vider sa mémoire toutes les 30 secondes pendant la partie", "Discord: empty its memory every 30 seconds while playing"), cfg.TrimDiscord);
+            _power = Check(t, L.T("Plan d'alimentation « Performances élevées »", "\"High performance\" power plan"), cfg.PowerPlan);
+            _defender = Check(t, L.T("Microsoft Defender : couper la protection en temps réel pendant la partie", "Microsoft Defender: turn real-time protection off while playing"), cfg.Defender);
+            _intro = Check(t, L.T("Passer l'intro", "Skip the intro"), cfg.SkipIntro);
+            _bypass = Check(t, L.T("Lancer le jeu directement, sans ouvrir le lanceur", "Start the game directly, without opening the launcher"), cfg.Bypass);
+
+            t.Controls.Add(new Label
+            {
+                Text = L.T("Fermer des services demande les droits administrateur : Windows le demandera au lancement. Tout est rétabli à la fermeture du jeu, sauf le plan d'alimentation.",
+                           "Closing services needs administrator rights: Windows asks at launch. Everything comes back when the game closes, except the power plan."),
+                AutoSize = true, MaximumSize = new Size(460, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(3, 8, 3, 8)
+            });
+
+            FlowLayoutPanel buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill };
+            Button ok = new Button { Text = L.T("Créer le raccourci", "Create the shortcut"), AutoSize = true, DialogResult = DialogResult.OK };
+            Button cancel = new Button { Text = L.T("Annuler", "Cancel"), AutoSize = true, DialogResult = DialogResult.Cancel };
+            buttons.Controls.Add(ok);
+            buttons.Controls.Add(cancel);
+            t.Controls.Add(buttons);
+            AcceptButton = ok;
+            CancelButton = cancel;
+            ok.Click += (s, e) => Store();
+        }
+
+        private static CheckBox Check(TableLayoutPanel t, string text, bool on)
+        {
+            CheckBox c = new CheckBox { Text = text, Checked = on, AutoSize = true, MaximumSize = new Size(460, 0) };
+            t.Controls.Add(c);
+            return c;
+        }
+
+        private void Store()
+        {
+            _cfg.CutApps = string.Join(",", _list.CheckedItems.Cast<AppGroup>().Select(g => g.Id).ToArray());
+            _cfg.TrimDiscord = _discord.Checked;
+            _cfg.PowerPlan = _power.Checked;
+            _cfg.Defender = _defender.Checked;
+            _cfg.SkipIntro = _intro.Checked;
+            _cfg.Bypass = _bypass.Checked;
+        }
+    }
+
+    static class ShortcutMaker
+    {
+        private const string CmdName = "amertune-jouer.cmd";
+        private const string PsName = "amertune-menage.ps1";
+
+        /// Écrit le .cmd et son script PowerShell à côté du lanceur, puis le raccourci sur le Bureau.
+        /// env/args : la commande du jeu quand le .cmd le lance directement, sinon null.
+        public static string Write(string root, Config cfg, string exe, Dictionary<string, string> env, List<string> args)
+        {
+            List<AppGroup> groups = cfg.CutApps.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(id => AppGroups.Find(id.Trim())).Where(g => g != null).ToList();
+            bool cutExplorer = groups.Any(g => g.Id == "explorer");
+            bool needsAdmin = groups.Any(g => g.NeedsAdmin) || cfg.Defender;
+            bool cleanup = groups.Count > 0;
+            bool bypass = env != null && args != null;
+
+            Directory.CreateDirectory(Path.Combine(root, "cache"));
+            Directory.CreateDirectory(Path.Combine(root, "logs"));
+            UTF8Encoding utf8 = new UTF8Encoding(false);
+            File.WriteAllText(Path.Combine(root, PsName), Ps(groups, cutExplorer).Replace("\n", "\r\n"), new UTF8Encoding(true));
+
+            StringBuilder b = new StringBuilder();
+            b.AppendLine("@echo off");
+            b.AppendLine("chcp 65001 >nul");
+            b.AppendLine("title Amertune");
+            b.AppendLine("rem Fait par Amertune Launcher le " + DateTime.Now.ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture) + ". Pour le changer, recree-le depuis le lanceur.");
+            b.AppendLine("rem Applis fermees : " + (groups.Count == 0 ? "aucune" : string.Join(", ", groups.Select(g => g.Id).ToArray())));
+            b.AppendLine("set \"ROOT=%~dp0\"");
+            if (needsAdmin)
+            {
+                b.AppendLine("net session >nul 2>&1");
+                b.AppendLine("if %errorlevel% neq 0 (");
+                b.AppendLine("    powershell -NoProfile -Command \"Start-Process -FilePath '%~f0' -Verb RunAs\"");
+                b.AppendLine("    exit /b");
+                b.AppendLine(")");
+            }
+            b.AppendLine("cd /d \"%ROOT%\"");
+            b.AppendLine("echo.");
+            b.AppendLine("echo   AMERTUNE");
+            b.AppendLine("echo.");
+            b.AppendLine("del \"%ROOT%cache\\amertune-fin.flag\" >nul 2>&1");
+            if (cleanup) b.AppendLine("powershell -NoProfile -ExecutionPolicy Bypass -File \"%ROOT%" + PsName + "\" -Mode stop");
+            if (cfg.PowerPlan)
+            {
+                b.AppendLine("powercfg /setactive SCHEME_MIN >nul 2>&1");
+                b.AppendLine("echo      Plan d'alimentation : performances elevees.");
+            }
+            if (cfg.Defender)
+            {
+                b.AppendLine("powershell -NoProfile -Command \"Set-MpPreference -DisableRealtimeMonitoring $true -DisableBehaviorMonitoring $true -DisableIOAVProtection $true -DisableScriptScanning $true\" >nul 2>&1");
+                b.AppendLine("echo      Defender : protection en temps reel coupee ^(si la protection contre les falsifications le permet^).");
+            }
+            if (cfg.TrimDiscord)
+            {
+                b.AppendLine("start \"\" /b powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"%ROOT%" + PsName + "\" -Mode discord");
+                b.AppendLine("echo      Discord : memoire videe toutes les 30 secondes.");
+            }
+            b.AppendLine("echo.");
+
+            if (bypass)
+            {
+                b.AppendLine("rem ---- Lancement direct, reglages du lanceur au moment de la creation ----");
+                b.AppendLine("for /f \"delims==\" %%V in ('set LARP_ 2^>nul') do set \"%%V=\"");
+                foreach (var kv in env.OrderBy(k => k.Key, StringComparer.Ordinal))
+                    b.AppendLine("set \"" + kv.Key + "=" + Esc(kv.Value) + "\"");
+                b.AppendLine("echo      Bon jeu. Journal : %ROOT%logs\\play.log");
+                b.AppendLine("\"" + Esc(exe) + "\" " + Esc(string.Join(" ", args)) + " > \"%ROOT%logs\\play.log\" 2>&1");
+            }
+            else
+            {
+                b.AppendLine("echo      Lance le jeu depuis le lanceur.");
+                b.AppendLine("start \"\" /wait \"%ROOT%" + Path.GetFileName(Application.ExecutablePath) + "\"");
+                b.AppendLine("powershell -NoProfile -ExecutionPolicy Bypass -File \"%ROOT%" + PsName + "\" -Mode wait");
+            }
+
+            b.AppendLine("echo.");
+            b.AppendLine("echo   Jeu ferme. Remise en etat...");
+            b.AppendLine("type nul > \"%ROOT%cache\\amertune-fin.flag\"");
+            if (cfg.Defender)
+                b.AppendLine("powershell -NoProfile -Command \"Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false -DisableScriptScanning $false\" >nul 2>&1");
+            if (cleanup) b.AppendLine("powershell -NoProfile -ExecutionPolicy Bypass -File \"%ROOT%" + PsName + "\" -Mode restore");
+            b.AppendLine("exit /b");
+
+            string cmd = Path.Combine(root, CmdName);
+            File.WriteAllText(cmd, b.ToString().Replace("\r\n", "\n").Replace("\n", "\r\n"), utf8);
+
+            // Raccourci sur le Bureau, qui mène au .cmd.
+            string lnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Amertune.lnk");
+            Type shellType = Type.GetTypeFromProgID("WScript.Shell");
+            object shell = Activator.CreateInstance(shellType);
+            try
+            {
+                object sc = shellType.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { lnk });
+                Type t = sc.GetType();
+                t.InvokeMember("TargetPath", BindingFlags.SetProperty, null, sc, new object[] { cmd });
+                t.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, sc, new object[] { root });
+                t.InvokeMember("IconLocation", BindingFlags.SetProperty, null, sc, new object[] { Application.ExecutablePath + ",0" });
+                t.InvokeMember("Description", BindingFlags.SetProperty, null, sc, new object[] { "Amertune" });
+                t.InvokeMember("Save", BindingFlags.InvokeMethod, null, sc, null);
+                Marshal.ReleaseComObject(sc);
+            }
+            finally { Marshal.ReleaseComObject(shell); }
+            return lnk;
+        }
+
+        /// % doublé pour un .cmd.
+        private static string Esc(string v) { return v.Replace("%", "%%"); }
+
+        private static string PsList(IEnumerable<string> items)
+        {
+            string[] a = items.Distinct().Select(x => "'" + x.Replace("'", "''") + "'").ToArray();
+            return a.Length == 0 ? "@()" : "@(" + string.Join(",", a) + ")";
+        }
+
+        private static string Ps(List<AppGroup> groups, bool cutExplorer)
+        {
+            StringBuilder p = new StringBuilder();
+            p.AppendLine("# Fait par Amertune Launcher : ferme les applis choisies pendant la partie, puis les retablit.");
+            p.AppendLine("#   -Mode stop | restore | wait | discord");
+            p.AppendLine("param([string]$Mode = 'stop')");
+            p.AppendLine("$root = Split-Path -Parent $MyInvocation.MyCommand.Path");
+            p.AppendLine("$state = Join-Path $root 'cache\\amertune-services-arretes.txt'");
+            p.AppendLine("$fin = Join-Path $root 'cache\\amertune-fin.flag'");
+            p.AppendLine("$winlogon = 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon'");
+            p.AppendLine("$serviceNames = " + PsList(groups.SelectMany(g => g.Services)));
+            p.AppendLine("$serviceDisplay = " + PsList(groups.SelectMany(g => g.ServiceNames)));
+            p.AppendLine("$procs = " + PsList(groups.SelectMany(g => g.Processes)));
+            p.AppendLine("$cutExplorer = $" + (cutExplorer ? "true" : "false"));
+            p.Append(@"
+function Kill-List($names) {
+    if ($names.Count -eq 0) { return }
+    Get-Process -Name $names -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+}
+function Game-Running { [bool](Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'larp*' }) }
+
+switch ($Mode) {
+  'stop' {
+    $stopped = @()
+    foreach ($s in Get-Service) {
+        if ($s.Status -ne 'Running') { continue }
+        $hit = $serviceNames -contains $s.Name
+        if (-not $hit) { foreach ($d in $serviceDisplay) { if ($s.DisplayName -like $d) { $hit = $true; break } } }
+        if ($hit) { try { Stop-Service -Name $s.Name -Force -NoWait -ErrorAction Stop; $stopped += $s.Name } catch {} }
+    }
+    Set-Content -LiteralPath $state -Value $stopped -Encoding UTF8
+    Write-Host ('     Services arretes : ' + $stopped.Count)
+    Kill-List $procs
+    Start-Sleep -Milliseconds 800
+    Kill-List $procs
+    Write-Host '     Applis fermees.'
+    if ($cutExplorer) {
+        Set-ItemProperty -Path $winlogon -Name AutoRestartShell -Value 0 -Type DWord
+        Get-Process -Name explorer -ErrorAction SilentlyContinue | Stop-Process -Force
+        Start-Sleep -Milliseconds 800
+        Kill-List @('SearchHost','StartMenuExperienceHost','ShellExperienceHost','TextInputHost')
+        Write-Host '     Explorateur Windows coupe (il revient apres la partie).'
+    }
+  }
+  'restore' {
+    if ($cutExplorer) {
+        Set-ItemProperty -Path $winlogon -Name AutoRestartShell -Value 1 -Type DWord
+        if (-not (Get-Process -Name explorer -ErrorAction SilentlyContinue)) {
+            & runas.exe /trustlevel:0x20000 ""$env:windir\explorer.exe"" 2>$null
+            Start-Sleep -Seconds 3
+            if (-not (Get-Process -Name explorer -ErrorAction SilentlyContinue)) { Start-Process ""$env:windir\explorer.exe"" }
+        }
+        Write-Host '     Explorateur relance.'
+    }
+    if (Test-Path -LiteralPath $state) {
+        foreach ($n in (Get-Content -LiteralPath $state)) { if ($n) { Start-Service -Name $n -ErrorAction SilentlyContinue } }
+        Remove-Item -LiteralPath $state -ErrorAction SilentlyContinue
+        Write-Host '     Services relances.'
+    }
+  }
+  'wait' {
+    Start-Sleep -Seconds 2
+    while (Game-Running) { Start-Sleep -Seconds 2 }
+  }
+  'discord' {
+    Add-Type -Namespace W -Name Trim -MemberDefinition '[DllImport(""psapi.dll"")] public static extern bool EmptyWorkingSet(IntPtr h);'
+    $seen = $false; $t0 = Get-Date
+    while (-not (Test-Path -LiteralPath $fin)) {
+        Get-Process -Name Discord -ErrorAction SilentlyContinue | ForEach-Object { try { [void][W.Trim]::EmptyWorkingSet($_.Handle) } catch {} }
+        for ($i = 0; $i -lt 30; $i++) {
+            if (Test-Path -LiteralPath $fin) { break }
+            if (Game-Running) { $seen = $true }
+            elseif ($seen -or ((Get-Date) - $t0).TotalMinutes -gt 15) { exit }
+            Start-Sleep -Seconds 1
+        }
+    }
+  }
+}
+");
+            return p.ToString();
         }
     }
 
