@@ -95,6 +95,11 @@ pub struct Title {
 }
 
 impl Title {
+    /// The offline achievements' record (`crate::achievements`), beside the storage folder.
+    pub fn achievements_file(&self) -> PathBuf {
+        self.storage.with_file_name("achievements.json")
+    }
+
     /// Id, store id and storage quota from the manifest (zero or empty
     /// where it has none); the storage folder is left for the caller.
     pub fn from_manifest(text: &str) -> Title {
@@ -179,6 +184,7 @@ fn elements(text: &str) -> Vec<(String, String)> {
 static TITLE: Mutex<Option<Title>> = Mutex::new(None);
 
 pub fn set_title(title: Title) {
+    crate::achievements::bind_title(&title);
     *TITLE.lock().unwrap_or_else(|e| e.into_inner()) = Some(title);
 }
 

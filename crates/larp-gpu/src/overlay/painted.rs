@@ -7,6 +7,7 @@ mod canvas;
 mod paint;
 mod screen;
 mod small;
+pub(super) mod toast;
 
 pub(super) use screen::frame as screen_frame;
 

@@ -19,6 +19,7 @@ AMER is built on top of the work of upstream developers and community contributo
 amertune is a fork of AMER by **41437** ([41437y/amertune](https://github.com/41437y/amertune)), GNU GPL v3.0 or later. It adds first-person aiming, fields of view and camera cycling, the F12 counter, per-CPU builds and Amertune Launcher (`launcher-tune/`), and ports:
 
 - **[nogueiraaaabb/aura](https://github.com/nogueiraaaabb/aura)** (GNU GPL v3.0 or later) — dynamic object detail distance (`LARP_DYN_LOD`), console instruction patching for CPUs without SSE4a / MONITORX / CLZERO (`crates/larp-loader/src/console_insn.rs`), and frame thread priority.
+- **[larp-more-better](https://github.com/larp-more-better/larp-more-better)** v0.7.0 (GNU GPL v3.0 or later) — the offline achievements (`crates/larp-hle/src/achievements*`), their notices drawn here by the overlay.
 - **PengVIn** ([Radicle `rad:z2K8fticzSEZb5PF9YDFk2GHY3V3b`](https://radicle.network/nodes/iris.radicle.network/rad%3Az2K8fticzSEZb5PF9YDFk2GHY3V3b), GNU GPL v3.0) — fast whole-buffer decompression through libdeflate with zlib as fallback (`crates/larp-hle/src/modules/dstorage.rs`), and the vignette and depth-of-field removal (`apps/larp/src/title_look.rs`).
 
 ## Third-Party Libraries

@@ -244,6 +244,17 @@ pub(crate) fn hide_top() {
     take_away(Place::Top);
 }
 
+/// Shows at the middle of the top, from the next present on, the picture `painter` paints.
+pub(crate) fn show_painted_at_top(painter: Painter) {
+    put_content(Place::Top, Content::Painted(painter));
+}
+
+/// Shows an achievement's notice at the top for a few seconds (after those already waiting):
+/// `heading` ("Achievement Unlocked · 40G") over `title`, with a dot in the tier's `colour`.
+pub fn achievement_toast(heading: &str, title: &str, colour: [u8; 3]) {
+    painted::toast::push(heading, title, colour);
+}
+
 /// Whether a panel is to be drawn.
 pub(crate) fn shown() -> bool {
     SHOWN.load(Ordering::Acquire)
