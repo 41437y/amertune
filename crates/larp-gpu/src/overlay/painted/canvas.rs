@@ -18,6 +18,8 @@ pub(crate) struct Canvas {
     pub face: Face,
     /// The layout's scale (pixels a reference unit): figures up to 21 units are drawn larger.
     pub k: f32,
+    /// Whether texts get their dark halo (off for a glow drawn under a text).
+    pub halo: bool,
 }
 
 /// A text's face: Segoe UI, or Windows' own Bahnschrift, semibold and a little narrow (Segoe UI
@@ -53,6 +55,7 @@ impl Canvas {
             px: vec![0; (w * h * 4) as usize],
             face: Face::Plain,
             k: 1.0,
+            halo: true,
         }
     }
 
@@ -79,21 +82,6 @@ impl Canvas {
             for x in x0..=x1 {
                 let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
                 self.put(x, y, color, (r + 0.5 - d).clamp(0.0, 1.0));
-            }
-        }
-    }
-
-    /// A capsule of `color` at `alpha`: `w` x `h` from `(x, y)`, its ends round, its edge smoothed.
-    #[allow(clippy::too_many_arguments)]
-    pub fn capsule(&mut self, x: f32, y: f32, w: f32, h: f32, color: [u8; 3], alpha: f32) {
-        let r = (h / 2.0).min(w / 2.0);
-        let (cy, left, right) = (y + h / 2.0, x + r, x + w - r);
-        for py in (y - 1.0).floor() as i32..=(y + h + 1.0).ceil() as i32 {
-            for px in (x - 1.0).floor() as i32..=(x + w + 1.0).ceil() as i32 {
-                let (fx, fy) = (px as f32 + 0.5, py as f32 + 0.5);
-                let dx = if fx < left { left - fx } else if fx > right { fx - right } else { 0.0 };
-                let d = (dx * dx + (fy - cy) * (fy - cy)).sqrt();
-                self.put(px, py, color, (r + 0.5 - d).clamp(0.0, 1.0) * alpha);
             }
         }
     }
@@ -158,6 +146,9 @@ impl Canvas {
             (0, -off, [0u8, 0, 0], 0.30 * alpha),
             (0, 0, color, alpha),
         ] {
+            if !self.halo && c != color {
+                continue;
+            }
             for yy in 0..h {
                 for xx in 0..w {
                     let m = mask[(yy * w + xx) as usize];

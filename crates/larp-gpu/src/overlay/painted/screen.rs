@@ -36,6 +36,8 @@ const GOOD: [u8; 3] = [86, 214, 140];
 const FAIR: [u8; 3] = [250, 226, 80];
 const LOW: [u8; 3] = [255, 150, 56];
 const POOR: [u8; 3] = [255, 92, 88];
+/// "Smooth": a light green, lit by a halo of [`GOOD`].
+const GLOW: [u8; 3] = [190, 255, 214];
 
 /// The highest rate the counter shows.
 const SHOWN_MAX: f64 = 60.0;
@@ -251,17 +253,16 @@ fn paint(s: &Shot) -> Canvas {
         x += c.text(x * k, top * k, size * k, *weight, *colour, 1.0, Align::Left, t) / k;
     }
     if s.counted && s.smooth {
-        // "Smooth" on a highlight: a capsule of the good rate's green behind the word.
+        // "Smooth", softly lit: a faint green halo around the word, then the word in a light green.
         let word = "Smooth";
-        let mut measure = Canvas::new((300.0 * k).ceil() as u32, h);
-        measure.k = k;
-        let width = measure.text(0.0, 0.0, size * k, 600, O_WHITE, 1.0, Align::Left, word) / k;
-        let (padx, ph) = (8.0, 24.0);
-        x += 12.0;
-        c.capsule(x * k, (mid - ph / 2.0) * k, (width + 2.0 * padx) * k, ph * k, GOOD, 0.85);
+        x += 14.0;
         let top = mid - size * 0.62;
-        c.text((x + padx) * k, top * k, size * k, 600, [16, 40, 28], 1.0, Align::Left, word);
-        x += width + 2.0 * padx;
+        c.halo = false;
+        for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0), (-0.7, -0.7), (0.7, 0.7), (-0.7, 0.7), (0.7, -0.7)] {
+            c.text((x + dx * 1.6) * k, (top + dy * 1.6) * k, size * k, 600, GOOD, 0.22, Align::Left, word);
+        }
+        c.halo = true;
+        x += c.text(x * k, top * k, size * k, 600, GLOW, 1.0, Align::Left, word) / k;
     }
     // Cut to what it took: the same room at both ends.
     let w = (((x + pad) * k).ceil() as u32).min(c.w);
