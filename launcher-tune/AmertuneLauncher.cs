@@ -348,6 +348,8 @@ namespace Amertune
         private bool _loading = true;
 
         private TextBox _txtGame;
+        private Button _btnUpdate;
+        private Updater.Release _latest;
         private Label _lblGameState, _lblCpu, _lblExe, _lblGpu, _lblSharp, _lblStatus;
         private ComboBox _cbCpu, _cbUpscaler, _cbScale, _cbFrameGen;
         private RadioButton _rbSeriesS, _rbSeriesX;
@@ -375,6 +377,8 @@ namespace Amertune
             LoadIntoUi();
             _loading = false;
             RefreshState();
+            Updater.CleanupOld();
+            Shown += (s, e) => CheckForUpdate();
         }
 
         /// Le dossier d'AMER : celui du lanceur, ou son parent s'il est rangé dans un sous-dossier.
@@ -411,6 +415,9 @@ namespace Amertune
             Label by = new Label { Text = L.T("fork d'AMER, par 41437", "AMER fork, by 41437"), ForeColor = SystemColors.GrayText, AutoSize = true, Margin = new Padding(3, 0, 3, 8) };
             main.Controls.Add(title);
             main.Controls.Add(by);
+            _btnUpdate = new Button { AutoSize = true, Visible = false, Anchor = AnchorStyles.Left | AnchorStyles.Right, BackColor = Color.FromArgb(255, 236, 179), Margin = new Padding(3, 0, 3, 8) };
+            _btnUpdate.Click += (s, e) => RunUpdate();
+            main.Controls.Add(_btnUpdate);
 
             // Jeu
             GroupBox gGame = Group(L.T("Jeu", "Game"));
@@ -749,6 +756,70 @@ namespace Amertune
             t.Start();
         }
 
+        // ---------------- Mises à jour ----------------
+
+        private void CheckForUpdate()
+        {
+            Thread t = new Thread(() =>
+            {
+                Updater.Release r = Updater.Latest();
+                if (r == null || !Updater.IsNewer(r.Version, Updater.InstalledVersion(_root))) return;
+                try
+                {
+                    BeginInvoke((Action)(() =>
+                    {
+                        _latest = r;
+                        _btnUpdate.Text = string.Format(L.T("Nouvelle version {0} disponible : mettre à jour", "New version {0} available: update"), r.Tag);
+                        _btnUpdate.Visible = true;
+                    }));
+                }
+                catch { }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private void RunUpdate()
+        {
+            if (_latest == null) return;
+            if (Process.GetProcesses().Any(p => { try { return p.ProcessName.StartsWith("larp", StringComparison.OrdinalIgnoreCase); } catch { return false; } }))
+            {
+                MessageBox.Show(this, L.T("Ferme le jeu avant de mettre à jour.", "Close the game before updating."), "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            _btnUpdate.Enabled = false;
+            SetBusy(true, L.T("Téléchargement de la mise à jour…", "Downloading the update…"));
+            Updater.Release r = _latest;
+            Thread t = new Thread(() =>
+            {
+                try
+                {
+                    Updater.Apply(_root, r, (p, txt) => BeginInvoke((Action)(() =>
+                    {
+                        _progress.Value = Math.Max(0, Math.Min(100, p));
+                        _lblStatus.Text = txt;
+                    })));
+                    BeginInvoke((Action)(() =>
+                    {
+                        MessageBox.Show(this, string.Format(L.T("Mise à jour {0} installée. Le lanceur va redémarrer.", "Update {0} installed. The launcher will restart."), r.Tag), "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        try { Process.Start(Path.Combine(_root, "AmertuneLauncher.exe")); } catch { }
+                        Close();
+                    }));
+                }
+                catch (Exception ex)
+                {
+                    BeginInvoke((Action)(() =>
+                    {
+                        SetBusy(false, "");
+                        _btnUpdate.Enabled = true;
+                        MessageBox.Show(this, L.T("Mise à jour impossible :\n", "Update failed:\n") + ex.Message, "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }));
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
         private void OpenShortcutMaker()
         {
             if (!_btnPlay.Enabled)
@@ -1057,6 +1128,161 @@ namespace Amertune
         }
     }
 
+
+    // ------------------------------------------------------------------------
+    // Mises à jour depuis les releases GitHub du dépôt.
+    // La version installée est dans version.txt (écrit par tools\make-release.ps1).
+    // ------------------------------------------------------------------------
+    static class Updater
+    {
+        public const string Repo = "41437y/amertune";
+
+        public sealed class Release
+        {
+            public string Tag, Version, ZipUrl, ZipName, SumsUrl;
+        }
+
+        // Fichiers et dossiers de l'utilisateur, jamais touchés par une mise à jour.
+        private static readonly string[] Keep = { "amertune-launcher.ini", "amertune-env.ini", "game-dir.txt", "amertune-jouer.cmd", "amertune-menage.ps1" };
+        private static readonly string[] KeepDirs = { "data/", "cache/", "logs/", "mods/" };
+
+        public static string InstalledVersion(string root)
+        {
+            try
+            {
+                string f = Path.Combine(root, "version.txt");
+                if (File.Exists(f)) return File.ReadAllText(f).Trim();
+            }
+            catch { }
+            return "0";
+        }
+
+        private static int[] Parse(string v)
+        {
+            MatchCollection m = Regex.Matches(v ?? "", @"\d+");
+            int[] r = new int[4];
+            for (int i = 0; i < Math.Min(4, m.Count); i++) int.TryParse(m[i].Value, out r[i]);
+            return r;
+        }
+
+        public static bool IsNewer(string candidate, string installed)
+        {
+            int[] a = Parse(candidate), b = Parse(installed);
+            for (int i = 0; i < 4; i++) { if (a[i] != b[i]) return a[i] > b[i]; }
+            return false;
+        }
+
+        /// La dernière release publiée, ou null (pas de réseau, rien de publié…).
+        public static Release Latest()
+        {
+            try
+            {
+                ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create("https://api.github.com/repos/" + Repo + "/releases/latest");
+                req.UserAgent = "Amertune-Launcher";
+                req.Accept = "application/vnd.github+json";
+                req.Timeout = 8000;
+                string json;
+                using (WebResponse resp = req.GetResponse())
+                using (StreamReader sr = new StreamReader(resp.GetResponseStream()))
+                    json = sr.ReadToEnd();
+
+                Release r = new Release();
+                Match tag = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"");
+                if (!tag.Success) return null;
+                r.Tag = tag.Groups[1].Value;
+                foreach (Match m in Regex.Matches(json, "\"browser_download_url\"\\s*:\\s*\"([^\"]+)\""))
+                {
+                    string url = m.Groups[1].Value;
+                    string name = Uri.UnescapeDataString(url.Substring(url.LastIndexOf('/') + 1));
+                    if (Regex.IsMatch(name, @"^amertune-v[\d.]+-Win64\.zip$", RegexOptions.IgnoreCase)) { r.ZipUrl = url; r.ZipName = name; }
+                    else if (name.Equals("SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase)) r.SumsUrl = url;
+                }
+                if (r.ZipUrl == null) return null;
+                // La version vient du nom du zip (le tag peut être écrit autrement).
+                r.Version = Regex.Match(r.ZipName, @"v([\d.]+)-Win64", RegexOptions.IgnoreCase).Groups[1].Value;
+                return r;
+            }
+            catch { return null; }
+        }
+
+        public static void Apply(string root, Release r, Action<int, string> report)
+        {
+            string tmpZip = Path.Combine(Path.GetTempPath(), "amertune-update-" + Guid.NewGuid().ToString("N") + ".zip");
+            try
+            {
+                Downloader.Download(r.ZipUrl, tmpZip, null, (p, txt) => report(p * 9 / 10, r.ZipName + " " + txt));
+
+                // Empreinte publiée avec la release, si elle y est.
+                if (r.SumsUrl != null)
+                {
+                    string sums = Path.Combine(Path.GetTempPath(), "amertune-sums-" + Guid.NewGuid().ToString("N") + ".txt");
+                    try
+                    {
+                        Downloader.Download(r.SumsUrl, sums, null, (p, txt) => { });
+                        foreach (string line in File.ReadAllLines(sums))
+                        {
+                            string[] parts = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                            if (parts.Length >= 2 && parts[1].TrimStart(new[] { '*' }).Equals(r.ZipName, StringComparison.OrdinalIgnoreCase)
+                                && !parts[0].Equals(Downloader.Sha256(tmpZip), StringComparison.OrdinalIgnoreCase))
+                                throw new InvalidDataException(L.T("Empreinte SHA-256 incorrecte : ", "SHA-256 mismatch: ") + r.ZipName);
+                        }
+                    }
+                    finally { try { File.Delete(sums); } catch { } }
+                }
+
+                report(92, L.T("Installation…", "Installing…"));
+                string self = Path.GetFullPath(Application.ExecutablePath);
+                using (ZipArchive zip = ZipFile.OpenRead(tmpZip))
+                {
+                    foreach (ZipArchiveEntry e in zip.Entries)
+                    {
+                        string n = e.FullName.Replace('\\', '/');
+                        int slash = n.IndexOf('/');
+                        if (slash < 0) continue;                  // tout est dans le dossier amertune-vX-Win64/
+                        string rel = n.Substring(slash + 1);
+                        if (rel.Length == 0 || rel.EndsWith("/")) continue;
+                        if (Keep.Any(k => rel.Equals(k, StringComparison.OrdinalIgnoreCase))) continue;
+                        if (KeepDirs.Any(d => rel.StartsWith(d, StringComparison.OrdinalIgnoreCase))) continue;
+                        if (rel.Contains("..")) continue;
+
+                        string dst = Path.GetFullPath(Path.Combine(root, rel.Replace('/', '\\')));
+                        if (!dst.StartsWith(Path.GetFullPath(root), StringComparison.OrdinalIgnoreCase)) continue;
+                        Directory.CreateDirectory(Path.GetDirectoryName(dst));
+                        string tmp = dst + ".update.tmp";
+                        e.ExtractToFile(tmp, true);
+                        if (string.Equals(dst, self, StringComparison.OrdinalIgnoreCase))
+                        {
+                            // L'exe en cours ne peut pas être remplacé, mais il peut être renommé.
+                            string old = self + ".old";
+                            try { if (File.Exists(old)) File.Delete(old); } catch { }
+                            File.Move(self, old);
+                            File.Move(tmp, self);
+                        }
+                        else
+                        {
+                            if (File.Exists(dst)) File.Delete(dst);
+                            File.Move(tmp, dst);
+                        }
+                    }
+                }
+                File.WriteAllText(Path.Combine(root, "version.txt"), r.Version, new UTF8Encoding(false));
+                report(100, L.T("Mise à jour installée.", "Update installed."));
+            }
+            finally { try { if (File.Exists(tmpZip)) File.Delete(tmpZip); } catch { } }
+        }
+
+        /// Supprime l'ancien lanceur laissé par une mise à jour.
+        public static void CleanupOld()
+        {
+            try
+            {
+                string old = Path.GetFullPath(Application.ExecutablePath) + ".old";
+                if (File.Exists(old)) File.Delete(old);
+            }
+            catch { }
+        }
+    }
     // ------------------------------------------------------------------------
     // Raccourci de lancement : un .cmd fait sur mesure + un raccourci sur le Bureau
     // ------------------------------------------------------------------------
@@ -1577,7 +1803,7 @@ switch ($Mode) {
             finally { SafeDelete(tmpZip); }
         }
 
-        private static void Download(string url, string dest, string sha, Action<int, string> progress)
+        internal static void Download(string url, string dest, string sha, Action<int, string> progress)
         {
             HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
             req.UserAgent = "Amertune-Launcher/1.0";
@@ -1603,11 +1829,11 @@ switch ($Mode) {
                     }
                 }
             }
-            if (!string.Equals(Sha256(dest), sha, StringComparison.OrdinalIgnoreCase))
+            if (sha != null && !string.Equals(Sha256(dest), sha, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException(L.T("Empreinte SHA-256 incorrecte : ", "SHA-256 mismatch: ") + Path.GetFileName(url));
         }
 
-        private static string Sha256(string path)
+        internal static string Sha256(string path)
         {
             using (SHA256 h = SHA256.Create())
             using (FileStream fs = File.OpenRead(path))

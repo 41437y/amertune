@@ -47,6 +47,8 @@ La première partie compile les shaders : elle saccade au début, puis tout rest
 | Verrou 6 Go | Tier A et interface en demi-résolution, pour les cartes de 6 Go. |
 | Verrou 8 Go | Budget de 6400 Mo et aucune texture gardée en réserve, pour les cartes de 8 Go. |
 
+Au démarrage, le lanceur vérifie s'il existe une nouvelle version sur GitHub et propose de l'installer en un clic : tes réglages, tes sauvegardes et ton raccourci sont conservés.
+
 Le lanceur se ferme dès que la fenêtre du jeu apparaît. Si le jeu s'arrête avant, il reste ouvert et affiche la fin du journal (`logs\play.log`).
 
 ### Raccourci de lancement
@@ -139,6 +141,8 @@ The first session compiles shaders, so it stutters at first; after that they sta
 | Intro | Skip it or not. |
 | 6 GB lock | Tier A and a half-resolution UI, for 6 GB cards. |
 | 8 GB lock | A 6400 MB budget and no textures kept in reserve, for 8 GB cards. |
+
+On start, the launcher checks GitHub for a new version and offers to install it in one click: your settings, saves and shortcut are kept.
 
 The launcher closes as soon as the game window shows up. If the game stops before that, it stays open and shows the end of the log (`logs\play.log`).
 

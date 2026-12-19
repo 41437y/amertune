@@ -5,7 +5,7 @@
 
 .DESCRIPTION
     Ne prend que ce qui peut etre redistribue, rien de personnel :
-      - racine : AmertuneLauncher.exe, controls.example.ini, et README.md /
+      - racine : AmertuneLauncher.exe, version.txt, controls.example.ini, et README.md /
                  CREDITS.md / LICENSE du depot ;
       - bin    : les 5 larp-<famille>.exe, larp.exe (copie de la version x86-64-v3),
                  SDL3.dll, les DLL Visual C++, D3D12\, shader-replace\.
@@ -56,6 +56,8 @@ Copy-One (Join-Path $AmerDir "controls.example.ini") (Join-Path $stage "controls
 Copy-One (Join-Path $repo "README.md") (Join-Path $stage "README.md")
 Copy-One (Join-Path $repo "CREDITS.md") (Join-Path $stage "CREDITS.md")
 Copy-One (Join-Path $repo "LICENSE") (Join-Path $stage "LICENSE.txt")
+# Version installee, lue par le lanceur pour proposer les mises a jour.
+Set-Content -LiteralPath (Join-Path $stage "version.txt") -Value $Version -Encoding ASCII -NoNewline
 
 # bin
 foreach ($f in $families) { Copy-One (Join-Path $bin "larp-$f.exe") (Join-Path $stage "bin\larp-$f.exe") }
