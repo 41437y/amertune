@@ -245,11 +245,6 @@ pub(crate) fn hide_top() {
     take_away(Place::Top);
 }
 
-/// Shows at the middle of the top, from the next present on, the picture `painter` paints.
-pub(crate) fn show_painted_at_top(painter: Painter) {
-    put_content(Place::Top, Content::Painted(painter));
-}
-
 /// Shows at the middle of the bottom, from the next present on, the picture `painter` paints.
 pub(crate) fn show_painted_at_bottom(painter: Painter) {
     put_content(Place::Bottom, Content::Painted(painter));
