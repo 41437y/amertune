@@ -803,6 +803,15 @@ fn worth_making(strong: usize) -> bool {
     strong > 1
 }
 
+/// The most kept bytes dropped in one frame while the card's use is over its target (`Store::trim`).
+const OVER_STEP: u64 = 64 << 20;
+
+/// Kept textures go while the card's use is over its target (`LARP_KEPT_OVER_DROP=0`: they do not).
+fn over_drop() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_KEPT_OVER_DROP").map_or(true, |v| v.trim() != "0"))
+}
+
 #[cfg(test)]
 #[test]
 fn the_maker_makes_only_textures_something_else_holds() {
@@ -2077,6 +2086,23 @@ impl Store {
         let asked = eff_used.saturating_add(f.reserve()).saturating_sub(f.target());
         if asked == 0 {
             return;
+        }
+        // With the use over the target itself, free space in the texture heaps is no help: it is
+        // holes between live textures, the heaps around them stay, and the count below takes it
+        // for room and drops nothing. Kept textures go then, at most OVER_STEP a frame, so that
+        // heaps empty and are let go (from GIMZZY larp V4.8, GPL-3.0-or-later, found in its
+        // players' logs: the card 500 MB over its target for an hour). `LARP_KEPT_OVER_DROP=0`: off.
+        let over = eff_used.saturating_sub(f.target());
+        if over > 0 && over_drop() {
+            let step = over.min(OVER_STEP);
+            let mut dropped = 0u64;
+            while dropped < step {
+                let Some(bytes) = self.drop_oldest(frame) else { break };
+                dropped += bytes;
+                if self.kept.is_empty() {
+                    break;
+                }
+            }
         }
         let Some([heaps, taken]) = crate::texheap::bytes() else { return };
         let mut free = heaps.saturating_sub(taken) + going;
@@ -3636,3 +3662,4 @@ mod pool_burst_tests {
         assert!(!pool.give(class, cap, 0x3000));
     }
 }
+
