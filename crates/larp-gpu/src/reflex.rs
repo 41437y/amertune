@@ -425,6 +425,80 @@ fn sleep_enabled() -> bool {
     })
 }
 
+/// `LARP_SL_REFLEX_SLEEP`: Streamline's `slReflexSleep` before a tick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SlSleep {
+    /// Skipped while DLSS Frame Generation runs through an unlocker (MFG
+    /// Unlocker, external or the built-in gate patch); the frame markers stay.
+    /// Sleeping on the update thread against the generator's delayed
+    /// completion stalls it 18-22 ms a frame and paces in a sawtooth (VODKA
+    /// 0.8.0, skuza-oss/vodka 12b4397 and 2f8e90c, GPL-3.0-or-later).
+    Auto,
+    Always,
+    Off,
+}
+
+fn parse_sl_sleep(value: &str) -> SlSleep {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "" | "auto" => SlSleep::Auto,
+        "1" | "on" | "true" | "always" => SlSleep::Always,
+        "0" | "off" | "false" => SlSleep::Off,
+        _ => {
+            tracing::warn!(value, "Invalid LARP_SL_REFLEX_SLEEP, using auto");
+            SlSleep::Auto
+        }
+    }
+}
+
+const fn should_sl_sleep(policy: SlSleep, dlss_fg_running: bool, unlocker: bool) -> bool {
+    match policy {
+        SlSleep::Auto => !(dlss_fg_running && unlocker),
+        SlSleep::Always => true,
+        SlSleep::Off => false,
+    }
+}
+
+fn sl_sleep_policy() -> SlSleep {
+    static POLICY: OnceLock<SlSleep> = OnceLock::new();
+    *POLICY.get_or_init(|| {
+        let policy = parse_sl_sleep(&std::env::var("LARP_SL_REFLEX_SLEEP").unwrap_or_default());
+        tracing::info!(?policy, "Reflex: Streamline sleep policy (auto skips it under DLSS-G with an unlocker)");
+        policy
+    })
+}
+
+/// Whether Streamline's sleep runs for this tick ([`SlSleep`]).
+fn sl_sleep_now() -> bool {
+    static SKIPPING: AtomicBool = AtomicBool::new(false);
+    let unlocker = crate::mfg::external_loaded() || crate::mfg::gate_patched();
+    let on = should_sl_sleep(
+        sl_sleep_policy(),
+        crate::slfg::generating() || matches!(crate::dlssfg::running(), Some(crate::dlssfg::Generator::Dlss)),
+        unlocker,
+    );
+    if SKIPPING.swap(!on, Relaxed) == on {
+        tracing::info!(skipped = !on, "Reflex: Streamline sleep before the tick");
+    }
+    on
+}
+
+#[cfg(test)]
+mod sl_sleep_tests {
+    use super::*;
+
+    #[test]
+    fn auto_skips_only_under_an_unlocked_dlss_generator() {
+        assert_eq!(parse_sl_sleep(""), SlSleep::Auto);
+        assert_eq!(parse_sl_sleep(" ON "), SlSleep::Always);
+        assert_eq!(parse_sl_sleep("0"), SlSleep::Off);
+        assert!(!should_sl_sleep(SlSleep::Auto, true, true));
+        assert!(should_sl_sleep(SlSleep::Auto, true, false));
+        assert!(should_sl_sleep(SlSleep::Auto, false, true));
+        assert!(should_sl_sleep(SlSleep::Always, true, true));
+        assert!(!should_sl_sleep(SlSleep::Off, false, false));
+    }
+}
+
 /// The title's update thread is about to run a game tick: the driver's
 /// sleep, then the simulation of a new frame begins.
 pub fn tick_begin() {
@@ -433,7 +507,7 @@ pub fn tick_begin() {
         return;
     };
     let frame = number();
-    if sleep_enabled() {
+    if sleep_enabled() && (!api.streamline || sl_sleep_now()) {
         let _zone = larp_tracy::zone!("Reflex: the driver's sleep before the game tick");
         let before = Instant::now();
         let refused = if api.streamline {

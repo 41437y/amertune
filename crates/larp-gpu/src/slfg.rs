@@ -957,6 +957,16 @@ fn kept_limit(swapchain_buffers: u32) -> usize {
     (swapchain_buffers as usize).saturating_add(2)
 }
 
+/// Whether Streamline's DLSS Frame Generation is switched on now (the last
+/// accepted [`switch`]): `crate::dlssfg::running` knows only the layer's own
+/// generators, and Reflex's sleep policy asks for this one too.
+static GENERATING: AtomicBool = AtomicBool::new(false);
+
+/// Whether Streamline's DLSS Frame Generation generates now ([`GENERATING`]).
+pub(crate) fn generating() -> bool {
+    GENERATING.load(Acquire)
+}
+
 fn switch(functions: &Functions, state: &mut State, on: bool, wanted: u32, size: [u32; 2]) {
     let Some(set_options) = functions.dlssg_set_options else { return };
     let viewport = abi::ViewportHandle::new(VIEWPORT_FG);
@@ -1012,6 +1022,7 @@ fn switch(functions: &Functions, state: &mut State, on: bool, wanted: u32, size:
         }
         state.on = on;
         state.generated = generated;
+        GENERATING.store(on, Release);
         if on && !crate::mfg::gate_patched() {
             crate::mfg::try_unlock_loaded_providers();
             let unlocked = crate::mfg::effective_max_generated(state.native_most.max(1)).clamp(1, 5);
