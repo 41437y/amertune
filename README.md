@@ -74,6 +74,12 @@ Quelques lignes utiles :
 - `LARP_SHADER_REPLACE=0` : sans les shaders de remplacement d'AMER. À essayer sur une carte AMD si le jeu plante au lancement dans `amdxc64.dll`.
 - `LARP_ACHIEVEMENTS=0` : sans les succès hors ligne. `LARP_EXIT_GAME=0` : le « Quitter » du menu pause redevient celui du jeu.
 
+## Nouveautés de la 1.0.6
+
+- **Frame gen plus régulière sur RTX 20 et 30** (reprise de VODKA 0.8.0) : avec la génération d'images DLSS en x3 ou x4 via MFG Unlocker, le jeu ne fait plus l'attente Reflex avant chaque image, qui bloquait le processeur et rendait le rythme irrégulier. `LARP_SL_REFLEX_SLEEP=1` la remet.
+- **Nouvelles notifications de succès** : une pastille rose et violette qui s'ouvre depuis un disque à trophée de la couleur du succès, puis se referme.
+- **Ton propre son de succès** : un fichier `achievement-sound.wav` (WAV PCM 16 bits, moins de 4 Mo) dans `data\7952987A\` remplace le son par défaut.
+
 ## Nouveautés de la 1.0.4
 
 - **Succès hors ligne** : enregistrés dans `achievements.json`, avec une notification en bas de l'écran.
@@ -181,6 +187,12 @@ A few useful lines:
 - `LARP_DENSITY=auto`: crowds and traffic thin out (down to 60 %) when the CPU cannot keep up, then come back (up to 100 %). `LARP_DENSITY_TARGET_FPS=30` sets the target, in real frames per second before frame generation. `LARP_DENSITY=0.8` holds the density at 80 %.
 - `LARP_SHADER_REPLACE=0`: without AMER's replacement shaders. Worth a try on an AMD card if the game crashes at launch in `amdxc64.dll`.
 - `LARP_ACHIEVEMENTS=0`: no offline achievements. `LARP_EXIT_GAME=0`: the pause menu's Exit goes back to the game's own.
+
+## What's new in 1.0.6
+
+- **Steadier frame generation on RTX 20 and 30** (from VODKA 0.8.0): with DLSS frame generation at 3x or 4x through MFG Unlocker, the game no longer waits on Reflex before each frame, which held the processor and made the pace uneven. `LARP_SL_REFLEX_SLEEP=1` brings the wait back.
+- **New achievement notices**: a pink and violet pill that opens out from a trophy disc in the achievement's colour, then closes back.
+- **Your own achievement sound**: an `achievement-sound.wav` file (16-bit PCM WAV, under 4 MB) in `data\7952987A\` replaces the default sound.
 
 ## What's new in 1.0.4
 
