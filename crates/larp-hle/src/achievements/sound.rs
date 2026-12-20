@@ -1,6 +1,7 @@
 //! Synthesized 44.1 kHz 16-bit mono PCM WAV chime generator and async Win32 playback.
 //!
-//! Generates non-jarring harmonic unlock chimes in memory (Standard warm 2-note
+//! Plays amertune's own unlock sound (embedded, [`DEFAULT_WAV`]); the chimes below are its
+//! fallback. Generates non-jarring harmonic unlock chimes in memory (Standard warm 2-note
 //! chord and Gold/Mythic ascending shimmer) and optionally loads a user override
 //! from `<data>/achievement-sound.wav` (or `<data>/<title_id>/achievement-sound.wav`).
 
@@ -228,8 +229,22 @@ pub fn play_chime(tier: AchievementTier, volume: u8, override_paths: &[&Path]) {
     let wav = override_paths
         .iter()
         .find_map(|p| load_override_wav(p, volume))
+        .or_else(|| default_wav(volume))
         .unwrap_or_else(|| synthesize_chime_wav(ChimeKind::for_tier(tier), volume));
     play_wav_memory(wav);
+}
+
+/// amertune's own unlock sound (`assets/sounds/achievement.wav`, made with Morphic, GPL-3.0),
+/// at `volume`: played for every tier unless an `achievement-sound.wav` overrides it.
+const DEFAULT_WAV: &[u8] = include_bytes!("../../../../assets/sounds/achievement.wav");
+
+fn default_wav(volume: u8) -> Option<Vec<u8>> {
+    if !validate_wav_bounds(DEFAULT_WAV) {
+        return None;
+    }
+    let mut bytes = DEFAULT_WAV.to_vec();
+    scale_pcm16_wav_in_place(&mut bytes, volume);
+    Some(bytes)
 }
 
 #[cfg(windows)]

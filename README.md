@@ -78,7 +78,7 @@ Quelques lignes utiles :
 
 - **Frame gen plus régulière sur RTX 20 et 30** (reprise de VODKA 0.8.0) : avec la génération d'images DLSS en x3 ou x4 via MFG Unlocker, le jeu ne fait plus l'attente Reflex avant chaque image, qui bloquait le processeur et rendait le rythme irrégulier. `LARP_SL_REFLEX_SLEEP=1` la remet.
 - **Nouvelles notifications de succès** : une pastille rose et violette qui s'ouvre depuis un disque à trophée de la couleur du succès, puis se referme.
-- **Ton propre son de succès** : un fichier `achievement-sound.wav` (WAV PCM 16 bits, moins de 4 Mo) dans `data\7952987A\` remplace le son par défaut.
+- **Un nouveau son de succès**, propre à amertune. Ton propre son : un fichier `achievement-sound.wav` (WAV PCM 16 bits, moins de 4 Mo) dans `data\7952987A\` le remplace.
 
 ## Nouveautés de la 1.0.4
 
@@ -192,7 +192,7 @@ A few useful lines:
 
 - **Steadier frame generation on RTX 20 and 30** (from VODKA 0.8.0): with DLSS frame generation at 3x or 4x through MFG Unlocker, the game no longer waits on Reflex before each frame, which held the processor and made the pace uneven. `LARP_SL_REFLEX_SLEEP=1` brings the wait back.
 - **New achievement notices**: a pink and violet pill that opens out from a trophy disc in the achievement's colour, then closes back.
-- **Your own achievement sound**: an `achievement-sound.wav` file (16-bit PCM WAV, under 4 MB) in `data\7952987A\` replaces the default sound.
+- **A new achievement sound**, amertune's own. Your own sound: an `achievement-sound.wav` file (16-bit PCM WAV, under 4 MB) in `data\7952987A\` replaces it.
 
 ## What's new in 1.0.4
 

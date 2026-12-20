@@ -25,6 +25,8 @@ amertune is a fork of AMER by **41437** ([41437y/amertune](https://github.com/41
 - **GIMZZY larp** V4.8 (GNU GPL v3.0 or later) — kept textures dropped while the card is over its memory target (`LARP_KEPT_OVER_DROP`, `crates/larp-gpu/src/mips.rs`).
 - **PengVIn** ([Radicle `rad:z2K8fticzSEZb5PF9YDFk2GHY3V3b`](https://radicle.network/nodes/iris.radicle.network/rad%3Az2K8fticzSEZb5PF9YDFk2GHY3V3b), GNU GPL v3.0) — fast whole-buffer decompression through libdeflate with zlib as fallback (`crates/larp-hle/src/modules/dstorage.rs`), and the vignette and depth-of-field removal (`apps/larp/src/title_look.rs`).
 
+- **Achievement sound** (`assets/sounds/achievement.wav`) — made for amertune with Morphic, GNU GPL v3.0.
+
 ## Third-Party Libraries
 
 - **SDL3** (`SDL3.dll`) — zlib License (https://libsdl.org/)
