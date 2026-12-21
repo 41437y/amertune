@@ -74,17 +74,13 @@ Quelques lignes utiles :
 - `LARP_SHADER_REPLACE=0` : sans les shaders de remplacement d'AMER. À essayer sur une carte AMD si le jeu plante au lancement dans `amdxc64.dll`.
 - `LARP_ACHIEVEMENTS=0` : sans les succès hors ligne. `LARP_EXIT_GAME=0` : le « Quitter » du menu pause redevient celui du jeu.
 
-## Nouveautés de la 1.1.2
-
-- **Le lanceur prévient quand une mise à jour demande de recompiler les shaders** : la 1.1.1 changeait le traducteur de shaders et trois shaders du pack sans que le lanceur le signale. Après cette mise à jour, il demandera une compilation (une seule fois).
-
 ## Nouveautés de la 1.1.1
 
 - **Visée précise en première personne rétablie** quand on passe en première personne par le cycle des caméras (bouton Affichage) : la visée Ironsight / Remember ne s'activait plus qu'avec l'option forcée.
 - L'option « Vue à la première personne » s'appelle désormais **« Première personne forcée »**.
 - **Lanceur** : demande de recompiler les shaders quand le pack de shaders a changé, et une compilation terminée n'est plus signalée à tort comme un échec.
 - **Corrections d'image reprises de VODKA 0.9** : plus de points noirs qui clignotent sur la route mouillée sous les phares, plus de fenêtres d'immeubles lointaines blanches ou clignotantes la nuit, plus de moiré sur les vêtements, les grillages et les ponts (`LARP_SECONDARY_BIAS=1` le remet), ombres des lampes et des phares mieux dosées, couleur des reflets corrigée.
-- **Pack de shaders mis à jour** (trois shaders) : le lanceur demande de recompiler les shaders une fois.
+- **Pack de shaders et traducteur de shaders mis à jour** : après la mise à jour, clique sur **Compiler les shaders** dans le lanceur (une fois). Le lanceur le demande désormais de lui-même.
 
 ## Nouveautés de la 1.1.0
 
@@ -210,17 +206,13 @@ A few useful lines:
 - `LARP_SHADER_REPLACE=0`: without AMER's replacement shaders. Worth a try on an AMD card if the game crashes at launch in `amdxc64.dll`.
 - `LARP_ACHIEVEMENTS=0`: no offline achievements. `LARP_EXIT_GAME=0`: the pause menu's Exit goes back to the game's own.
 
-## What's new in 1.1.2
-
-- **The launcher says when an update needs the shaders compiled again**: 1.1.1 changed the shader translator and three shaders of the pack without the launcher saying so. After this update, it asks for one compile.
-
 ## What's new in 1.1.1
 
 - **Precise first-person aim works again** when first person is reached through the camera cycle (View button): Ironsight / Remember aim only worked with the forced option.
 - The "First-person view" option is now called **"Forced first person"**.
 - **Launcher**: asks to compile the shaders again when the shader pack changed, and a finished compile is no longer reported as a failure.
 - **Picture fixes from VODKA 0.9**: no more dark speckles flashing on wet roads under headlights, no more distant building windows stuck white or flashing at night, no more moiré on clothing, fences and bridges (`LARP_SECONDARY_BIAS=1` brings the old bias back), better-weighted local shadows from lamps and headlights, corrected reflection colour.
-- **Shader pack updated** (three shaders): the launcher asks to compile the shaders once.
+- **Shader pack and shader translator updated**: after updating, click **Compile shaders** in the launcher (once). The launcher now asks for it by itself.
 
 ## What's new in 1.1.0
 
