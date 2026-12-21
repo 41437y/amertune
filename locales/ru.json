@@ -279,7 +279,7 @@
     "setting.exposure.about": "Сдвиг яркости готового кадра в EV (от -2.0 до +2.0 EV). Работает сразу без перезапуска.",
     "setting.exposure.label": "Экспозиция (EV)",
     "setting.first_person.about": "Вид от первого лица пешком и в авто (встроен в игру, но без штатной кнопки). Также переключается по F7.",
-    "setting.first_person.label": "Вид от 1-го лица",
+    "setting.first_person.label": "Принудительный вид от 1-го лица",
     "setting.first_person_aim.about": "How each aim starts in the first-person view, on foot (left trigger): Classic, the game's assisted aim; Ironsight, precise aim (the layer clicks the right stick for you the moment the game's aim starts); Remember, the mode your last aim ended in. The right stick click still switches during the aim. Never in a vehicle.",
     "setting.first_person_aim.label": "First-person aim",
     "setting.first_person_cycle.about": "The view button (Back) goes through the game's three cameras, then the first-person view, then back to the first camera. Warning: works as intended only with the View button set to change the camera in the game's options (not to open the map). Counts the presses: if it gets out of step, on the game's first camera press F7 twice.",

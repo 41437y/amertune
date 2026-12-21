@@ -277,7 +277,7 @@
     "setting.exposure.about": "Live brightness offset in EV for the finished picture (-2.0 to +2.0 EV). Works immediately without restarting.",
     "setting.exposure.label": "Exposure (EV)",
     "setting.first_person.about": "Enables first-person camera on foot and while driving (shortcut: F7).",
-    "setting.first_person.label": "First-person view",
+    "setting.first_person.label": "Forced first person",
     "setting.first_person_aim.about": "How each aim starts in the first-person view, on foot (left trigger): Classic, the game's assisted aim; Ironsight, precise aim (the layer clicks the right stick for you the moment the game's aim starts); Remember, the mode your last aim ended in. The right stick click still switches during the aim. Never in a vehicle.",
     "setting.first_person_aim.label": "First-person aim",
     "setting.first_person_cycle.about": "View button: the game's three cameras, then first person. Also in the camera menu (D-pad down) as 4.",

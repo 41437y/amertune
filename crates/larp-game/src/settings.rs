@@ -503,7 +503,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "first_person",
         page: Page::Picture,
-        label: "First-person view",
+        label: "Forced first person",
         about: "The view from the character's eyes, on foot and driving (the title has it, no control of its reaches it). F7 switches it too.",
         target: Target::FirstPerson,
         choices: SWITCH,

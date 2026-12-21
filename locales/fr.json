@@ -280,7 +280,7 @@
     "setting.exposure.about": "Décalage de luminosité en direct en EV pour l'image finale (-2,0 à +2,0 EV). Sans redémarrage.",
     "setting.exposure.label": "Exposition (EV)",
     "setting.first_person.about": "Vue depuis les yeux du personnage, à pied et en conduisant (présente dans le jeu, sans commande pour l'activer). F7 la bascule aussi.",
-    "setting.first_person.label": "Vue à la première personne",
+    "setting.first_person.label": "Première personne forcée",
     "setting.first_person_aim.about": "Comment démarre chaque visée en vue à la première personne, à pied (gâchette gauche) : Classic, la visée assistée du jeu ; Ironsight, la visée précise (la couche clique le stick droit pour vous dès que la visée du jeu démarre) ; Remember, le mode dans lequel votre dernière visée s'est terminée. Le clic du stick droit bascule toujours pendant la visée. Jamais en véhicule.",
     "setting.first_person_aim.label": "Visée en première personne",
     "setting.first_person_cycle.about": "Bouton Affichage : les trois caméras du jeu, puis la première personne. Aussi dans le menu caméra (croix bas), en 4.",

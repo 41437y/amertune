@@ -276,7 +276,7 @@
     "setting.exposure.about": "Deslocamento de brilho em tempo real em EV para a imagem final (-2,0 a +2,0 EV). Funciona imediatamente sem reiniciar.",
     "setting.exposure.label": "Exposição (EV)",
     "setting.first_person.about": "A visão dos olhos do personagem, a pé e dirigindo (o jogo tem essa vista, mas nenhum controle a alcança). F7 também alterna.",
-    "setting.first_person.label": "Visão em primeira pessoa",
+    "setting.first_person.label": "Primeira pessoa forçada",
     "setting.first_person_aim.about": "How each aim starts in the first-person view, on foot (left trigger): Classic, the game's assisted aim; Ironsight, precise aim (the layer clicks the right stick for you the moment the game's aim starts); Remember, the mode your last aim ended in. The right stick click still switches during the aim. Never in a vehicle.",
     "setting.first_person_aim.label": "First-person aim",
     "setting.first_person_cycle.about": "The view button (Back) goes through the game's three cameras, then the first-person view, then back to the first camera. Warning: works as intended only with the View button set to change the camera in the game's options (not to open the map). Counts the presses: if it gets out of step, on the game's first camera press F7 twice.",
