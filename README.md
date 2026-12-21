@@ -76,7 +76,7 @@ Quelques lignes utiles :
 
 ## Nouveautés de la 1.1.2
 
-- **Pack de shaders : deux corrections reprises de VODKA 0.9** : les ombres des lampes et des phares sont mieux dosées (moyenne de leurs neuf échantillons), et la couleur des reflets est décodée comme le fait le jeu. Le reste du pack ne change pas.
+- **Pack de shaders : ombres des lampes et des phares mieux dosées** (moyenne de leurs neuf échantillons, reprise de VODKA 0.9). Le reste du pack ne change pas.
 - Le pack change : le lanceur demande de recompiler les shaders une fois.
 
 ## Nouveautés de la 1.1.1
@@ -213,7 +213,7 @@ A few useful lines:
 
 ## What's new in 1.1.2
 
-- **Shader pack: two fixes from VODKA 0.9**: better-weighted local shadows from lamps and headlights (the average of their nine samples), and reflection colour decoded as the game does. The rest of the pack is unchanged.
+- **Shader pack: better-weighted local shadows from lamps and headlights** (the average of their nine samples, from VODKA 0.9). The rest of the pack is unchanged.
 - The pack changes: the launcher asks to compile the shaders once.
 
 ## What's new in 1.1.1
