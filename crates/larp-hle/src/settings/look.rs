@@ -88,9 +88,20 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
         "look.tab.controls",
         &[
             ("look.section.mouse", &["+sensitivity", "+invert_y", "+wheel_invert"]),
-            ("look.section.camera", &["first_person", "first_person_cycle", "first_person_aim", "first_person_fov", "first_person_fov_ironsight", "first_person_fov_vehicle", "+vehicle_auto_center"]),
+            ("look.section.camera", &["+vehicle_auto_center"]),
             ("look.section.vehicle", &["*keyboard_driving"]),
             ("look.section.pad", &["+controls", "+prompts", "+ds_triggers", "+ds_trigger_strength", "+ds_lightbar", "+ds_haptics", "+haptics_gain"]),
+        ],
+    ),
+    (
+        "look.tab.first_person",
+        &[
+            (
+                "look.section.fp_camera",
+                &["first_person", "first_person_cycle", "first_person_fov", "first_person_fov_ironsight", "first_person_fov_vehicle"],
+            ),
+            ("look.section.fp_gameplay", &["first_person_aim", "vehicle_drivecam"]),
+            ("look.section.fp_picture", &["phone_focus", "vehicle_exposure"]),
         ],
     ),
     (
@@ -874,7 +885,7 @@ fn view(s: &State) -> View {
     };
     View {
         chinese,
-        title: "AMER SETTINGS".to_owned(),
+        title: "AMERTUNE TUNING".to_owned(),
         tabs: tabs.iter().map(|t_| upper(t(t_.name), chinese)).collect(),
         tab,
         lines,

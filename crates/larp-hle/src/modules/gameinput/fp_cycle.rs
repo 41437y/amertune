@@ -59,7 +59,7 @@ pub(super) fn filter(pad: &mut PadState) {
         return;
     }
     let chord = pad.buttons & (MENU | LEFT_SHOULDER | RIGHT_SHOULDER) != 0;
-    if was || chord || !crate::firstperson::cycle() || crate::settings::menu_open() || !in_play {
+    if was || chord || !crate::firstperson::cycle() || crate::fp_view::installed() || crate::settings::menu_open() || !in_play {
         return;
     }
     if on {

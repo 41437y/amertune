@@ -74,11 +74,20 @@ pub enum Target {
     /// ended in).
     FirstPersonAim,
     /// The first-person view in the title's camera cycle, after its last
-    /// camera (`larp_hle::firstperson` cycle): 0 off, 1 on.
+    /// camera (`larp_hle::firstperson` cycle, `larp_hle::fp_view`): 0 off, 1 on (unset).
     FirstPersonCycle,
     /// A first-person horizontal field of view in whole degrees at 16:9
     /// (`apps/larp` `first_person_fov`); none leaves the title's camera alone.
     FirstPersonFov(FovKind),
+    /// The dynamic camera in a vehicle's first-person view (fp-drivecam by
+    /// reqlay, MIT, in `crates/fp-drivecam`): 0 off, 1 on.
+    VehicleDriveCam,
+    /// A phone call in the first-person view keeps the world in focus
+    /// (`larp_hle::phone_focus`): 0 off, 1 on.
+    PhoneFocus,
+    /// First person in a vehicle darkens with speed (`larp_hle::vehicle_exposure`):
+    /// the offset at full speed in EV, 0 off.
+    VehicleExposure,
     /// Display language for the layer's menu, overlay and advisor
     /// (`larp_core::i18n`): index into `LANGUAGE_TAGS`, or `None` for auto.
     Language,
@@ -109,8 +118,11 @@ impl Target {
             Target::Language => Some("auto"),
             Target::FirstPerson => Some("off"),
             Target::FirstPersonAim => Some("Classic"),
-            Target::FirstPersonCycle => Some("off"),
+            Target::FirstPersonCycle => Some("on"),
             Target::FirstPersonFov(_) => Some("the game's"),
+            Target::VehicleDriveCam => Some("off"),
+            Target::PhoneFocus => Some("off"),
+            Target::VehicleExposure => Some("off"),
         }
     }
 
@@ -134,6 +146,9 @@ impl Target {
             | Target::FirstPersonAim
             | Target::FirstPersonCycle
             | Target::FirstPersonFov(_)
+            | Target::VehicleDriveCam
+            | Target::PhoneFocus
+            | Target::VehicleExposure
             | Target::Language => false,
         }
     }
@@ -489,7 +504,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "first_person",
         page: Page::Picture,
         label: "First-person view",
-        about: "The view from the character's eyes, on foot and driving (the title has it, no control of its reaches it). F7 switches it too. Game build 1.0.2.1 only.",
+        about: "The view from the character's eyes, on foot and driving (the title has it, no control of its reaches it). F7 switches it too.",
         target: Target::FirstPerson,
         choices: SWITCH,
         when: When::Now,
@@ -499,7 +514,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "first_person_cycle",
         page: Page::Picture,
         label: "First person in the camera cycle",
-        about: "The view button (Back) goes through the game's three cameras, then the first-person view, then back to the first camera. Warning: works as intended only with the View button set to change the camera in the game's options (not to open the map). Counts the presses: if it gets out of step, on the game's first camera press F7 twice. Game build 1.0.2.1 only.",
+        about: "View button: the game's three cameras, then first person. Also in the camera menu (D-pad down) as 4.",
         target: Target::FirstPersonCycle,
         choices: SWITCH,
         when: When::Now,
@@ -509,7 +524,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "first_person_aim",
         page: Page::Picture,
         label: "First-person aim",
-        about: "How each aim starts in the first-person view, on foot (left trigger): Classic, the game's assisted aim; Ironsight, precise aim (the layer clicks the right stick for you the moment the game's aim starts); Remember, the mode your last aim ended in. The right stick click still switches during the aim. Never in a vehicle. Game build 1.0.2.1 only.",
+        about: "How each aim starts in the first-person view, on foot (left trigger): Classic, the game's assisted aim; Ironsight, precise aim (the layer clicks the right stick for you the moment the game's aim starts); Remember, the mode your last aim ended in. The right stick click still switches during the aim. Never in a vehicle.",
         target: Target::FirstPersonAim,
         choices: &[c("Classic", 0.0), c("Ironsight", 1.0), c("Remember", 2.0)],
         when: When::Now,
@@ -519,7 +534,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "first_person_fov",
         page: Page::Picture,
         label: "General FOV",
-        about: "First-person view, on foot: base horizontal field of view at 16:9; default leaves the game's. Zoom still works. Game build 1.0.2.1 only. After VODKA.",
+        about: "First-person view, on foot: base horizontal field of view at 16:9; default leaves the game's. Zoom still works. After VODKA.",
         target: Target::FirstPersonFov(FovKind::General),
         choices: degrees![
             70, 71, 72, 73, 74, 75, 76, 77, 78, 79,
@@ -535,7 +550,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "first_person_fov_ironsight",
         page: Page::Picture,
         label: "Ironsight FOV",
-        about: "First-person view, in precise aim: the field of view the aim zooms from, horizontal at 16:9 (lower zooms in more); default follows the general FOV. The game's own zoom is kept on top. Game build 1.0.2.1 only.",
+        about: "First-person view, in precise aim: the field of view the aim zooms from, horizontal at 16:9 (lower zooms in more); default follows the general FOV. The game's own zoom is kept on top.",
         target: Target::FirstPersonFov(FovKind::Ironsight),
         choices: degrees![
             40, 42, 44, 46, 48, 50, 52, 54, 56, 58,
@@ -550,7 +565,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "first_person_fov_vehicle",
         page: Page::Picture,
         label: "Vehicle FOV",
-        about: "First-person view, in a vehicle: base horizontal field of view at 16:9; default follows the general FOV. Game build 1.0.2.1 only.",
+        about: "First-person view, in a vehicle: base horizontal field of view at 16:9; default follows the general FOV.",
         target: Target::FirstPersonFov(FovKind::Vehicle),
         choices: degrees![
             70, 71, 72, 73, 74, 75, 76, 77, 78, 79,
@@ -561,6 +576,36 @@ pub const SETTINGS: &[Setting] = &[
         ],
         when: When::Now,
         env: Some("LARP_FIRST_PERSON_FOV_VEHICLE"),
+    },
+    Setting {
+        key: "vehicle_drivecam",
+        page: Page::Picture,
+        label: "Vehicle camera",
+        about: "First-person view, in a vehicle: a living camera. The head moves with braking, speed, turns, bumps, impacts and gear shifts, the view widens with speed, and bikes, boats and aircraft keep a level horizon. Fine settings in fp-drivecam.ini in the data folder (read live). From fp-drivecam by reqlay (MIT).",
+        target: Target::VehicleDriveCam,
+        choices: SWITCH,
+        when: When::Now,
+        env: Some("LARP_VEHICLE_DRIVECAM"),
+    },
+    Setting {
+        key: "phone_focus",
+        page: Page::Picture,
+        label: "Phone calls in focus",
+        about: "First-person view: during a phone call the world stays sharp instead of blurring behind the phone. A ringing phone, reading a text and the photo mode are unchanged. From Villain-FPS.",
+        target: Target::PhoneFocus,
+        choices: SWITCH,
+        when: When::Now,
+        env: Some("LARP_PHONE_FOCUS"),
+    },
+    Setting {
+        key: "vehicle_exposure",
+        page: Page::Picture,
+        label: "Vehicle exposure",
+        about: "First person in a vehicle: the picture darkens as speed rises, so the windscreen does not wash out (none at rest, all from about 180 km/h). From Villain-FPS.",
+        target: Target::VehicleExposure,
+        choices: &[c("off", 0.0), c("-0.5 EV", -0.5), c("-1 EV", -1.0), c("-1.5 EV", -1.5), c("-2 EV", -2.0)],
+        when: When::Now,
+        env: Some("LARP_VEHICLE_EXPOSURE"),
     },
     Setting {
         key: "scaling_mode",

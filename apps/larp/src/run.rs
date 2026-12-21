@@ -303,6 +303,14 @@ pub fn run(
     // The mouse on the world map (build 1.0.2.1 only), before the title runs.
     // SAFETY: the mapped title image; no title thread runs yet.
     unsafe { larp_hle::mapmouse::install(image.base()) };
+    // First person as the 4th step of the title's camera cycle (Villain-FPS), and the
+    // phone call's focus kept on the world; both act only while their option is on.
+    if hash.as_str() == "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93" {
+        larp_hle::fp_view::install(image.base());
+    }
+    larp_hle::phone_focus::start(&hash, image.base());
+    // SAFETY: the mapped title image; no title thread runs yet.
+    unsafe { larp_hle::vehicle_exposure::install(&hash, image.base()) };
     crate::copyback::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
     #[cfg(feature = "diagnostics")]
     crate::hooks::mip_counts(&hash, image.base());

@@ -303,7 +303,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         }
         // The levels down, 0 to 2 (0 or 1 for a switch), or one of the
         // option's own values.
-        Target::TextureDetail | Target::FirstPerson | Target::FirstPersonCycle => match text.trim() {
+        Target::TextureDetail | Target::FirstPerson | Target::FirstPersonCycle | Target::VehicleDriveCam | Target::PhoneFocus => match text.trim() {
             "0" => Some(0.0),
             "1" => Some(1.0),
             "2" if s.target == Target::TextureDetail => Some(2.0),
@@ -316,6 +316,15 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             t.parse::<f64>().ok().filter(|v| v.is_finite()).and_then(|v| {
                 s.choices.iter().map(|c| c.value).min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs()))
             })
+        }
+        // EV (a trailing "EV" allowed), to the nearest step, or one of the texts.
+        Target::VehicleExposure => {
+            let t = text.trim();
+            let n = t.trim_end_matches("EV").trim_end_matches("ev").trim();
+            n.parse::<f64>().ok().filter(|v| v.is_finite()).and_then(|v| {
+                s.choices.iter().map(|c| c.value).min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs()))
+            })
+            .or_else(|| s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value))
         }
         Target::FirstPersonAim => match text.trim() {
             "0" => Some(0.0),
@@ -372,7 +381,11 @@ fn ours(target: Target, value: Option<f64>) {
         Target::NvapiCvv => larp_gpu::nvapi::ask(value.is_some_and(|v| v >= 0.5)),
         Target::FirstPerson => crate::firstperson::set(value == Some(1.0)),
         Target::FirstPersonAim => crate::firstperson::set_aim(value.map_or(0, |v| v as u8)),
-        Target::FirstPersonCycle => crate::firstperson::set_cycle(value == Some(1.0)),
+        // On unless set off.
+        Target::FirstPersonCycle => crate::firstperson::set_cycle(value != Some(0.0)),
+        Target::VehicleDriveCam => fp_drivecam::set_enabled(value == Some(1.0), drivecam_dir()),
+        Target::PhoneFocus => crate::phone_focus::set_enabled(value == Some(1.0)),
+        Target::VehicleExposure => crate::vehicle_exposure::set(value.unwrap_or(0.0) as f32),
         Target::FirstPersonFov(kind) => {
             FIRST_PERSON_FOV[fov_slot(kind)].store(value.map_or(0, |v| v.clamp(0.0, 255.0) as u8), Ordering::Relaxed)
         }
@@ -456,6 +469,9 @@ fn ours_status(target: Target) -> String {
         | Target::FirstPersonAim
         | Target::FirstPersonCycle
          | Target::FirstPersonFov(_)
+        | Target::VehicleDriveCam
+        | Target::PhoneFocus
+        | Target::VehicleExposure
         | Target::Field { .. }
         | Target::OutputSize { .. } => String::new(),
     }
@@ -1166,6 +1182,9 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::FirstPersonAim
             | Target::FirstPersonCycle
              | Target::FirstPersonFov(_)
+            | Target::VehicleDriveCam
+            | Target::PhoneFocus
+            | Target::VehicleExposure
             | Target::Language => None,
         }
     }
@@ -1215,6 +1234,9 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::FirstPersonAim
             | Target::FirstPersonCycle
              | Target::FirstPersonFov(_)
+            | Target::VehicleDriveCam
+            | Target::PhoneFocus
+            | Target::VehicleExposure
             | Target::Language => {}
         }
     }
@@ -1657,4 +1679,13 @@ mod tests {
         assert_eq!(scale_from_env("0.2"), None);
         assert_eq!(scale_from_env("junk"), None);
     }
+}
+
+/// Where the vehicle camera keeps `fp-drivecam.ini` and its log: the data folder
+/// (`LARP_DATA_DIR`), else beside the exe.
+fn drivecam_dir() -> std::path::PathBuf {
+    std::env::var_os("LARP_DATA_DIR")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::current_exe().ok().and_then(|p| p.parent().map(std::path::Path::to_path_buf)))
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
 }

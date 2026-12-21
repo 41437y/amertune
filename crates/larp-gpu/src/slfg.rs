@@ -844,6 +844,48 @@ struct State {
     kept: Vec<Box<dyn std::any::Any + Send>>,
     /// Render, motion-vector and output sizes of the last usable present.
     previous_sizes: Option<[[u32; 2]; 3]>,
+    /// Presents in a row without depth and motion vectors tagged.
+    untagged_run: u32,
+}
+
+/// `LARP_SL_FG_GRACE`: presents in a row without depth and motion vectors that
+/// frame generation stays on through (with null tags, so nothing stale is read),
+/// before it is switched off. Switching it off and on again restarts DLSS-G's
+/// history and frame timer, a visible hitch, and a lone untagged present (a title
+/// frame that came late, inputs still being read) was doing so dozens of times a
+/// session. 0 switches off at the first, as before. Default 8.
+fn sl_fg_grace() -> u32 {
+    static GRACE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *GRACE.get_or_init(|| {
+        let grace = std::env::var("LARP_SL_FG_GRACE").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(8u32).min(120);
+        tracing::info!(grace, "Streamline: frame generation stays on through this many presents without inputs (LARP_SL_FG_GRACE)");
+        grace
+    })
+}
+
+/// Presents without inputs, by why ([`crate::dlssfg::SlMiss`]), and what became of them.
+static MISS_BY: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
+static HELD_ON: AtomicU64 = AtomicU64::new(0);
+static SWITCHED_OFF: AtomicU64 = AtomicU64::new(0);
+
+/// Every 1,000 presents, the untagged ones by why, in the log.
+fn note_misses(presents: u64) {
+    if presents % 1000 != 0 {
+        return;
+    }
+    let by = |i: usize| MISS_BY[i].load(Relaxed);
+    tracing::info!(
+        presents,
+        no_new_frame = by(1),
+        off = by(2),
+        size = by(3),
+        not_finite = by(4),
+        projection = by(5),
+        other = by(0),
+        held_on = HELD_ON.load(Relaxed),
+        switched_off = SWITCHED_OFF.load(Relaxed),
+        "Streamline: presents without depth and motion vectors, by why, since the start"
+    );
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -937,6 +979,23 @@ pub(crate) fn before_present(frame: u64, size: [u32; 2]) {
         unsafe { (sl.set_tag_for_frame)(token, &viewport, tags.as_ptr(), tags.len() as u32, std::ptr::null_mut()) };
     }
     if tagged { &TAGGED } else { &UNTAGGED }.fetch_add(1, Relaxed);
+    // A lone untagged present keeps frame generation on (`LARP_SL_FG_GRACE`).
+    let hold = if tagged {
+        state.untagged_run = 0;
+        false
+    } else {
+        state.untagged_run = state.untagged_run.saturating_add(1);
+        let why = if inputs.is_some() { 0 } else { crate::dlssfg::streamline_miss() as usize };
+        MISS_BY[why.min(5)].fetch_add(1, Relaxed);
+        let hold = state.on && wanted != 0 && state.untagged_run <= sl_fg_grace();
+        if hold {
+            HELD_ON.fetch_add(1, Relaxed);
+        } else if state.on {
+            SWITCHED_OFF.fetch_add(1, Relaxed);
+        }
+        hold
+    };
+    note_misses(PRESENTS.load(Relaxed));
     if let Some(f) = inputs {
         state.kept.push(f.keep);
         let keep_limit = kept_limit(buffers());
@@ -945,9 +1004,12 @@ pub(crate) fn before_present(frame: u64, size: [u32; 2]) {
             crate::host::retire(old);
         }
     }
-    switch(functions, state, tagged, wanted, size);
+    switch(functions, state, tagged || hold, wanted, size);
     if tagged && state.on {
         state.previous_sizes = sizes;
+    } else if hold {
+        // Held through: the next tagged present follows the last one's sizes.
+        state.previous_sizes = previous_sizes;
     }
 }
 

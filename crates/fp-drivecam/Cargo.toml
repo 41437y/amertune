@@ -1,0 +1,24 @@
+[package]
+name = "fp-drivecam"
+# fp-drivecam v0.6.1 by reqlay (github.com/reqlay/fp-drivecam, 648513e, MIT), started by
+# amertune's "Vehicle camera" option rather than as a DLL of its own.
+version = "0.6.1"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+name = "fp_drivecam"
+path = "src/lib.rs"
+
+[dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Kernel",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+] }

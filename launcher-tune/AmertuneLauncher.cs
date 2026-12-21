@@ -13,6 +13,7 @@
 //  - raccourci de lancement : .cmd sur mesure (applis à fermer, Discord,
 //    Defender, plan d'alimentation, intro, lancement direct) ;
 //  - variables en plus dans amertune-env.ini (NOM=valeur, une par ligne) ;
+//  - compilation des shaders sans afficher le jeu (LARP_PRELOAD, comme AMER) ;
 //  - se ferme dès que la fenêtre du jeu apparaît.
 //
 // Licence : GNU GPL v3 ou ultérieure, comme AMER.
@@ -202,6 +203,7 @@ namespace Amertune
         public static ulong VramBytes;
 
         public static bool IsNvidia { get { return VendorId == 0x10DE; } }
+        public static bool IsAmd { get { return VendorId == 0x1002; } }
         public static double VramGb { get { return VramBytes / (1024.0 * 1024.0 * 1024.0); } }
         public static bool IsAdaOrNewer
         {
@@ -270,6 +272,7 @@ namespace Amertune
         public bool SkipIntro = false;
         public string Resolution = "native";  // native ou LARGEURxHAUTEUR
         public bool OwnsDlc = false;
+        public bool LauncherOnly = false;    // pas de raccourci : bouton Jouer dans le lanceur
         // Raccourci de lancement
         public string CutApps = "gamebar,xboxapp,widgets,phonelink,onedrive,edge,winupdate,search,telemetry";
         public bool TrimDiscord = true, Defender = false, PowerPlan = true, Bypass = true;
@@ -298,6 +301,7 @@ namespace Amertune
                         case "skip_intro": c.SkipIntro = v == "1"; break;
                         case "resolution": c.Resolution = v; break;
                         case "owns_dlc": c.OwnsDlc = v == "1"; break;
+                        case "launcher_only": c.LauncherOnly = v == "1"; break;
                         case "cut_apps": c.CutApps = v; break;
                         case "trim_discord": c.TrimDiscord = v == "1"; break;
                         case "defender_off": c.Defender = v == "1"; break;
@@ -326,6 +330,7 @@ namespace Amertune
                 sb.AppendLine("skip_intro = " + (SkipIntro ? "1" : "0"));
                 sb.AppendLine("resolution = " + Resolution);
                 sb.AppendLine("owns_dlc = " + (OwnsDlc ? "1" : "0"));
+                sb.AppendLine("launcher_only = " + (LauncherOnly ? "1" : "0"));
                 sb.AppendLine("cut_apps = " + CutApps);
                 sb.AppendLine("trim_discord = " + (TrimDiscord ? "1" : "0"));
                 sb.AppendLine("defender_off = " + (Defender ? "1" : "0"));
@@ -357,8 +362,20 @@ namespace Amertune
         private CheckBox _chk6, _chk8, _chkIntro, _chkDlc;
         private ComboBox _cbRes;
         private static readonly string[] Resolutions = { "native", "3840x2160", "2560x1440", "1920x1080", "1600x900", "1366x768", "1280x720" };
-        private Button _btnPlay;
+        private Button _btnPlay, _btnShortcut;
+        private CheckBox _chkLauncherOnly;
+        private bool _ready;
         private ProgressBar _progress;
+
+        // Compilation des shaders (LARP_PRELOAD) : le jeu tourne caché, sans qu'on y joue.
+        private Button _btnShaders;
+        private Label _lblShaders;
+        private Process _preload;
+        private System.Windows.Forms.Timer _hideTimer;
+        private StreamWriter _preloadLog;
+        private readonly object _preloadLock = new object();
+        private long _preloadTotal;
+        private bool _playAfterPreload, _preloadStopped;
 
         private static readonly string[] Scales = { "1.00", "0.77", "0.667", "0.58", "0.50", "0.333" };
 
@@ -378,7 +395,8 @@ namespace Amertune
             _loading = false;
             RefreshState();
             Updater.CleanupOld();
-            Shown += (s, e) => CheckForUpdate();
+            Shown += (s, e) => { ResetAmdCacheOnce(); CheckForUpdate(); };
+            FormClosing += (s, e) => { _playAfterPreload = false; StopPreload(); };
         }
 
         /// Le dossier d'AMER : celui du lanceur, ou son parent s'il est rangé dans un sous-dossier.
@@ -512,22 +530,41 @@ namespace Amertune
             gVram.Controls.Add(tVram);
             main.Controls.Add(gVram);
 
+            // Shaders
+            GroupBox gShaders = Group(L.T("Shaders", "Shaders"));
+            TableLayoutPanel tShaders = Grid(1);
+            _lblShaders = new Label { AutoSize = true, MaximumSize = new Size(450, 0) };
+            _btnShaders = new Button { Text = L.T("Compiler les shaders", "Compile shaders"), AutoSize = true, Anchor = AnchorStyles.Left | AnchorStyles.Right };
+            _btnShaders.Click += (s, e) => { if (_preload != null) { _playAfterPreload = false; _preloadStopped = true; StopPreload(); } else CompileShaders(false); };
+            tShaders.Controls.Add(_lblShaders);
+            tShaders.Controls.Add(_btnShaders);
+            gShaders.Controls.Add(tShaders);
+            main.Controls.Add(gShaders);
+
             // Bas
             _progress = new ProgressBar { Width = 460, Height = 8, Visible = false, Anchor = AnchorStyles.Left | AnchorStyles.Right };
             _lblStatus = new Label { AutoSize = true, MaximumSize = new Size(470, 0), Margin = new Padding(3, 6, 3, 6) };
-            _btnPlay = new Button
+            // Le raccourci est la façon normale de jouer ; Jouer n'apparaît que si on le coche.
+            _btnShortcut = new Button
             {
-                Text = L.T("JOUER", "PLAY"), Font = new Font("Segoe UI", 12f, FontStyle.Bold),
+                Text = L.T("CRÉER UN RACCOURCI DE LANCEMENT", "CREATE A LAUNCH SHORTCUT"), Font = new Font("Segoe UI", 12f, FontStyle.Bold),
                 Height = 44, Anchor = AnchorStyles.Left | AnchorStyles.Right
             };
+            _btnShortcut.Click += (s, e) => OpenShortcutMaker();
+            _chkLauncherOnly = new CheckBox
+            {
+                Text = L.T("Je ne veux pas créer de raccourci, je passe par le lanceur à chaque fois", "I don't want a shortcut, I'll go through the launcher every time"),
+                AutoSize = true, Margin = new Padding(3, 6, 3, 3)
+            };
+            _chkLauncherOnly.CheckedChanged += (s, e) => Changed();
+            _btnPlay = new Button { Text = L.T("Jouer", "Play"), AutoSize = true, Anchor = AnchorStyles.Left, Visible = false };
             _btnPlay.Click += (s, e) => Play();
-            Button btnShortcut = new Button { Text = L.T("Créer un raccourci de lancement…", "Create a launch shortcut…"), AutoSize = true, Anchor = AnchorStyles.Left | AnchorStyles.Right };
-            btnShortcut.Click += (s, e) => OpenShortcutMaker();
-            main.Controls.Add(btnShortcut);
             main.Controls.Add(_progress);
             main.Controls.Add(_lblStatus);
+            main.Controls.Add(_btnShortcut);
+            main.Controls.Add(_chkLauncherOnly);
             main.Controls.Add(_btnPlay);
-            AcceptButton = _btnPlay;
+            AcceptButton = _btnShortcut;
 
             AutoSize = true;
             AutoSizeMode = AutoSizeMode.GrowAndShrink;
@@ -585,6 +622,7 @@ namespace Amertune
             _chk8.Checked = _cfg.VramLock == "8";
             _chkIntro.Checked = _cfg.SkipIntro;
             _chkDlc.Checked = _cfg.OwnsDlc;
+            _chkLauncherOnly.Checked = _cfg.LauncherOnly;
             int ri = Array.IndexOf(Resolutions, _cfg.Resolution);
             _cbRes.SelectedIndex = ri < 0 ? 0 : ri;
 
@@ -605,6 +643,7 @@ namespace Amertune
             _cfg.VramLock = _chk6.Checked ? "6" : (_chk8.Checked ? "8" : "off");
             _cfg.SkipIntro = _chkIntro.Checked;
             _cfg.OwnsDlc = _chkDlc.Checked;
+            _cfg.LauncherOnly = _chkLauncherOnly.Checked;
             _cfg.Resolution = Resolutions[Math.Max(0, _cbRes.SelectedIndex)];
             _cfg.Save(_cfgPath);
             RefreshState();
@@ -649,7 +688,24 @@ namespace Amertune
 
             _cbScale.Enabled = _cfg.Upscaler != "off";
             _tbSharp.Enabled = _cfg.Upscaler != "off";
-            _btnPlay.Enabled = ok && File.Exists(exe);
+            bool running = _preload != null;
+            _ready = ok && File.Exists(exe);
+            _btnPlay.Enabled = _ready && !running;
+            _btnPlay.Visible = _cfg.LauncherOnly;
+            AcceptButton = _cfg.LauncherOnly ? _btnPlay : _btnShortcut;
+            if (!running)
+            {
+                _btnShaders.Enabled = ok && File.Exists(exe);
+                _btnShaders.Text = L.T("Compiler les shaders", "Compile shaders");
+                int cov = ShaderCoverage();
+                bool warm = IsReady(cov);
+                _lblShaders.Text = warm
+                    ? L.T("✔ Shaders compilés.", "✔ Shaders compiled.")
+                    : (cov < 0
+                        ? L.T("⚠ Shaders pas encore compilés : compile-les avant de jouer pour éviter les saccades. Le jeu reste caché pendant ce temps.", "⚠ Shaders not compiled yet: compile them before playing to avoid stutters. The game stays hidden meanwhile.")
+                        : string.Format(CultureInfo.InvariantCulture, L.T("⚠ Shaders compilés à {0} % : compile le reste avant de jouer pour éviter les saccades. Le jeu reste caché pendant ce temps.", "⚠ Shaders {0}% compiled: compile the rest before playing to avoid stutters. The game stays hidden meanwhile."), cov));
+                _lblShaders.ForeColor = warm ? Color.SeaGreen : Color.DarkOrange;
+            }
         }
 
         // ---------------- Dossier du jeu ----------------
@@ -693,7 +749,21 @@ namespace Amertune
 
         // ---------------- Lancement ----------------
 
-        private void Play() { Prepare(Launch); }
+        private void Play()
+        {
+            if (_preload != null) return;
+            if (!HasWarmCache())
+            {
+                DialogResult r = MessageBox.Show(this,
+                    L.T("Les shaders ne sont pas encore compilés.\n\n", "The shaders are not compiled yet.\n\n") +
+                    L.T("Jouer sans les compiler peut provoquer de fortes saccades.\nLa compilation se fait en arrière-plan, puis le jeu démarre tout seul.\n\nOui = compiler puis jouer (conseillé)\nNon = jouer quand même\nAnnuler = retour",
+                        "Playing without compiling them can cause heavy stutters.\nCompiling runs in the background, then the game starts by itself.\n\nYes = compile, then play (recommended)\nNo = play anyway\nCancel = back"),
+                    "Amertune", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+                if (r == DialogResult.Cancel) return;
+                if (r == DialogResult.Yes) { CompileShaders(true); return; }
+            }
+            Prepare(Launch);
+        }
 
         /// Vérifie le processeur, télécharge ce qui manque, puis appelle next(exe, jeu, générateur).
         private void Prepare(Action<string, string, string> next)
@@ -822,7 +892,7 @@ namespace Amertune
 
         private void OpenShortcutMaker()
         {
-            if (!_btnPlay.Enabled)
+            if (!_ready)
             {
                 MessageBox.Show(this, L.T("Choisis d'abord le dossier du jeu.", "Pick the game folder first."), "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
@@ -855,7 +925,9 @@ namespace Amertune
 
         private void SetBusy(bool busy, string text)
         {
-            _btnPlay.Enabled = !busy;
+            _btnPlay.Enabled = !busy && _ready;
+            _btnShortcut.Enabled = !busy;
+            if (_preload == null) _btnShaders.Enabled = !busy && _ready;
             _progress.Visible = busy;
             _progress.Value = 0;
             _lblStatus.Text = text;
@@ -1091,6 +1163,378 @@ namespace Amertune
                 if ((DateTime.Now - start).TotalMinutes > 10 && alive) { timer.Stop(); Close(); }
             };
             timer.Start();
+        }
+
+        // ---------------- Compilation des shaders ----------------
+        // Même principe qu'AMER : le jeu est lancé avec LARP_PRELOAD=1, sa fenêtre
+        // est cachée, il fabrique les pipelines des parties précédentes (et ceux
+        // fournis avec le lanceur), les écrit sur le disque et se ferme tout seul.
+
+        private string PipelineDir { get { return Path.Combine(_root, @"cache\pipelines"); } }
+
+        // L'état vient des fichiers du jeu lui-même : les listes des pipelines demandés
+        // pendant les parties (drawn/quad-pipelines.txt) et le manifeste de ceux déjà
+        // compilés pour ce build (warm-manifest-v1.bin, écrit aussi en jouant).
+        // Une partie des pipelines listés n'est jamais compilée d'avance (environ 4 %) :
+        // 96 % des listes, c'est un cache complet. Le pourcentage affiché est rapporté à ça.
+        private const int ReachablePercent = 96;
+        private const int ReadyPercent = 95;
+        // Après une compilation allée au bout, 85 % suffisent : sur AMD, des pipelines sont
+        // laissés de côté exprès (contournements du compilateur amdxc64).
+        private const int ReadyAfterCompile = 85;
+        private string _coverageKey;
+        private int _coverage = -1;
+
+        /// Part (0 à 100) des pipelines compilables qui sont déjà compilés ; -1 sans cache.
+        private int ShaderCoverage()
+        {
+            try
+            {
+                string dir = PipelineDir;
+                string[] lists = { Path.Combine(dir, "drawn-pipelines.txt"), Path.Combine(dir, "quad-pipelines.txt") };
+                string manifest = null;
+                DateTime newest = DateTime.MinValue;
+                if (Directory.Exists(dir))
+                    foreach (string blobs in Directory.EnumerateDirectories(dir, "blobs-*"))
+                    {
+                        string mf = Path.Combine(blobs, "warm-manifest-v1.bin");
+                        if (File.Exists(mf) && File.GetLastWriteTimeUtc(mf) > newest) { newest = File.GetLastWriteTimeUtc(mf); manifest = mf; }
+                    }
+                if (manifest == null) return -1;
+
+                // Relu seulement si un des fichiers a changé (le manifeste fait quelques Mo).
+                string key = manifest + "|" + newest.Ticks;
+                foreach (string l in lists) key += "|" + (File.Exists(l) ? File.GetLastWriteTimeUtc(l).Ticks : 0);
+                if (key == _coverageKey) return _coverage;
+
+                byte[] bytes = File.ReadAllBytes(manifest);
+                HashSet<string> made = new HashSet<string>(StringComparer.Ordinal);
+                StringBuilder hex = new StringBuilder(32);
+                for (int i = 40; i + 32 <= bytes.Length; i += 32)
+                {
+                    hex.Clear();
+                    for (int j = 0; j < 16; j++) hex.Append(bytes[i + j].ToString("x2", CultureInfo.InvariantCulture));
+                    made.Add(hex.ToString());
+                }
+                int wanted = 0, have = 0;
+                HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+                foreach (string l in lists)
+                {
+                    if (!File.Exists(l)) continue;
+                    foreach (string raw in File.ReadAllLines(l, Encoding.UTF8))
+                    {
+                        string t = raw.Trim().ToLowerInvariant();
+                        if (t.Length != 32 || !seen.Add(t)) continue;
+                        wanted++;
+                        if (made.Contains(t)) have++;
+                    }
+                }
+                _coverage = wanted == 0 ? -1 : (int)Math.Min(100L, have * 10000L / ((long)wanted * ReachablePercent));
+                _coverageKey = key;
+                return _coverage;
+            }
+            catch { return -1; }
+        }
+
+        private bool HasWarmCache() { return IsReady(ShaderCoverage()); }
+
+        private string CompiledMark { get { return Path.Combine(PipelineDir, "amertune-compiled.txt"); } }
+
+        private bool IsReady(int cov)
+        {
+            if (cov >= ReadyPercent) return true;
+            try { return cov >= ReadyAfterCompile && File.Exists(CompiledMark); }
+            catch { return false; }
+        }
+
+        /// Écrit quand une compilation lancée par le lanceur est allée jusqu'au bout.
+        private void SaveCompiledMark()
+        {
+            try
+            {
+                Directory.CreateDirectory(PipelineDir);
+                File.WriteAllText(CompiledMark, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + Environment.NewLine, new UTF8Encoding(false));
+            }
+            catch { }
+        }
+
+        /// Cartes AMD, une seule fois : les shaders compilés avant le garde-fou du compilateur
+        /// (amertune 1.1.0) font planter amdxc64. On efface les shaders compilés, mais on garde
+        /// les listes des pipelines demandés : la compilation suivante refait tout. Rien ne
+        /// change sur NVIDIA et Intel, où le cache reste.
+        private void ResetAmdCacheOnce()
+        {
+            if (!Gpu.IsAmd) return;
+            string cache = Path.Combine(_root, "cache");
+            string flag = Path.Combine(cache, "amd-cache-reset-1.1.0.flag");
+            if (File.Exists(flag)) return;
+            SetBusy(true, L.T("Carte AMD : effacement de l'ancien cache de shaders (une seule fois)…", "AMD card: clearing the old shader cache (once only)…"));
+            _progress.Style = ProgressBarStyle.Marquee;
+            Thread t = new Thread(() =>
+            {
+                try
+                {
+                    string pipes = Path.Combine(cache, "pipelines");
+                    if (Directory.Exists(pipes))
+                    {
+                        foreach (string d in Directory.GetDirectories(pipes, "blobs-*")) { try { Directory.Delete(d, true); } catch { } }
+                        foreach (string f in new[] { "created-pipelines.bin", "created-shaders.bin", "amertune-compiled.txt" })
+                            try { File.Delete(Path.Combine(pipes, f)); } catch { }
+                    }
+                    string shaders = Path.Combine(cache, "shaders");
+                    if (Directory.Exists(shaders)) { try { Directory.Delete(shaders, true); } catch { } }
+                    Directory.CreateDirectory(cache);
+                    File.WriteAllText(flag, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + Environment.NewLine, new UTF8Encoding(false));
+                }
+                catch { }
+                try
+                {
+                    BeginInvoke((Action)(() =>
+                    {
+                        _progress.Style = ProgressBarStyle.Blocks;
+                        SetBusy(false, L.T("Ancien cache AMD effacé : compile les shaders avant de jouer.", "Old AMD cache cleared: compile the shaders before playing."));
+                        _coverageKey = null;
+                        RefreshState();
+                    }));
+                }
+                catch { }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        /// Ajoute aux listes du cache les pipelines fournis avec le lanceur (repris d'AMER),
+        /// pour qu'une première installation ait déjà de quoi compiler.
+        private void SeedPipelineLists()
+        {
+            MergeSeed(Path.Combine(PipelineDir, "drawn-pipelines.txt"), "amer_seed_drawn.txt.gz", 8192);
+            MergeSeed(Path.Combine(PipelineDir, "quad-pipelines.txt"), "amer_seed_quad.txt.gz", 4096);
+        }
+
+        private static void MergeSeed(string target, string resource, int max)
+        {
+            try
+            {
+                HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+                List<string> merged = new List<string>();
+                if (File.Exists(target))
+                    foreach (string raw in File.ReadAllLines(target, Encoding.UTF8))
+                    {
+                        string t = raw.Trim();
+                        if (t.Length > 0 && seen.Add(t)) merged.Add(t);
+                    }
+                int before = merged.Count;
+                using (Stream rs = Assembly.GetExecutingAssembly().GetManifestResourceStream(resource))
+                {
+                    if (rs == null) return;
+                    using (GZipStream gz = new GZipStream(rs, CompressionMode.Decompress))
+                    using (StreamReader r = new StreamReader(gz, Encoding.UTF8))
+                    {
+                        string line;
+                        while (merged.Count < max && (line = r.ReadLine()) != null)
+                        {
+                            string t = line.Trim();
+                            if (t.Length == 32 && seen.Add(t)) merged.Add(t);
+                        }
+                    }
+                }
+                if (merged.Count > before)
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(target));
+                    File.WriteAllLines(target, merged, new UTF8Encoding(false));
+                }
+            }
+            catch { }
+        }
+
+        private void CompileShaders(bool playAfter)
+        {
+            if (_preload != null) return;
+            Prepare((exe, game, generator) => StartPreload(exe, game, generator, playAfter));
+        }
+
+        private static readonly Regex RxQueued = new Regex(@"earlier runs are queued.*?\bqueued=(\d+)", RegexOptions.Compiled);
+        private static readonly Regex RxBeingMade = new Regex(@"\((\d+) being made\)", RegexOptions.Compiled);
+
+        private void StartPreload(string exe, string game, string generator, bool playAfter)
+        {
+            Dictionary<string, string> env;
+            List<string> args;
+            BuildCommand(exe, game, generator, out env, out args);
+            SeedPipelineLists();
+
+            env["LARP_PRELOAD"] = "1";
+            env["LARP_CORES"] = "free";
+            env["LARP_PIPELINE_HOLD_PRIORITY"] = "normal";
+            // Fils de compilation selon la mémoire, comme AMER.
+            MEMORYSTATUSEX ms = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf(typeof(MEMORYSTATUSEX)) };
+            int threads = 8;
+            if (GlobalMemoryStatusEx(ref ms))
+            {
+                long ramGb = (long)(ms.ullTotalPhys >> 30), commitGb = (long)(ms.ullAvailPageFile >> 30);
+                double freeGb = ms.ullAvailPhys / (1024.0 * 1024.0 * 1024.0);
+                threads = ramGb <= 12 ? ((commitGb >= 14 && freeGb >= 6.0) ? 6 : 4)
+                    : (ramGb <= 16 ? ((commitGb >= 12 && freeGb >= 6.5) ? 12 : 8) : 16);
+            }
+            env["LARP_PRELOAD_THREADS"] = Math.Max(2, Math.Min(threads, Environment.ProcessorCount - 2)).ToString(CultureInfo.InvariantCulture);
+
+            string logDir = Path.Combine(_root, "logs");
+            Directory.CreateDirectory(logDir);
+            string log = Path.Combine(logDir, "preload.log");
+            ProcessStartInfo psi = new ProcessStartInfo
+            {
+                FileName = exe, Arguments = string.Join(" ", args), WorkingDirectory = _root,
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+            };
+            List<string> stale = new List<string>();
+            foreach (string k in psi.EnvironmentVariables.Keys)
+                if (k.StartsWith("LARP_", StringComparison.OrdinalIgnoreCase) || k.Equals("MIMALLOC_PURGE_DELAY", StringComparison.OrdinalIgnoreCase)) stale.Add(k);
+            foreach (string k in stale) psi.EnvironmentVariables.Remove(k);
+            foreach (var kv in env) psi.EnvironmentVariables[kv.Key] = kv.Value;
+
+            _preloadTotal = 0;
+            _playAfterPreload = playAfter;
+            _preloadStopped = false;
+            try
+            {
+                lock (_preloadLock) _preloadLog = new StreamWriter(log, false, new UTF8Encoding(false)) { AutoFlush = true };
+                Process p = new Process { StartInfo = psi, EnableRaisingEvents = true };
+                p.OutputDataReceived += OnPreloadOutput;
+                p.ErrorDataReceived += OnPreloadOutput;
+                p.Exited += (s, e) => { try { BeginInvoke((Action)(() => PreloadEnded(exe, game, generator, log))); } catch { } };
+                p.Start();
+                p.BeginOutputReadLine();
+                p.BeginErrorReadLine();
+                _preload = p;
+            }
+            catch (Exception ex)
+            {
+                ClosePreloadLog();
+                MessageBox.Show(this, L.T("Lancement impossible :\n", "Launch failed:\n") + ex.Message, "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            _btnPlay.Enabled = false;
+            _btnShortcut.Enabled = false;
+            _btnShaders.Enabled = true;
+            _btnShaders.Text = L.T("Arrêter la compilation", "Stop compiling");
+            _progress.Visible = true;
+            _progress.Style = ProgressBarStyle.Marquee;
+            _lblShaders.ForeColor = SystemColors.ControlText;
+            _lblShaders.Text = L.T("Préparation…", "Preparing…");
+            _lblStatus.Text = L.T("Compilation des shaders en arrière-plan : le jeu reste caché et se fermera tout seul.", "Compiling shaders in the background: the game stays hidden and closes by itself.");
+
+            // Cache la fenêtre du jeu dès qu'elle apparaît.
+            _hideTimer = new System.Windows.Forms.Timer { Interval = 100 };
+            _hideTimer.Tick += (s, e) =>
+            {
+                try { if (_preload != null && !_preload.HasExited) HideWindowsOf(_preload.Id); } catch { }
+            };
+            _hideTimer.Start();
+        }
+
+        private void OnPreloadOutput(object sender, DataReceivedEventArgs e)
+        {
+            if (e.Data == null) return;
+            string line = e.Data;
+            lock (_preloadLock) { if (_preloadLog != null) { try { _preloadLog.WriteLine(line); } catch { } } }
+            long n;
+            Match q = RxQueued.Match(line);
+            Match b = RxBeingMade.Match(line);
+            if (!q.Success && !b.Success) return;
+            try
+            {
+                BeginInvoke((Action)(() =>
+                {
+                    if (q.Success && long.TryParse(q.Groups[1].Value, out n) && n > 0) _preloadTotal = n;
+                    if (b.Success && long.TryParse(b.Groups[1].Value, out n))
+                    {
+                        if (n > _preloadTotal) _preloadTotal = n;
+                        if (_preloadTotal > 0 && _preload != null)
+                        {
+                            long done = Math.Max(0, _preloadTotal - n);
+                            int pct = (int)Math.Max(0, Math.Min(100, done * 100L / _preloadTotal));
+                            _progress.Style = ProgressBarStyle.Continuous;
+                            _progress.Value = pct;
+                            _lblShaders.Text = string.Format(CultureInfo.CurrentCulture, "{0:N0} / {1:N0} ({2} %)", done, _preloadTotal, pct);
+                        }
+                    }
+                }));
+            }
+            catch { }
+        }
+
+        private void PreloadEnded(string exe, string game, string generator, string log)
+        {
+            int code = -1;
+            try { if (_preload != null) { _preload.WaitForExit(); code = _preload.ExitCode; } } catch { }
+            if (_hideTimer != null) { _hideTimer.Stop(); _hideTimer.Dispose(); _hideTimer = null; }
+            try { if (_preload != null) _preload.Dispose(); } catch { }
+            _preload = null;
+            ClosePreloadLog();
+            try { File.Copy(log, Path.Combine(_root, @"logs\preload-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + ".log"), true); } catch { }
+            if (IsDisposed) return;
+
+            _progress.Style = ProgressBarStyle.Blocks;
+            SetBusy(false, "");
+            bool ok = code == 0 && !_preloadStopped;
+            if (ok) SaveCompiledMark();
+            RefreshState();
+            if (ok)
+            {
+                _lblStatus.Text = L.T("Shaders compilés.", "Shaders compiled.");
+                if (_playAfterPreload) { _playAfterPreload = false; Launch(exe, game, generator); }
+            }
+            else if (_preloadStopped)
+                _lblStatus.Text = L.T("Compilation arrêtée.", "Compiling stopped.");
+            else
+                MessageBox.Show(this,
+                    string.Format(L.T("La compilation s'est arrêtée (code {0}). Fin du journal :\n\n", "Compiling stopped (code {0}). End of the log:\n\n"), code) + LogTail(log),
+                    "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            _playAfterPreload = false;
+        }
+
+        private void StopPreload()
+        {
+            Process p = _preload;
+            if (p == null) return;
+            try
+            {
+                if (!p.HasExited)
+                {
+                    // Le jeu et tout ce qu'il a lancé.
+                    Process k = Process.Start(new ProcessStartInfo("taskkill", "/T /F /PID " + p.Id.ToString(CultureInfo.InvariantCulture)) { CreateNoWindow = true, UseShellExecute = false });
+                    if (k != null) k.WaitForExit(5000);
+                }
+            }
+            catch { try { p.Kill(); } catch { } }
+        }
+
+        private void ClosePreloadLog()
+        {
+            lock (_preloadLock)
+            {
+                if (_preloadLog == null) return;
+                try { _preloadLog.Dispose(); } catch { }
+                _preloadLog = null;
+            }
+        }
+
+        private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+        [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lParam);
+        [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+        [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hWnd);
+        [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hWnd, int cmd);
+
+        private static void HideWindowsOf(int pid)
+        {
+            EnumWindows((h, l) =>
+            {
+                uint owner;
+                GetWindowThreadProcessId(h, out owner);
+                if (owner == (uint)pid && IsWindowVisible(h)) ShowWindow(h, 0);
+                return true;
+            }, IntPtr.Zero);
         }
 
         private static string LogTail(string log)
@@ -1725,9 +2169,10 @@ switch ($Mode) {
                     Download(i.Source, tmp, i.Sha256, (p, txt) => report(Pct(cur, p, steps), i.FileName + " " + txt));
                     Replace(tmp, dst);
                 }
-                catch (Exception) when (IsLicense(i))
+                catch (Exception)
                 {
                     // Un texte de licence introuvable ou modifié en ligne n'empêche pas de jouer.
+                    if (!IsLicense(i)) throw;
                 }
                 finally { SafeDelete(tmp); }
                 step++;

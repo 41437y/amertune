@@ -30,6 +30,9 @@ macro_rules! assert_layout {
 
 pub mod achievements;
 pub mod firstperson;
+pub mod fp_view;
+pub mod phone_focus;
+pub mod vehicle_exposure;
 pub mod native_pause;
 pub mod population;
 mod host;

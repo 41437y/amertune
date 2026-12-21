@@ -22,6 +22,12 @@ $cscArgs = @(
     "/r:System.IO.Compression.dll", "/r:System.IO.Compression.FileSystem.dll"
 )
 if (Test-Path -LiteralPath $ico) { $cscArgs += "/win32icon:$ico" }
+# Listes de pipelines fournies avec AMER : une premiere installation a deja de quoi compiler.
+$seedDir = Join-Path (Split-Path -Parent $dir) "launcher"
+foreach ($seed in @(@("pipeline-seed-drawn.txt.gz", "amer_seed_drawn.txt.gz"), @("pipeline-seed-quad.txt.gz", "amer_seed_quad.txt.gz"))) {
+    $seedFile = Join-Path $seedDir $seed[0]
+    if (Test-Path -LiteralPath $seedFile) { $cscArgs += "/resource:$seedFile,$($seed[1])" }
+}
 $cscArgs += $src
 
 & $csc @cscArgs

@@ -4069,30 +4069,66 @@ fn streamline_projection_rejects_invalid_inputs() {
 /// Streamline's frame generation. Consume the frame even with generation off.
 pub(crate) fn for_streamline(enabled: bool) -> Option<ForStreamline> {
     let frame = streamline_frame(enabled);
-    if frame.is_none() {
-        // No frame given: the next one has no earlier camera.
+    // No frame given: the next one has no earlier camera, unless no new frame
+    // of the title came at all (then the earlier one is still the last).
+    if frame.is_none() && SL_MISS.load(Relaxed) != SlMiss::NoNewFrame as u8 {
         *held(&SL_EARLIER) = None;
     }
     frame
 }
 
+/// Why [`for_streamline`] gave no frame last ([`SlMiss`]).
+static SL_MISS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SlMiss {
+    None = 0,
+    /// No frame of the title was submitted since the last present.
+    NoNewFrame = 1,
+    /// Frame generation was not asked for.
+    Off = 2,
+    /// The render or vectors size does not fit the copies made.
+    Size = 3,
+    /// Jitter or vector scale not finite.
+    NotFinite = 4,
+    /// No usable projection (near and far planes, field of view).
+    Projection = 5,
+}
+
+/// Why [`for_streamline`] gave no frame last.
+pub(crate) fn streamline_miss() -> SlMiss {
+    match SL_MISS.load(Relaxed) {
+        1 => SlMiss::NoNewFrame,
+        2 => SlMiss::Off,
+        3 => SlMiss::Size,
+        4 => SlMiss::NotFinite,
+        5 => SlMiss::Projection,
+        _ => SlMiss::None,
+    }
+}
+
 fn streamline_frame(enabled: bool) -> Option<ForStreamline> {
-    let inputs = held(&SUBMITTED).take()?;
+    let miss = |why: SlMiss| {
+        SL_MISS.store(why as u8, Relaxed);
+        None
+    };
+    let Some(inputs) = held(&SUBMITTED).take() else { return miss(SlMiss::NoNewFrame) };
     if !enabled {
-        return None;
+        return miss(SlMiss::Off);
     }
     for (size, (width, height, _)) in [inputs.render, inputs.vectors_size].into_iter().zip(inputs.copies.made_for) {
         if size.contains(&0) || u64::from(size[0]) > width || size[1] > height {
-            return None;
+            return miss(SlMiss::Size);
         }
     }
     if !inputs.jitter.iter().chain(&inputs.vectors_scale).all(|v| v.is_finite()) {
-        return None;
+        return miss(SlMiss::NotFinite);
     }
     let Some(projection) = StreamlineProjection::new(inputs.planes, inputs.fov, inputs.render, inputs.depth_inverted) else {
         NO_CAMERA.fetch_add(1, Relaxed);
-        return None;
+        return miss(SlMiss::Projection);
     };
+    SL_MISS.store(SlMiss::None as u8, Relaxed);
     let view = if streamline_without_camera() { None } else { inputs.camera.as_ref().and_then(|camera| View::of(camera, &inputs)) };
     let (camera, anew) = streamline_camera(held(&SL_EARLIER).replace(view), view);
     TITLE_FRAMES.fetch_add(1, Relaxed);

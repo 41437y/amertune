@@ -26,6 +26,14 @@ pub fn set(on: bool) {
     ON.store(on, Ordering::Release);
 }
 
+/// The title's view mode at its last camera selection (as made, with the option on).
+static VIEW_MODE: AtomicU32 = AtomicU32::new(0);
+
+/// Whether the title's camera is the first-person one (its last selection).
+pub fn in_first_person() -> bool {
+    VIEW_MODE.load(Ordering::Relaxed) == FIRST_PERSON
+}
+
 pub fn on() -> bool {
     ON.load(Ordering::Acquire)
 }
@@ -72,10 +80,12 @@ pub fn aim() -> u8 {
 
 /// The first-person view in the title's camera cycle (F10, the settings'
 /// `first_person_cycle`; `gameinput::fp_cycle`).
-static CYCLE: AtomicBool = AtomicBool::new(false);
+static CYCLE: AtomicBool = AtomicBool::new(true);
 
 pub fn set_cycle(on: bool) {
     CYCLE.store(on, Ordering::Release);
+    // The title's own cycle with a 4th step, where its bytes allowed the hook.
+    crate::fp_view::set_enabled(on);
 }
 
 pub fn cycle() -> bool {
@@ -92,6 +102,7 @@ pub fn cycle() -> bool {
 pub unsafe fn selecting(mode: *mut u32) {
     // SAFETY: the caller's view mode.
     let now = unsafe { mode.read_unaligned() };
+    VIEW_MODE.store(if on() { FIRST_PERSON } else { now }, Ordering::Relaxed);
     if on() {
         if now != FIRST_PERSON {
             if !HELD.swap(true, Ordering::Relaxed) {
