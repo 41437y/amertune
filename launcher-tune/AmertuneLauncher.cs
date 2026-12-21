@@ -376,6 +376,9 @@ namespace Amertune
         private readonly object _preloadLock = new object();
         private long _preloadTotal;
         private bool _playAfterPreload, _preloadStopped;
+        // Le jeu a écrit « preload done » : la compilation est allée au bout, même si sa
+        // fermeture renvoie ensuite un autre code (Streamline peut la faire finir en -1).
+        private volatile bool _preloadDone;
 
         private static readonly string[] Scales = { "1.00", "0.77", "0.667", "0.58", "0.50", "0.333" };
 
@@ -1458,6 +1461,7 @@ namespace Amertune
             _preloadTotal = 0;
             _playAfterPreload = playAfter;
             _preloadStopped = false;
+            _preloadDone = false;
             try
             {
                 lock (_preloadLock) _preloadLog = new StreamWriter(log, false, new UTF8Encoding(false)) { AutoFlush = true };
@@ -1501,6 +1505,7 @@ namespace Amertune
             if (e.Data == null) return;
             string line = e.Data;
             lock (_preloadLock) { if (_preloadLog != null) { try { _preloadLog.WriteLine(line); } catch { } } }
+            if (line.IndexOf("preload done, leaving", StringComparison.Ordinal) >= 0) _preloadDone = true;
             long n;
             Match q = RxQueued.Match(line);
             Match b = RxBeingMade.Match(line);
@@ -1540,7 +1545,7 @@ namespace Amertune
 
             _progress.Style = ProgressBarStyle.Blocks;
             SetBusy(false, "");
-            bool ok = code == 0 && !_preloadStopped;
+            bool ok = (code == 0 || _preloadDone) && !_preloadStopped;
             if (ok) { SaveCompiledMark(); SavePackStamp(); }
             RefreshState();
             if (ok)
