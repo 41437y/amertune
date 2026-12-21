@@ -58,6 +58,9 @@ Copy-One (Join-Path $repo "CREDITS.md") (Join-Path $stage "CREDITS.md")
 Copy-One (Join-Path $repo "LICENSE") (Join-Path $stage "LICENSE.txt")
 # Version installee, lue par le lanceur pour proposer les mises a jour.
 Set-Content -LiteralPath (Join-Path $stage "version.txt") -Value $Version -Encoding ASCII -NoNewline
+# Derniere version qui demande de recompiler les shaders (traducteur ou pack changes) :
+# le lanceur le signale tant qu'aucune compilation n'a ete faite depuis.
+Copy-One (Join-Path $repo "launcher-tune\shader-compile.txt") (Join-Path $stage "shader-compile.txt")
 
 # bin
 foreach ($f in $families) { Copy-One (Join-Path $bin "larp-$f.exe") (Join-Path $stage "bin\larp-$f.exe") }

@@ -74,6 +74,10 @@ Quelques lignes utiles :
 - `LARP_SHADER_REPLACE=0` : sans les shaders de remplacement d'AMER. À essayer sur une carte AMD si le jeu plante au lancement dans `amdxc64.dll`.
 - `LARP_ACHIEVEMENTS=0` : sans les succès hors ligne. `LARP_EXIT_GAME=0` : le « Quitter » du menu pause redevient celui du jeu.
 
+## Nouveautés de la 1.1.2
+
+- **Le lanceur prévient quand une mise à jour demande de recompiler les shaders** : la 1.1.1 changeait le traducteur de shaders et trois shaders du pack sans que le lanceur le signale. Après cette mise à jour, il demandera une compilation (une seule fois).
+
 ## Nouveautés de la 1.1.1
 
 - **Visée précise en première personne rétablie** quand on passe en première personne par le cycle des caméras (bouton Affichage) : la visée Ironsight / Remember ne s'activait plus qu'avec l'option forcée.
@@ -205,6 +209,10 @@ A few useful lines:
 - `LARP_DENSITY=auto`: crowds and traffic thin out (down to 60 %) when the CPU cannot keep up, then come back (up to 100 %). `LARP_DENSITY_TARGET_FPS=30` sets the target, in real frames per second before frame generation. `LARP_DENSITY=0.8` holds the density at 80 %.
 - `LARP_SHADER_REPLACE=0`: without AMER's replacement shaders. Worth a try on an AMD card if the game crashes at launch in `amdxc64.dll`.
 - `LARP_ACHIEVEMENTS=0`: no offline achievements. `LARP_EXIT_GAME=0`: the pause menu's Exit goes back to the game's own.
+
+## What's new in 1.1.2
+
+- **The launcher says when an update needs the shaders compiled again**: 1.1.1 changed the shader translator and three shaders of the pack without the launcher saying so. After this update, it asks for one compile.
 
 ## What's new in 1.1.1
 
