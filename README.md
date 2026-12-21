@@ -30,9 +30,9 @@ La même qu'AMER : Windows 10 ou 11 64 bits, une carte RTX 20 ou plus récente o
 1. Télécharge la dernière archive depuis la page [Releases](https://github.com/41437y/amertune/releases) et extrais-la sur un SSD.
 2. Lance **`AmertuneLauncher.exe`**. Si Windows SmartScreen s'affiche (l'exe n'est pas signé), clique sur **Informations complémentaires → Exécuter quand même**, ou compile-le toi-même (voir plus bas).
 3. Clique sur **Parcourir…** et choisis le dossier du jeu, celui qui contient `game_scarlett_master.exe`.
-4. Règle les options, puis clique sur **JOUER**. Les fichiers DLSS, FSR, Streamline et MFG Unlocker se téléchargent d'eux-mêmes au premier lancement : ils ne sont jamais fournis dans l'archive.
+4. Règle les options, clique sur **Compiler les shaders** (le jeu reste caché et se ferme tout seul à la fin), puis sur **CRÉER UN RACCOURCI DE LANCEMENT** et lance le jeu avec ce raccourci. Si tu préfères passer par le lanceur à chaque fois, coche la case prévue : un bouton **Jouer** apparaît. Les fichiers DLSS, FSR, Streamline et MFG Unlocker se téléchargent d'eux-mêmes au premier lancement : ils ne sont jamais fournis dans l'archive.
 
-La première partie compile les shaders : elle saccade au début, puis tout reste en cache.
+Sans compilation préalable, la première partie saccade au début, le temps que les shaders se compilent ; ensuite tout reste en cache.
 
 ## Amertune Launcher
 
@@ -73,6 +73,16 @@ Quelques lignes utiles :
 - `LARP_DENSITY=auto` : la foule et la circulation baissent (jusqu'à 60 %) quand le processeur n'arrive plus à suivre, puis remontent (jusqu'à 100 %). `LARP_DENSITY_TARGET_FPS=30` règle la cible, en vraies images par seconde avant la génération d'images. `LARP_DENSITY=0.8` fixe la densité à 80 %.
 - `LARP_SHADER_REPLACE=0` : sans les shaders de remplacement d'AMER. À essayer sur une carte AMD si le jeu plante au lancement dans `amdxc64.dll`.
 - `LARP_ACHIEVEMENTS=0` : sans les succès hors ligne. `LARP_EXIT_GAME=0` : le « Quitter » du menu pause redevient celui du jeu.
+
+## Nouveautés de la 1.1.0
+
+- **Support des cartes AMD** : le garde-fou du compilateur de shaders (repris de VODKA 0.8.0) empêche les plantages dans `amdxc64.dll`. Au premier lancement du nouveau lanceur, une carte AMD voit son ancien cache de shaders effacé une seule fois ; il suffit ensuite de recompiler les shaders. Rien ne change sur NVIDIA et Intel.
+- **Compilation des shaders depuis le lanceur**, sans avoir le jeu sous les yeux : il tourne caché et se ferme tout seul. Le lanceur indique où en est le cache.
+- **Le raccourci de lancement devient le bouton principal** du lanceur ; le bouton Jouer s'affiche si l'on coche « je passe par le lanceur à chaque fois ».
+- **Onglet Première personne** dans le menu F10, rangé en Caméra, Gameplay et Image.
+- **Caméra de conduite** en première personne (fp-drivecam de reqlay), **cycle des caméras** amélioré et activé par défaut, **appels nets** (le décor reste net pendant un appel) et **exposition en véhicule** (repris de Villain-FPS).
+- **Frame gen plus stable** : quelques images sans données ne la coupent plus, ce qui supprime une source de saccades.
+- Le menu F10 s'appelle désormais **AMERTUNE TUNING**.
 
 ## Nouveautés de la 1.0.6
 
@@ -144,9 +154,9 @@ Same as AMER: Windows 10 or 11 64-bit, an RTX 20-series or newer or an RX 6000 o
 1. Download the latest archive from [Releases](https://github.com/41437y/amertune/releases) and extract it to an SSD.
 2. Run **`AmertuneLauncher.exe`**. If Windows SmartScreen shows up (the executable is unsigned), click **More info → Run anyway**, or build it yourself (below).
 3. Click **Browse…** and pick the game folder, the one holding `game_scarlett_master.exe`.
-4. Set the options, then click **PLAY**. DLSS, FSR, Streamline and MFG Unlocker files download on the first launch: they are never shipped in the archive.
+4. Set the options, click **Compile shaders** (the game stays hidden and closes by itself when done), then **CREATE A LAUNCH SHORTCUT** and start the game from that shortcut. If you would rather go through the launcher every time, tick the box for it: a **Play** button shows up. DLSS, FSR, Streamline and MFG Unlocker files download on the first launch: they are never shipped in the archive.
 
-The first session compiles shaders, so it stutters at first; after that they stay cached.
+Without compiling first, the first session stutters at the start while shaders compile; after that they stay cached.
 
 ## Amertune Launcher
 
@@ -187,6 +197,16 @@ A few useful lines:
 - `LARP_DENSITY=auto`: crowds and traffic thin out (down to 60 %) when the CPU cannot keep up, then come back (up to 100 %). `LARP_DENSITY_TARGET_FPS=30` sets the target, in real frames per second before frame generation. `LARP_DENSITY=0.8` holds the density at 80 %.
 - `LARP_SHADER_REPLACE=0`: without AMER's replacement shaders. Worth a try on an AMD card if the game crashes at launch in `amdxc64.dll`.
 - `LARP_ACHIEVEMENTS=0`: no offline achievements. `LARP_EXIT_GAME=0`: the pause menu's Exit goes back to the game's own.
+
+## What's new in 1.1.0
+
+- **AMD card support**: the shader compiler guard (from VODKA 0.8.0) stops crashes in `amdxc64.dll`. On its first start, the new launcher clears an AMD card's old shader cache once; just compile the shaders again afterwards. Nothing changes on NVIDIA and Intel.
+- **Compile shaders from the launcher** without watching the game: it runs hidden and closes by itself. The launcher shows how far along the cache is.
+- **The launch shortcut is now the launcher's main button**; the Play button shows when "I'll go through the launcher every time" is ticked.
+- **First person tab** in the F10 menu, split into Camera, Gameplay and Picture.
+- **First-person driving camera** (reqlay's fp-drivecam), a better **camera cycle**, on by default, **phone focus** (the scene stays sharp during a call) and **vehicle exposure** (from Villain-FPS).
+- **Steadier frame generation**: a few frames without data no longer switch it off, which removes a source of stutter.
+- The F10 menu is now called **AMERTUNE TUNING**.
 
 ## What's new in 1.0.6
 
