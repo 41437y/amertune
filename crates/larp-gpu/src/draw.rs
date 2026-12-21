@@ -8085,6 +8085,11 @@ impl State {
         let parts = based
             .filter(|_| exempt.is_none())
             .zip(host_signature(DISPATCH, crate::indirect::PART_BYTES as u32));
+        // Distant windows at night (VODKA 0.9, #4360): ahead of the refresh
+        // and the fetch, the culling dispatch's writes are made visible.
+        if needs_window_mask_wait(p.stages.iter().map(|s| (s.shader.stage, s.shader.hash.as_str())), window_fence_enabled) {
+            crate::barriers::wait(list, crate::barriers::Wait::WindowMask);
+        }
         let (bounded, at, exec_kind, exec_stride) = {
             args.refresh(list, arguments, len, Ask::sized(Who::Indirect, len));
             if let Some((s, at)) = &counter {
@@ -9087,6 +9092,33 @@ mod fixed_state_tests {
     }
 }
 
+
+/// `PS_DistantWindowEmissivesDeferred`: its indirect draws read arguments
+/// and instances the distant window culling dispatch wrote (VODKA #3340).
+const WINDOW_MASK_PIXEL: &str = "a09dcf112c9345a7";
+
+/// Whether an indirect draw by `stages` (stage, title hash) needs
+/// [`crate::barriers::Wait::WindowMask`] ahead of it. The switch is asked
+/// only for the one program. From VODKA 0.9 (#4360 by BUZZARDGTA, the
+/// barrier's design by Obuk0).
+#[inline]
+fn needs_window_mask_wait<'a>(
+    mut stages: impl Iterator<Item = (&'a str, &'a str)>,
+    enabled: impl FnOnce() -> bool,
+) -> bool {
+    stages.any(|(stage, hash)| stage == "pixel" && hash == WINDOW_MASK_PIXEL) && enabled()
+}
+
+/// `LARP_WINDOW_FENCE=0` leaves the distant windows to the title's barriers.
+#[cold]
+fn window_fence_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("LARP_WINDOW_FENCE").ok().as_deref().map(str::trim) != Some("0");
+        tracing::info!(on, "distant windows: barrier before their indirect draws (LARP_WINDOW_FENCE)");
+        on
+    })
+}
 #[cfg(test)]
 mod tests {
     use super::*;

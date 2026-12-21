@@ -123,18 +123,17 @@ impl Fields {
 
 /// Whether secondary LOD bias (`words[12]`, where the title writes its
 /// upscaler's negative mip bias, Darp `acf12ab2`) is added to `words[11]`.
-/// Controlled by `LARP_SECONDARY_BIAS` (on by default; `0`/`off` keeps only
-/// `words[11]`).
+/// `LARP_SECONDARY_BIAS`: off unless `1`, `on`, `true` or `yes`. Added to the
+/// title's own (already negative) bias, it made fine repeating textures
+/// (clothing, bridges, fences) alias into moire in motion (VODKA 0.9, #3853
+/// by PowerGame2002).
 fn secondary_bias_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = !matches!(
-            std::env::var("LARP_SECONDARY_BIAS").ok().as_deref().map(str::trim),
-            Some("0" | "off" | "OFF" | "false" | "FALSE" | "no" | "NO")
-        );
-        if !on {
-            tracing::info!("samplers: secondary LOD bias (words[12]) disabled via LARP_SECONDARY_BIAS");
-        }
+        let on = std::env::var("LARP_SECONDARY_BIAS")
+            .ok()
+            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"));
+        tracing::info!(on, "samplers: secondary LOD bias (words[12]), off unless LARP_SECONDARY_BIAS=1");
         on
     })
 }

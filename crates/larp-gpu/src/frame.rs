@@ -48,11 +48,116 @@ fn wait_precise(wait: Duration) {
         return;
     }
     let deadline = Instant::now() + wait;
-    if !sleep_for.is_zero() {
-        std::thread::sleep(sleep_for);
+    // A reused high-resolution timer of this thread's own, with a shorter
+    // spin ([`TIMER_MARGIN`]); the usual sleep if it fails or is off.
+    #[cfg(windows)]
+    let timed = waitable::enabled() && (wait <= TIMER_MARGIN || waitable::sleep_until(deadline - TIMER_MARGIN));
+    #[cfg(not(windows))]
+    let timed = false;
+    if !timed {
+        let sleep_for = sleep_spin_split(deadline.saturating_duration_since(Instant::now())).0;
+        if !sleep_for.is_zero() {
+            std::thread::sleep(sleep_for);
+        }
     }
     while Instant::now() < deadline {
         std::hint::spin_loop();
+    }
+}
+
+/// Final spin when the wait uses a reused Windows high-resolution timer.
+#[cfg(windows)]
+const TIMER_MARGIN: Duration = Duration::from_micros(600);
+
+/// Relative due time in negative 100 ns units and a finite timeout in ms.
+/// Never a zero (absolute) due time or INFINITE.
+#[cfg(any(windows, test))]
+fn timer_request(coarse: Duration) -> Option<(i64, u32)> {
+    let ticks = i64::try_from(coarse.as_nanos().div_ceil(100)).ok()?;
+    let timeout = u32::try_from(coarse.as_millis()).ok()?.checked_add(2)?;
+    (ticks != 0 && timeout != u32::MAX).then_some((-ticks, timeout))
+}
+
+/// `LARP_FRAME_WAITABLE_TIMER` (on unless `0`, `off`, `false` or `no`):
+/// frame waits sleep on a high-resolution waitable timer of the calling
+/// thread, reused from one wait to the next, then spin 0.6 ms instead of
+/// 1.5 ms. From VODKA 0.9 (e0e6444).
+#[cfg(windows)]
+mod waitable {
+    use super::{Instant, TIMER_MARGIN, timer_request};
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use std::sync::OnceLock;
+    use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+    use windows_sys::Win32::System::Threading::{
+        CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, SYNCHRONIZATION_SYNCHRONIZE,
+        SetWaitableTimer, TIMER_MODIFY_STATE, WaitForSingleObject,
+    };
+
+    // One per thread: a shared timer could reset another thread's pending wait.
+    thread_local! {
+        static TIMER: Option<OwnedHandle> = open();
+    }
+
+    pub(super) fn enabled() -> bool {
+        static ENABLED: OnceLock<bool> = OnceLock::new();
+        *ENABLED.get_or_init(|| {
+            let off = std::env::var("LARP_FRAME_WAITABLE_TIMER")
+                .ok()
+                .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"));
+            tracing::info!(on = !off, spin_us = TIMER_MARGIN.as_micros() as u64, "frame pacing: per-thread waitable timers (LARP_FRAME_WAITABLE_TIMER)");
+            !off
+        })
+    }
+
+    fn open() -> Option<OwnedHandle> {
+        // SAFETY: unnamed, auto-reset timer with default security attributes.
+        let raw = unsafe {
+            CreateWaitableTimerExW(
+                std::ptr::null(),
+                std::ptr::null(),
+                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                TIMER_MODIFY_STATE | SYNCHRONIZATION_SYNCHRONIZE,
+            )
+        };
+        if raw.is_null() {
+            return None;
+        }
+        // SAFETY: a fresh handle with a single owner, closed at TLS teardown.
+        Some(unsafe { OwnedHandle::from_raw_handle(raw) })
+    }
+
+    /// Waits asked of the timer, for the failure report.
+    static WAITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    /// Sleeps until about `wake`; false if the timer is unavailable or failed.
+    pub(super) fn sleep_until(wake: Instant) -> bool {
+        WAITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let ok = TIMER
+            .try_with(|timer| {
+                let Some(timer) = timer else { return false };
+                let coarse = wake.saturating_duration_since(Instant::now());
+                if coarse.is_zero() {
+                    return true;
+                }
+                let Some((due, timeout)) = timer_request(coarse) else { return false };
+                let handle = timer.as_raw_handle();
+                // SAFETY: the timer stays live and private to this thread; the
+                // kernel copies `due` at once. No callback or period.
+                unsafe {
+                    SetWaitableTimer(handle, &due, 0, None, std::ptr::null(), 0) != 0
+                        && WaitForSingleObject(handle, timeout) == WAIT_OBJECT_0
+                }
+            })
+            .unwrap_or(false);
+        if !ok {
+            // Said at the 1st, 10th, 100th... failure, with the waits so far.
+            static FAILS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let fails = FAILS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            if [1, 10, 100, 1_000, 10_000, 100_000, 1_000_000].contains(&fails) {
+                tracing::warn!(fails, waits = WAITS.load(std::sync::atomic::Ordering::Relaxed), "frame pacing: waitable timer unavailable or failed, using the usual wait");
+            }
+        }
+        ok
     }
 }
 
