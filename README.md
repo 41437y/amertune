@@ -74,6 +74,12 @@ Quelques lignes utiles :
 - `LARP_SHADER_REPLACE=0` : sans les shaders de remplacement d'AMER. À essayer sur une carte AMD si le jeu plante au lancement dans `amdxc64.dll`.
 - `LARP_ACHIEVEMENTS=0` : sans les succès hors ligne. `LARP_EXIT_GAME=0` : le « Quitter » du menu pause redevient celui du jeu.
 
+## Nouveautés de la 1.1.1
+
+- **Visée précise en première personne rétablie** quand on passe en première personne par le cycle des caméras (bouton Affichage) : la visée Ironsight / Remember ne s'activait plus qu'avec l'option forcée.
+- L'option « Vue à la première personne » s'appelle désormais **« Première personne forcée »**.
+- **Lanceur** : demande de recompiler les shaders quand le pack de shaders a changé, et une compilation terminée n'est plus signalée à tort comme un échec.
+
 ## Nouveautés de la 1.1.0
 
 - **Support des cartes AMD** : le garde-fou du compilateur de shaders (repris de VODKA 0.8.0) empêche les plantages dans `amdxc64.dll`. Au premier lancement du nouveau lanceur, une carte AMD voit son ancien cache de shaders effacé une seule fois ; il suffit ensuite de recompiler les shaders. Rien ne change sur NVIDIA et Intel.
@@ -197,6 +203,12 @@ A few useful lines:
 - `LARP_DENSITY=auto`: crowds and traffic thin out (down to 60 %) when the CPU cannot keep up, then come back (up to 100 %). `LARP_DENSITY_TARGET_FPS=30` sets the target, in real frames per second before frame generation. `LARP_DENSITY=0.8` holds the density at 80 %.
 - `LARP_SHADER_REPLACE=0`: without AMER's replacement shaders. Worth a try on an AMD card if the game crashes at launch in `amdxc64.dll`.
 - `LARP_ACHIEVEMENTS=0`: no offline achievements. `LARP_EXIT_GAME=0`: the pause menu's Exit goes back to the game's own.
+
+## What's new in 1.1.1
+
+- **Precise first-person aim works again** when first person is reached through the camera cycle (View button): Ironsight / Remember aim only worked with the forced option.
+- The "First-person view" option is now called **"Forced first person"**.
+- **Launcher**: asks to compile the shaders again when the shader pack changed, and a finished compile is no longer reported as a failure.
 
 ## What's new in 1.1.0
 
