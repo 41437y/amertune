@@ -79,8 +79,8 @@ Quelques lignes utiles :
 - **Visée précise en première personne rétablie** quand on passe en première personne par le cycle des caméras (bouton Affichage) : la visée Ironsight / Remember ne s'activait plus qu'avec l'option forcée.
 - L'option « Vue à la première personne » s'appelle désormais **« Première personne forcée »**.
 - **Lanceur** : demande de recompiler les shaders quand le pack de shaders a changé, et une compilation terminée n'est plus signalée à tort comme un échec.
-- **Corrections d'image reprises de VODKA 0.9** : plus de points noirs qui clignotent sur la route mouillée sous les phares, plus de fenêtres d'immeubles lointaines blanches ou clignotantes la nuit, plus de moiré sur les vêtements, les grillages et les ponts (`LARP_SECONDARY_BIAS=1` le remet).
-- **Traducteur de shaders mis à jour** : après la mise à jour, clique sur **Compiler les shaders** dans le lanceur (une fois). Le lanceur le demande désormais de lui-même.
+- **Corrections d'image reprises de VODKA 0.9** : plus de points noirs qui clignotent sur la route mouillée sous les phares, plus de fenêtres d'immeubles lointaines blanches ou clignotantes la nuit, plus de moiré sur les vêtements, les grillages et les ponts (`LARP_SECONDARY_BIAS=1` le remet), ombres des lampes et des phares mieux dosées, couleur des reflets corrigée.
+- **Pack de shaders et traducteur de shaders mis à jour** : après la mise à jour, clique sur **Compiler les shaders** dans le lanceur (une fois). Le lanceur le demande désormais de lui-même.
 
 ## Nouveautés de la 1.1.0
 
@@ -211,8 +211,8 @@ A few useful lines:
 - **Precise first-person aim works again** when first person is reached through the camera cycle (View button): Ironsight / Remember aim only worked with the forced option.
 - The "First-person view" option is now called **"Forced first person"**.
 - **Launcher**: asks to compile the shaders again when the shader pack changed, and a finished compile is no longer reported as a failure.
-- **Picture fixes from VODKA 0.9**: no more dark speckles flashing on wet roads under headlights, no more distant building windows stuck white or flashing at night, no more moiré on clothing, fences and bridges (`LARP_SECONDARY_BIAS=1` brings the old bias back).
-- **Shader translator updated**: after updating, click **Compile shaders** in the launcher (once). The launcher now asks for it by itself.
+- **Picture fixes from VODKA 0.9**: no more dark speckles flashing on wet roads under headlights, no more distant building windows stuck white or flashing at night, no more moiré on clothing, fences and bridges (`LARP_SECONDARY_BIAS=1` brings the old bias back), better-weighted local shadows from lamps and headlights, corrected reflection colour.
+- **Shader pack and shader translator updated**: after updating, click **Compile shaders** in the launcher (once). The launcher now asks for it by itself.
 
 ## What's new in 1.1.0
 
