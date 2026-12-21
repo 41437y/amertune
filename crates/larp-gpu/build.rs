@@ -19,4 +19,12 @@ fn main() {
         build.file("d3d12ma/test_shim.cpp");
     }
     build.warnings(false).compile("larp_d3d12ma");
+    // AMD's shader compiler guard (`src/pipeline/compiler_guard.rs`): MSVC's structured
+    // exceptions, in plain C apart from the C++ above.
+    println!("cargo:rerun-if-changed=d3d12ma/seh_guard.c");
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
+        && std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64")
+    {
+        cc::Build::new().file("d3d12ma/seh_guard.c").compile("larp_seh_guard");
+    }
 }
