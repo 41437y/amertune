@@ -701,6 +701,8 @@ namespace Amertune
                 bool warm = IsReady(cov);
                 _lblShaders.Text = warm
                     ? L.T("✔ Shaders compilés.", "✔ Shaders compiled.")
+                    : PackChanged()
+                    ? L.T("⚠ Le pack de shaders a changé : recompile les shaders avant de jouer pour éviter les saccades. Le jeu reste caché pendant ce temps.", "⚠ The shader pack changed: compile the shaders again before playing to avoid stutters. The game stays hidden meanwhile.")
                     : (cov < 0
                         ? L.T("⚠ Shaders pas encore compilés : compile-les avant de jouer pour éviter les saccades. Le jeu reste caché pendant ce temps.", "⚠ Shaders not compiled yet: compile them before playing to avoid stutters. The game stays hidden meanwhile.")
                         : string.Format(CultureInfo.InvariantCulture, L.T("⚠ Shaders compilés à {0} % : compile le reste avant de jouer pour éviter les saccades. Le jeu reste caché pendant ce temps.", "⚠ Shaders {0}% compiled: compile the rest before playing to avoid stutters. The game stays hidden meanwhile."), cov));
@@ -755,7 +757,9 @@ namespace Amertune
             if (!HasWarmCache())
             {
                 DialogResult r = MessageBox.Show(this,
-                    L.T("Les shaders ne sont pas encore compilés.\n\n", "The shaders are not compiled yet.\n\n") +
+                    (PackChanged()
+                        ? L.T("Le pack de shaders a changé : les shaders doivent être recompilés.\n\n", "The shader pack changed: the shaders must be compiled again.\n\n")
+                        : L.T("Les shaders ne sont pas encore compilés.\n\n", "The shaders are not compiled yet.\n\n")) +
                     L.T("Jouer sans les compiler peut provoquer de fortes saccades.\nLa compilation se fait en arrière-plan, puis le jeu démarre tout seul.\n\nOui = compiler puis jouer (conseillé)\nNon = jouer quand même\nAnnuler = retour",
                         "Playing without compiling them can cause heavy stutters.\nCompiling runs in the background, then the game starts by itself.\n\nYes = compile, then play (recommended)\nNo = play anyway\nCancel = back"),
                     "Amertune", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
@@ -1242,9 +1246,68 @@ namespace Amertune
 
         private bool IsReady(int cov)
         {
+            if (PackChanged()) return false;
             if (cov >= ReadyPercent) return true;
             try { return cov >= ReadyAfterCompile && File.Exists(CompiledMark); }
             catch { return false; }
+        }
+
+        // Pack de shaders (bin\shader-replace) : une empreinte de ses fichiers est notée
+        // à chaque compilation allée au bout. Si le pack change (mise à jour, pack
+        // remplacé à la main), les shaders qu'il remplace sont à recompiler.
+        private string PackStampPath { get { return Path.Combine(PipelineDir, "amertune-pack.stamp"); } }
+        private string _packStamp, _packKey;
+
+        /// Nom, taille et date de chaque fichier du pack, sous-dossiers compris, hachés.
+        private string PackStamp()
+        {
+            string dir = Path.Combine(_root, @"bin\shader-replace");
+            try
+            {
+                if (!Directory.Exists(dir)) return "none";
+                string[] files = Directory.GetFiles(dir, "*", SearchOption.AllDirectories);
+                Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+                StringBuilder sb = new StringBuilder();
+                foreach (string f in files)
+                {
+                    FileInfo fi = new FileInfo(f);
+                    sb.Append(f.Substring(dir.Length)).Append('|').Append(fi.Length).Append('|').Append(fi.LastWriteTimeUtc.Ticks).Append(';');
+                }
+                string key = sb.ToString();
+                if (key == _packKey) return _packStamp;
+                using (SHA256 sha = SHA256.Create())
+                    _packStamp = files.Length.ToString(CultureInfo.InvariantCulture) + ":" + BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(key))).Replace("-", "");
+                _packKey = key;
+                return _packStamp;
+            }
+            catch { return "err"; }
+        }
+
+        /// Le pack n'est plus celui de la dernière compilation. Sans empreinte encore
+        /// notée (lanceur plus ancien), le pack présent est pris comme référence.
+        private bool PackChanged()
+        {
+            try
+            {
+                string cur = PackStamp();
+                if (!File.Exists(PackStampPath))
+                {
+                    if (File.Exists(Path.Combine(PipelineDir, "created-pipelines.bin"))) SavePackStamp();
+                    return false;
+                }
+                return File.ReadAllText(PackStampPath, Encoding.UTF8).Trim() != cur;
+            }
+            catch { return false; }
+        }
+
+        private void SavePackStamp()
+        {
+            try
+            {
+                Directory.CreateDirectory(PipelineDir);
+                File.WriteAllText(PackStampPath, PackStamp(), new UTF8Encoding(false));
+            }
+            catch { }
         }
 
         /// Écrit quand une compilation lancée par le lanceur est allée jusqu'au bout.
@@ -1478,7 +1541,7 @@ namespace Amertune
             _progress.Style = ProgressBarStyle.Blocks;
             SetBusy(false, "");
             bool ok = code == 0 && !_preloadStopped;
-            if (ok) SaveCompiledMark();
+            if (ok) { SaveCompiledMark(); SavePackStamp(); }
             RefreshState();
             if (ok)
             {
