@@ -9,8 +9,12 @@
 //!
 //! `LARP_DENSITY`:
 //! - unset, `off` or `1`: the title's own density (the hooks multiply by 1);
-//! - `auto`: the regulator, between 60 % and 100 %, from the processor's time per game frame;
-//! - a fixed value, `0.6`..`1.0` (or `60`..`100`).
+//! - `auto`: the regulator, between 75 % and 100 %, from the processor's time per game frame;
+//! - a fixed value, `0.75`..`1.0` (or `75`..`100`).
+//!
+//! Parked cars keep the title's own density: the title takes cars away to meet a lower one,
+//! and a parked car that vanishes as the player drives up to it is the most visible of all.
+//! Steps down are small and slow for the same reason (amertune 2026-12-22).
 //!
 //! `LARP_DENSITY_TARGET_FPS` (default 30): the game frames a second (before frame generation) the
 //! regulator aims for. The time it measures is the game frame's minus the waits outside the
@@ -22,13 +26,13 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 /// The lowest and highest scale.
-pub const FLOOR: f32 = 0.6;
+pub const FLOOR: f32 = 0.75;
 pub const CEILING: f32 = 1.0;
 
 /// Seconds over the budget before the first step down, then between steps.
-const DOWN_AFTER_S: f32 = 1.0;
+const DOWN_AFTER_S: f32 = 3.0;
 /// Each step down.
-const DOWN_STEP: f32 = 0.05;
+const DOWN_STEP: f32 = 0.025;
 /// Seconds well under the budget before each step up.
 const UP_AFTER_S: f32 = 5.0;
 /// Each step up.
@@ -256,18 +260,18 @@ mod tests {
     }
 
     #[test]
-    fn an_overloaded_processor_thins_the_city_down_to_60_percent_and_no_lower() {
+    fn an_overloaded_processor_thins_the_city_slowly_down_to_the_floor_and_no_lower() {
         let mut r = Regulator::new(33.3);
-        let after_3s = run(&mut r, 50.0, 3.0);
-        assert!(after_3s < 1.0 && after_3s >= 0.849, "{after_3s}");
-        let after_long = run(&mut r, 50.0, 60.0);
+        let after_4s = run(&mut r, 50.0, 4.0);
+        assert!(after_4s < 1.0 && after_4s >= 1.0 - DOWN_STEP - 1e-6, "{after_4s}");
+        let after_long = run(&mut r, 50.0, 120.0);
         assert_eq!(after_long, FLOOR);
     }
 
     #[test]
     fn headroom_brings_it_back_slowly_to_100_percent_and_no_higher() {
         let mut r = Regulator::new(33.3);
-        run(&mut r, 60.0, 30.0);
+        run(&mut r, 60.0, 60.0);
         assert_eq!(r.scale, FLOOR);
         let after_6s = run(&mut r, 20.0, 6.0);
         assert!(after_6s > FLOOR && after_6s <= FLOOR + 2.0 * UP_STEP + 1e-6, "{after_6s}");
@@ -278,7 +282,7 @@ mod tests {
     #[test]
     fn near_the_budget_it_holds_still() {
         let mut r = Regulator::new(33.3);
-        run(&mut r, 60.0, 4.0);
+        run(&mut r, 60.0, 8.0);
         run(&mut r, 31.0, 2.0);
         let held = r.scale;
         assert!(held < CEILING);

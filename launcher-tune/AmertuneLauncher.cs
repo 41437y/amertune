@@ -582,6 +582,8 @@ namespace Amertune
     // ------------------------------------------------------------------------
     sealed class LauncherForm : Form
     {
+        // Application Discord Amertune (portail développeur de Discord) : vide = pas de statut.
+        private static readonly string DiscordAppId = "1584971771889717454";
         private readonly string _root;
         private readonly string _cfgPath;
         private readonly Config _cfg;
@@ -988,7 +990,7 @@ namespace Amertune
                 _lblShaders.Text = warm
                     ? L.T("✔ Shaders compilés.", "✔ Shaders compiled.")
                     : PackChanged()
-                    ? L.T("⚠ Le pack de shaders a changé : recompile les shaders avant de jouer pour éviter les saccades. Le jeu reste caché pendant ce temps.", "⚠ The shader pack changed: compile the shaders again before playing to avoid stutters. The game stays hidden meanwhile.")
+                    ? L.T("⚠ Les shaders ont changé (mise à jour) : recompile-les avant de jouer pour éviter les saccades. Le jeu reste caché pendant ce temps.", "⚠ The shaders changed (update): compile them again before playing to avoid stutters. The game stays hidden meanwhile.")
                     : (cov < 0
                         ? L.T("⚠ Shaders pas encore compilés : compile-les avant de jouer pour éviter les saccades. Le jeu reste caché pendant ce temps.", "⚠ Shaders not compiled yet: compile them before playing to avoid stutters. The game stays hidden meanwhile.")
                         : string.Format(CultureInfo.InvariantCulture, L.T("⚠ Shaders compilés à {0} % : compile le reste avant de jouer pour éviter les saccades. Le jeu reste caché pendant ce temps.", "⚠ Shaders {0}% compiled: compile the rest before playing to avoid stutters. The game stays hidden meanwhile."), cov));
@@ -1044,7 +1046,7 @@ namespace Amertune
             {
                 DialogResult r = MessageBox.Show(this,
                     (PackChanged()
-                        ? L.T("Le pack de shaders a changé : les shaders doivent être recompilés.\n\n", "The shader pack changed: the shaders must be compiled again.\n\n")
+                        ? L.T("Les shaders ont changé avec la mise à jour : ils doivent être recompilés.\n\n", "The shaders changed with the update: they must be compiled again.\n\n")
                         : L.T("Les shaders ne sont pas encore compilés.\n\n", "The shaders are not compiled yet.\n\n")) +
                     L.T("Jouer sans les compiler peut provoquer de fortes saccades.\nLa compilation se fait en arrière-plan, puis le jeu démarre tout seul.\n\nOui = compiler puis jouer (conseillé)\nNon = jouer quand même\nAnnuler = retour",
                         "Playing without compiling them can cause heavy stutters.\nCompiling runs in the background, then the game starts by itself.\n\nYes = compile, then play (recommended)\nNo = play anyway\nCancel = back"),
@@ -1281,7 +1283,11 @@ namespace Amertune
 
             // Optimisations amertune
             // Jamais sous 0.5 : en dessous, personnages grossiers, monde clairsemé (AURA).
-            env["LARP_DYN_LOD"] = "25,29,0.5,1";
+            // amertune 2026-12-22 : baisse sous 23 images/s, jamais sous 0.6 sauf sous
+            // 21 images/s, et jamais sous 0.5 (voitures qui disparaissaient en ville à 0.5).
+            env["LARP_DYN_LOD"] = "23,27,0.5,1,0.6,21";
+            // Frame gen : tient 16 images sans profondeur ni vecteurs avant de lâcher (8 par défaut ; moins de décrochages en ville).
+            env["LARP_SL_FG_GRACE"] = "16";
             env["LARP_FRAME_THREAD_PRIORITY"] = "1";
             if (!Cpu.IsAmd)
             {
@@ -1315,6 +1321,8 @@ namespace Amertune
                 : scr.Width.ToString(CultureInfo.InvariantCulture) + "x" + scr.Height.ToString(CultureInfo.InvariantCulture);
             // Extensions : seulement si l'utilisateur dit les posséder (leurs fichiers doivent être dans le dossier du jeu).
             if (_cfg.OwnsDlc) env["LARP_OWNED"] = "9PN4LLBR8RCH,9PLVSSH8849X";
+            // Statut Discord (jeu, mission en cours, temps de session) : toujours actif.
+            if (DiscordAppId.Length > 0) { env["LARP_DISCORD"] = "1"; env["LARP_DISCORD_APP_ID"] = DiscordAppId; }
             env["LARP_FORCE_AF"] = "8";
             env["LARP_PROMPTS"] = "auto";
             env["LARP_UPSCALER"] = _cfg.Upscaler;
@@ -1545,8 +1553,20 @@ namespace Amertune
         private string PackStampPath { get { return Path.Combine(PipelineDir, "amertune-pack.stamp"); } }
         private string _packStamp, _packKey;
 
-        /// Nom, taille et date de chaque fichier du pack, sous-dossiers compris, hachés.
+        // Génération des shaders : à augmenter à chaque version dont la traduction des
+        // shaders change sans que le pack change (nouveau traducteur, correctif de shader).
+        // Elle entre dans l'empreinte, donc le lanceur redemande la compilation tout seul.
+        // 2 = traducteur d'AMER 6.0 (lampes lointaines, ombres des phares).
+        private const string ShaderGeneration = "2";
+
+        /// Génération des shaders, puis nom, taille et date de chaque fichier du pack,
+        /// sous-dossiers compris, hachés.
         private string PackStamp()
+        {
+            return "g" + ShaderGeneration + "|" + PackFilesStamp();
+        }
+
+        private string PackFilesStamp()
         {
             string dir = Path.Combine(_root, @"bin\shader-replace");
             try

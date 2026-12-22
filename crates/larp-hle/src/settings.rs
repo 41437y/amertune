@@ -949,6 +949,10 @@ mod dyn_lod {
         high: f32,
         min: f32,
         max: f32,
+        /// amertune: under `soft` (but never under `min`) only while the frames run under
+        /// `deep` a second (`LARP_DYN_LOD=low,high,min,max,soft,deep`); without them, `min`.
+        soft: f32,
+        deep: f32,
     }
 
     struct Gov {
@@ -977,19 +981,26 @@ mod dyn_lod {
             let text = std::env::var("LARP_DYN_LOD").ok()?;
             let v: Vec<f32> = text.split(',').filter_map(|x| x.trim().parse().ok()).collect();
             let c = match v.as_slice() {
-                [low, high, min, max] => Config { low: *low, high: *high, min: min.max(FLOOR), max: max.max(FLOOR) },
+                [low, high, min, max] => {
+                    let min = min.max(FLOOR);
+                    Config { low: *low, high: *high, min, max: max.max(FLOOR), soft: min, deep: *low }
+                }
+                [low, high, min, max, soft, deep] => {
+                    let min = min.max(FLOOR);
+                    Config { low: *low, high: *high, min, max: max.max(FLOOR), soft: soft.max(min), deep: *deep }
+                }
                 _ => {
-                    tracing::warn!(value = %text, "LARP_DYN_LOD: expected low,high,min,max (e.g. 15,19,0.5,0.75); off");
+                    tracing::warn!(value = %text, "LARP_DYN_LOD: expected low,high,min,max[,soft,deep] (e.g. 23,27,0.5,1,0.6,21); off");
                     return None;
                 }
             };
-            let ok = c.low > 1.0 && c.high > c.low && c.min > 0.05 && c.max >= c.min;
+            let ok = c.low > 1.0 && c.high > c.low && c.min > 0.05 && c.max >= c.min && c.soft <= c.max && c.deep > 1.0 && c.deep <= c.low;
             if !ok {
                 tracing::warn!(value = %text, "LARP_DYN_LOD: out of range; off");
                 return None;
             }
             tracing::info!(
-                low = c.low, high = c.high, min = c.min, max = c.max,
+                low = c.low, high = c.high, min = c.min, max = c.max, soft = c.soft, deep = c.deep,
                 "dynamic object detail distance: on (the world LOD scale follows the frame rate)"
             );
             Some(c)
@@ -1038,9 +1049,11 @@ mod dyn_lod {
         g.frames = 0;
         let was = g.scale;
         let next = if fps < c.low {
-            // Far under: a bigger step down, never past the floor.
+            // Far under: a bigger step down, never past the floor. Under `soft` only while
+            // the frames run under `deep` (amertune).
             let step = if fps < c.low - 3.0 { 0.87 } else { 0.93 };
-            (was * step).max(c.min)
+            let floor = if fps < c.deep { c.min } else { c.soft };
+            if was <= floor { was } else { (was * step).max(floor) }
         } else if fps > c.high {
             (was * 1.08).min(c.max)
         } else {

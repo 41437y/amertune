@@ -138,3 +138,12 @@ fn without_a_geometry_stage_a_refusal_is_not_retried() {
     let (made, ..) = run(false, &[Outcome::PassedOver]);
     assert!(matches!(made, Fallback::PassedOver), "{made:?}");
 }
+
+#[test]
+fn a_16_bit_depth_bias_counts_24_bit_steps() {
+    assert_eq!(super::d16_bias(0), 0);
+    assert_eq!(super::d16_bias(2), 512);
+    assert_eq!(super::d16_bias(-4), -1024);
+    assert_eq!(super::d16_bias(i32::MAX), i32::MAX);
+    assert_eq!(super::d16_bias(i32::MIN), i32::MIN);
+}

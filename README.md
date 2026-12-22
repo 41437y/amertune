@@ -70,9 +70,28 @@ Pour les utilisateurs avancés : chaque ligne `NOM=valeur` d'un fichier `amertun
 
 Quelques lignes utiles :
 
-- `LARP_DENSITY=auto` : la foule et la circulation baissent (jusqu'à 60 %) quand le processeur n'arrive plus à suivre, puis remontent (jusqu'à 100 %). `LARP_DENSITY_TARGET_FPS=30` règle la cible, en vraies images par seconde avant la génération d'images. `LARP_DENSITY=0.8` fixe la densité à 80 %.
+- `LARP_DENSITY=auto` : la foule et la circulation baissent doucement (jusqu'à 75 %, sans toucher aux voitures garées) quand le processeur n'arrive plus à suivre, puis remontent (jusqu'à 100 %). `LARP_DENSITY_TARGET_FPS=30` règle la cible, en vraies images par seconde avant la génération d'images. `LARP_DENSITY=0.8` fixe la densité à 80 %.
 - `LARP_SHADER_REPLACE=0` : sans les shaders de remplacement d'AMER. À essayer sur une carte AMD si le jeu plante au lancement dans `amdxc64.dll`.
 - `LARP_ACHIEVEMENTS=0` : sans les succès hors ligne. `LARP_EXIT_GAME=0` : le « Quitter » du menu pause redevient celui du jeu.
+
+## Nouveautés de la 1.3.0
+
+**Performances et fluidité**
+- **Moins de saccades pendant le jeu**, et des shaders qui se préparent plus vite (traducteur de shaders d'AMER 6.0, exe optimisé PGO : environ 7,5 % de CPU en moins pendant la traduction, mesuré sur un i5-12400F).
+- **Frame gen plus stable en ville**, avec nettement moins de décrochages quand la carte graphique est chargée (`LARP_SL_FG_GRACE=16`).
+- **Meilleure gestion de la mémoire** sur les cartes de 11 Go, et un garde-fou mémoire pour les cartes AMD et Intel (AMER 6.0, pascalvodka).
+
+**Monde et image**
+- **Les voitures proches ne disparaissent plus** : la distance des détails ne baisse que par paliers, quand le jeu passe sous 23 puis 21 images/s, et jamais sous 0.5.
+- **Ombres des phares sans anneaux**, et lampes lointaines correctement affichées (lmb 0.8).
+- **Plus de reflets arc-en-ciel** sur les vitres des voitures (AMER 6.0).
+
+**Nouveautés**
+- **Statut Discord** : le jeu, la mission en cours, le pourcentage de progression et le temps de session. Actif d'office avec le lanceur, dès que Discord est ouvert.
+- **Nouveau logo.**
+
+**À faire après la mise à jour**
+- **Recompiler les shaders une fois** : le lanceur le propose automatiquement.
 
 ## Nouveautés de la 1.2.0
 
@@ -212,9 +231,28 @@ For advanced users: each `NAME=value` line of an `amertune-env.ini` file beside 
 
 A few useful lines:
 
-- `LARP_DENSITY=auto`: crowds and traffic thin out (down to 60 %) when the CPU cannot keep up, then come back (up to 100 %). `LARP_DENSITY_TARGET_FPS=30` sets the target, in real frames per second before frame generation. `LARP_DENSITY=0.8` holds the density at 80 %.
+- `LARP_DENSITY=auto`: crowds and traffic thin out slowly (down to 75 %, parked cars untouched) when the CPU cannot keep up, then come back (up to 100 %). `LARP_DENSITY_TARGET_FPS=30` sets the target, in real frames per second before frame generation. `LARP_DENSITY=0.8` holds the density at 80 %.
 - `LARP_SHADER_REPLACE=0`: without AMER's replacement shaders. Worth a try on an AMD card if the game crashes at launch in `amdxc64.dll`.
 - `LARP_ACHIEVEMENTS=0`: no offline achievements. `LARP_EXIT_GAME=0`: the pause menu's Exit goes back to the game's own.
+
+## What's new in 1.3.0
+
+**Performance and smoothness**
+- **Fewer hitches while playing**, and shaders prepared faster (AMER 6.0's shader translator, PGO-optimised exe: about 7.5 % less CPU while translating, measured on an i5-12400F).
+- **Steadier frame generation in town**, with far fewer drop-outs when the graphics card is busy (`LARP_SL_FG_GRACE=16`).
+- **Better memory handling** on 11 GB cards, and a memory guard for AMD and Intel cards (AMER 6.0, pascalvodka).
+
+**World and picture**
+- **Nearby cars no longer vanish**: the detail distance only drops in steps, when the game falls under 23 then 21 fps, and never under 0.5.
+- **Headlight shadows without rings**, and far lamps shown correctly (lmb 0.8).
+- **No more rainbow reflections** on car windows (AMER 6.0).
+
+**New**
+- **Discord status**: the game, the mission in progress, the story completion and the session time. On by default with the launcher, whenever Discord is running.
+- **New logo.**
+
+**After updating**
+- **Compile the shaders once more**: the launcher offers it by itself.
 
 ## What's new in 1.2.0
 

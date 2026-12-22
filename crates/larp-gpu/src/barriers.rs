@@ -1839,20 +1839,17 @@ pub(crate) fn title_groups(list: &HostList, count: u32, groups: *const u8) -> bo
 const SYNC_RENDER_TARGET: u32 = 0x40;
 const ACCESS_RENDER_TARGET: u32 = 0x8;
 
-/// Whether `LARP_CLEAR_POOLED_RT` is enabled (default OFF in v4.1.1 so pooled
-/// RT discard-to-read zeroing can be toggled with 0% shader cache rebuild).
+/// Whether `LARP_CLEAR_POOLED_RT` is enabled (default on, from AMER 6.0.0: aliased pooled
+/// render targets taken from `LAYOUT_UNDEFINED` with discard straight into a read layout are
+/// cleared to zero, as the console's hardware leaves them, which ends the stale HDR rainbow on
+/// car windows). `LARP_CLEAR_POOLED_RT=0` (or `off`) leaves them as before.
+fn parse_clear_pooled_rt(value: Option<&str>) -> bool {
+    value.map(str::trim).is_none_or(|s| !(s == "0" || ["off", "false", "no"].iter().any(|o| s.eq_ignore_ascii_case(o))))
+}
+
 fn clear_pooled_rt_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| match std::env::var("LARP_CLEAR_POOLED_RT") {
-        Ok(v) => {
-            let s = v.trim();
-            s == "1"
-                || s.eq_ignore_ascii_case("on")
-                || s.eq_ignore_ascii_case("true")
-                || s.eq_ignore_ascii_case("yes")
-        }
-        Err(_) => false,
-    })
+    *ON.get_or_init(|| parse_clear_pooled_rt(std::env::var("LARP_CLEAR_POOLED_RT").ok().as_deref()))
 }
 
 /// Whether title entry `r` on host texture `texture` takes it out of the

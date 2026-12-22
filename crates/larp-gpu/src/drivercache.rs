@@ -10,11 +10,12 @@
 //! soft or hard faults depending on memory pressure. Runtime A/B must track
 //! pipeline creation latency as well as available RAM and working set.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::System::Memory::WIN32_MEMORY_REGION_INFORMATION;
 
-const SCAN_EVERY_SECS: u64 = 60;
+const SCAN_EVERY_SECS: u64 = 120;
 const LOOKS: u32 = 5;
 const PIECE: usize = 64 << 20;
 const PAGE: usize = 4096;
@@ -22,11 +23,33 @@ const QUIET_AFTER_WORLD: Duration = Duration::from_secs(120);
 const IDLE_DWELL: Duration = Duration::from_secs(10);
 const SAMPLE_MAX_AGE: Duration = Duration::from_secs(3);
 const IDLE_DRAWS_PER_SEC: u128 = 1000;
+/// Minimum elapsed time since the last pipeline compile/load before trimming `.nvph`.
+const COMPILE_IDLE_MS: u64 = 30_000;
+/// Physical RAM utilization must exceed 75% (`dwMemoryLoad > 75`) before trimming `.nvph`.
+const RAM_PRESSURE_PCT: u32 = 75;
+/// Minimum cooldown between completed `.nvph` trim sweeps.
+const TRIM_COOLDOWN: Duration = Duration::from_secs(120);
 static ACTIVITY: Mutex<Activity> = Mutex::new(Activity {
     sample: None,
     low_since: None,
 });
 static WORLD_READY: OnceLock<Instant> = OnceLock::new();
+static LAST_COMPILE_MS: AtomicU64 = AtomicU64::new(0);
+static LAST_TRIM_AT: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Records pipeline creation/load activity so `.nvph` trimming waits for
+/// at least 30 seconds of compile-idle before calling `VirtualUnlock`.
+pub(crate) fn note_pipeline_activity() {
+    LAST_COMPILE_MS.store(crate::host::now_ms(), Ordering::Relaxed);
+}
+
+fn compile_idle_at(now_ms: u64, last_compile_ms: u64) -> bool {
+    now_ms.saturating_sub(last_compile_ms) >= COMPILE_IDLE_MS
+}
+
+fn cooldown_elapsed_at(now: Instant, last_trim: Option<Instant>) -> bool {
+    last_trim.is_none_or(|prev| now.saturating_duration_since(prev) >= TRIM_COOLDOWN)
+}
 
 #[derive(Default)]
 struct Activity {
@@ -75,18 +98,41 @@ pub(crate) fn world_ready() {
     }
 }
 
-fn quiet(holding: bool, world: Option<Duration>, idle: bool) -> bool {
-    !holding && idle && world.is_some_and(|elapsed| elapsed >= QUIET_AFTER_WORLD)
+fn quiet(
+    holding: bool,
+    world: Option<Duration>,
+    idle: bool,
+    compile_idle: bool,
+    ram_used_pct: Option<u32>,
+    cooldown_elapsed: bool,
+) -> bool {
+    !holding
+        && idle
+        && compile_idle
+        && cooldown_elapsed
+        && world.is_some_and(|elapsed| elapsed >= QUIET_AFTER_WORLD)
+        && ram_used_pct.is_some_and(|pct| pct > RAM_PRESSURE_PCT)
 }
 
 fn quiet_now() -> bool {
+    let now = Instant::now();
+    let cooldown_ok = cooldown_elapsed_at(
+        now,
+        *LAST_TRIM_AT.lock().unwrap_or_else(|e| e.into_inner()),
+    );
     quiet(
         crate::pipeline::holding_input(),
         WORLD_READY.get().map(Instant::elapsed),
         ACTIVITY
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .idle(Instant::now()),
+            .idle(now),
+        compile_idle_at(
+            crate::host::now_ms(),
+            LAST_COMPILE_MS.load(Ordering::Relaxed),
+        ),
+        crate::host::memory_load_pct(),
+        cooldown_ok,
     )
 }
 
@@ -148,6 +194,9 @@ fn run() {
                 attempted = attempted.saturating_add(view.len);
                 done.push(view);
             }
+        }
+        if attempted > 0 {
+            *LAST_TRIM_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
         }
         tracing::info!(
             attempted_view_mb = attempted >> 20,
@@ -484,14 +533,14 @@ mod tests {
 
     #[test]
     fn views_wait_for_render_phases_and_the_full_delay() {
-        assert!(!quiet(false, None, true));
-        assert!(!quiet(true, Some(Duration::from_secs(600)), true));
-        assert!(!quiet(false, Some(Duration::from_secs(119)), true));
-        assert!(quiet(false, Some(QUIET_AFTER_WORLD), true));
-        assert!(!quiet(false, Some(Duration::from_secs(600)), false));
+        assert!(!quiet(false, None, true, true, Some(80), true));
+        assert!(!quiet(true, Some(Duration::from_secs(600)), true, true, Some(80), true));
+        assert!(!quiet(false, Some(Duration::from_secs(119)), true, true, Some(80), true));
+        assert!(quiet(false, Some(QUIET_AFTER_WORLD), true, true, Some(80), true));
+        assert!(!quiet(false, Some(Duration::from_secs(600)), false, true, Some(80), true));
         // A long menu session has no phase completion event.
-        assert!(!quiet(false, None, true));
-        assert!(!quiet(false, Some(Duration::ZERO), true));
+        assert!(!quiet(false, None, true, true, Some(80), true));
+        assert!(!quiet(false, Some(Duration::ZERO), true, true, Some(80), true));
     }
 
     #[test]

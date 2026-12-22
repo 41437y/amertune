@@ -106,6 +106,8 @@ mod loopreport;
 pub mod object;
 pub mod overlay;
 mod output_mode;
+/// The profile of a profile-guided build, written as the process ends.
+pub mod pgo;
 pub mod pipeline;
 mod primitive;
 pub mod query;

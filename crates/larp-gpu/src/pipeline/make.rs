@@ -755,13 +755,25 @@ fn quad_variant_waits() -> bool {
     })
 }
 
+/// Default per-frame wait budget (8 ms) for non-lasting graphics pipelines not made yet: a
+/// driver's `CreatePipelineState` can take seconds (a 12.5 s freeze of `make_here` on a title
+/// draw thread in AMER's logs), and a creation from a cached blob takes well under it. (From
+/// AMER 6.0.0.)
+const DEFAULT_WAIT_BUDGET_MS: u64 = 8;
+
 fn parse_wait_budget(raw: Option<&str>) -> Option<Duration> {
-    let ms = raw?.trim().parse::<u64>().ok()?;
+    let Some(s) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Some(Duration::from_millis(DEFAULT_WAIT_BUDGET_MS));
+    };
+    if ["off", "false", "no"].iter().any(|o| s.eq_ignore_ascii_case(o)) {
+        return None;
+    }
+    let ms = s.parse::<u64>().ok()?;
     (ms > 0).then(|| Duration::from_millis(ms))
 }
 
-/// Opt-in per-frame wait budget (`LARP_PIPELINE_WAIT_MS=<ms>`) for
-/// non-lasting graphics pipelines. Unset or 0 keeps the default wait path.
+/// Per-frame wait budget (`LARP_PIPELINE_WAIT_MS=<ms>`, default 8 ms; `0` or `off`: the
+/// earlier unbounded wait) for non-lasting graphics pipelines.
 fn pipeline_wait_budget() -> Option<Duration> {
     static BUDGET: OnceLock<Option<Duration>> = OnceLock::new();
     *BUDGET.get_or_init(|| {
@@ -769,8 +781,10 @@ fn pipeline_wait_budget() -> Option<Duration> {
         if let Some(d) = budget {
             tracing::info!(
                 budget_ms = d.as_millis() as u64,
-                "pipelines: graphics pipelines use opt-in per-frame wait budget (LARP_PIPELINE_WAIT_MS)"
+                "pipelines: non-lasting graphics pipelines use a budgeted worker wait (LARP_PIPELINE_WAIT_MS)"
             );
+        } else {
+            tracing::info!("pipelines: graphics pipeline wait budget off (LARP_PIPELINE_WAIT_MS=0)");
         }
         budget
     })
@@ -1857,10 +1871,15 @@ fn wait(p: &Pending, frame: u64) {
     // The frame the budget belongs to, and what was waited of it (or is
     // taken by a thread waiting now).
     static SPENT: Mutex<(u64, Duration)> = Mutex::new((u64::MAX, Duration::ZERO));
-    run_with_frame_budget(&SPENT, WAIT_BUDGET, frame, |left| {
+    let budget = if p.lasting() { WAIT_BUDGET } else { pipeline_wait_budget().unwrap_or(WAIT_BUDGET) };
+    // Never made here, on a title draw thread, for a non-lasting graphics pipeline while the
+    // budgeted wait is on: a driver's creation can hold the whole frame for seconds. Workers
+    // finish it, and this thread waits at most what is left of the budget. (AMER 6.0.0.)
+    let inline_make = p.lasting() || pipeline_wait_budget().is_none();
+    run_with_frame_budget(&SPENT, budget, frame, |left| {
         // (A graphics pipeline takes a driver well under the budget mostly;
         // one made here can take longer, and the frame's budget is spent then.)
-        if !p.computes() && claim(p) {
+        if inline_make && !p.computes() && claim(p) {
             make_here(p);
         } else {
             until_made(p, left);
@@ -2690,6 +2709,7 @@ fn preload_done(made: u64) {
     }
     let not_written = super::blobs::queued_writes();
     tracing::info!(made, blobs_not_written = not_written, "pipelines: preload done, leaving");
+    crate::pgo::flush();
     std::process::exit(0);
 }
 
@@ -2815,8 +2835,10 @@ mod tests {
 
     #[test]
     fn parse_wait_budget_handles_opt_in_values() {
-        assert_eq!(parse_wait_budget(None), None);
-        assert_eq!(parse_wait_budget(Some("")), None);
+        let default = Some(Duration::from_millis(DEFAULT_WAIT_BUDGET_MS));
+        assert_eq!(parse_wait_budget(None), default);
+        assert_eq!(parse_wait_budget(Some("")), default);
+        assert_eq!(parse_wait_budget(Some("off")), None);
         assert_eq!(parse_wait_budget(Some("0")), None);
         assert_eq!(parse_wait_budget(Some(" 0 ")), None);
         assert_eq!(parse_wait_budget(Some("-5")), None);

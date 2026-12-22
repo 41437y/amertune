@@ -38,6 +38,26 @@ pub(crate) struct GraphicsState {
     pub(crate) targets: D3D12_RT_FORMAT_ARRAY,
     depth_format: DXGI_FORMAT,
     samples: DXGI_SAMPLE_DESC,
+    /// The title's own depth bias (`rasterizer` holds the host's, [`Self::scale_bias`]).
+    title_bias: i32,
+    /// Whether the title's depth format is 16-bit depth with stencil ([`D16_S8`]).
+    d16: bool,
+}
+
+/// The title's 16-bit depth with stencil, hosted as D24_UNORM_S8_UINT (`resource::pc_format`).
+const D16_S8: u32 = 118;
+
+/// A title bias step is 256 host steps when 16-bit depth is hosted as 24-bit depth: unscaled,
+/// the bias of the shadows drawn to such a target is 256 times too small, which draws the
+/// rings in the shadows around the cars' headlights. (From larp-more-better 0.8.1, after Beer.)
+fn d16_bias(bias: i32) -> i32 {
+    bias.saturating_mul(256)
+}
+
+/// `LARP_D16_BIAS=0` (or `off`) leaves the title's bias as it is.
+fn d16_bias_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !matches!(std::env::var("LARP_D16_BIAS").ok().as_deref().map(str::trim), Some("0" | "off")))
 }
 
 // SAFETY: `inputs`'s `SemanticName` pointers reference the `CString` heap buffers owned by
@@ -98,6 +118,8 @@ impl Default for GraphicsState {
                 Count: 1,
                 Quality: 0,
             },
+            title_bias: 0,
+            d16: false,
         }
     }
 }
@@ -171,6 +193,12 @@ impl GraphicsState {
         self.depth.DepthEnable.as_bool() && self.depth_format.0 == 20 && self.topology.0 == 3 && self.samples.Count == 1
     }
 
+    /// Either the rasterizer or the depth format may come first in the stream.
+    fn scale_bias(&mut self) {
+        self.rasterizer.DepthBias =
+            if self.d16 && d16_bias_on() { d16_bias(self.title_bias) } else { self.title_bias };
+    }
+
     /// Takes in one subobject of a stream: its type, then its data at +4
     /// (+8 for those holding pointers). Whether it took anything from it.
     ///
@@ -183,7 +211,11 @@ impl GraphicsState {
             match kind {
                 8 => self.blend = data.cast::<D3D12_BLEND_DESC>().read_unaligned(),
                 9 => self.sample_mask = data.cast::<u32>().read_unaligned(),
-                10 => self.rasterizer = data.cast::<D3D12_RASTERIZER_DESC>().read_unaligned(),
+                10 => {
+                    self.rasterizer = data.cast::<D3D12_RASTERIZER_DESC>().read_unaligned();
+                    self.title_bias = self.rasterizer.DepthBias;
+                    self.scale_bias();
+                }
                 11 => {
                     self.depth = data.cast::<D3D12_DEPTH_STENCIL_DESC>().read_unaligned();
                     self.depth_bounds = false;
@@ -246,6 +278,8 @@ impl GraphicsState {
                 16 => {
                     let f = data.cast::<u32>().read_unaligned();
                     self.depth_format = DXGI_FORMAT(crate::resource::pc_format(f) as i32);
+                    self.d16 = f == D16_S8;
+                    self.scale_bias();
                 }
                 17 => self.samples = data.cast::<DXGI_SAMPLE_DESC>().read_unaligned(),
                 _ => return false,
@@ -1820,15 +1854,23 @@ fn bindings_as(
             None => translation(shader, quad, lists, stage_fallback)?,
         };
         let t = &translated.host;
+        // AMER 6.0: programs whose ray-query sites take their views from the view
+        // heap (`sites::heap_views`) bind them as heap structures, not by the walk.
+        let hash_u64 = u64::from_str_radix(&shader.hash, 16).ok();
+        let has_native_rtas = t.root_srvs.iter().any(|&s| larp_shader::emit::sites::is_rtas_slot(s));
+        let native_heap_views = hash_u64.is_some_and(larp_shader::emit::sites::heap_views);
+        let walks_listed = !has_native_rtas
+            && !native_heap_views
+            && hash_u64.is_some_and(larp_shader::emit::sites::listed);
         let mut stage = Stage {
             shader: (*shader).clone(),
             user_data: None,
             root_cbvs: Vec::new(),
             root_srvs: Vec::new(),
             root_uavs: Vec::new(),
-            walks_listed: !t.root_srvs.iter().any(|&s| larp_shader::emit::sites::is_rtas_slot(s))
-                && u64::from_str_radix(&shader.hash, 16).is_ok_and(larp_shader::emit::sites::listed),
-            heap_structures: !stage_fallback && crate::shader_replace::heap_structures(&shader.hash),
+            walks_listed,
+            heap_structures: (!stage_fallback && crate::shader_replace::heap_structures(&shader.hash))
+                || (!walks_listed && native_heap_views && larp_shader::emit::sites::host_ray_queries()),
             quad,
             lists,
             fallback: stage_fallback,

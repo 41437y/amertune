@@ -3936,6 +3936,8 @@ static ORIG_VEHICLE_PARKED_DENSITY: AtomicUsize = AtomicUsize::new(0);
 static HOOK_CROWD_CAP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1.0_f32.to_bits());
 static HOOK_CROWD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1.0_f32.to_bits());
 static HOOK_TRAFFIC: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1.0_f32.to_bits());
+// Parked cars: always the title's own density (amertune, `larp_hle::population`); never written.
+static HOOK_PARKED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1.0_f32.to_bits());
 
 macro_rules! pop_density_hook {
     ($name:ident, $orig:ident, $scale:ident) => {
@@ -3960,7 +3962,7 @@ pop_density_hook!(ped_desired_scale_hook, ORIG_PED_DESIRED_SCALE, HOOK_CROWD_CAP
 pop_density_hook!(ped_density_hook, ORIG_PED_DENSITY, HOOK_CROWD);
 pop_density_hook!(ped_scenario_density_hook, ORIG_PED_SCENARIO_DENSITY, HOOK_CROWD);
 pop_density_hook!(vehicle_density_hook, ORIG_VEHICLE_DENSITY, HOOK_TRAFFIC);
-pop_density_hook!(vehicle_parked_density_hook, ORIG_VEHICLE_PARKED_DENSITY, HOOK_TRAFFIC);
+pop_density_hook!(vehicle_parked_density_hook, ORIG_VEHICLE_PARKED_DENSITY, HOOK_PARKED);
 
 /// Detours the title's population density getters in the image at `base`, when `LARP_DENSITY`
 /// asks for them: pedestrians and traffic thinned together, live (`larp_hle::population`). Every

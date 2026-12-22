@@ -1795,6 +1795,18 @@ pub(crate) fn available_physical_ram() -> Option<u64> {
     ok.then_some(m.ullAvailPhys)
 }
 
+/// Physical RAM utilization percentage (`0..=100`, `dwMemoryLoad`), from `GlobalMemoryStatusEx`.
+/// (From AMER 6.0.0, for `drivercache`'s trim gate.)
+pub(crate) fn memory_load_pct() -> Option<u32> {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    // SAFETY: plain data the call fills in.
+    let mut m: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+    m.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+    // SAFETY: a sized structure.
+    let ok = unsafe { GlobalMemoryStatusEx(&mut m) } != 0;
+    ok.then_some(m.dwMemoryLoad)
+}
+
 /// Available Windows commit charge headroom on the host in bytes (`ullAvailPageFile`),
 /// from `GlobalMemoryStatusEx`. Used by pipeline blob backpressure (`ByteGate`) and
 /// bulk compile throttling (`#129/#153`).
@@ -4076,12 +4088,25 @@ fn create() -> windows::core::Result<Host> {
             .ok();
         // NVIDIA's graphics stages read user data at rows the driver cannot know
         // (`larp_shader::emit::USER_ZERO`), whichever way the device was chosen;
-        // `LARP_HOST_FLOAT` only acts there too.
-        let nvidia = adapter
+        // `LARP_HOST_FLOAT` only acts there too. AMD (`0x1002`) and Intel (`0x8086`)
+        // drivers automatically guard RayQuery `Committed*` getters behind an explicit
+        // `COMMITTED_TRIANGLE_HIT` branch (kept off on NVIDIA; overridable via
+        // `LARP_COMMITTED_GUARD`).
+        let vendor_id = adapter
             .as_ref()
             .and_then(|a| a.GetDesc1().ok())
-            .is_some_and(|d| d.VendorId == 0x10de);
+            .map(|d| d.VendorId)
+            .unwrap_or(0);
+        let nvidia = vendor_id == 0x10de;
+        let needs_committed_guard = matches!(vendor_id, 0x1002 | 0x8086);
         larp_shader::emit::set_host_nvidia(nvidia);
+        larp_shader::emit::set_host_committed_guard(needs_committed_guard);
+        if larp_shader::emit::committed_guard() {
+            tracing::info!(
+                vendor_id = format_args!("{vendor_id:#06x}"),
+                "RayQuery COMMITTED_TRIANGLE_HIT guard enabled"
+            );
+        }
         if nvidia && larp_shader::emit::host_float_bits() != 0 {
             tracing::info!(
                 bits = larp_shader::emit::host_float_bits(),

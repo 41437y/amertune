@@ -185,6 +185,7 @@ static TITLE: Mutex<Option<Title>> = Mutex::new(None);
 
 pub fn set_title(title: Title) {
     crate::achievements::bind_title(&title);
+    crate::discord::start(&title);
     *TITLE.lock().unwrap_or_else(|e| e.into_inner()) = Some(title);
 }
 

@@ -29,6 +29,7 @@ macro_rules! assert_layout {
 }
 
 pub mod achievements;
+pub mod discord;
 pub mod firstperson;
 pub mod fp_view;
 pub mod phone_focus;
