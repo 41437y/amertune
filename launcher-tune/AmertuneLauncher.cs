@@ -704,8 +704,6 @@ namespace Amertune
                 bool warm = IsReady(cov);
                 _lblShaders.Text = warm
                     ? L.T("✔ Shaders compilés.", "✔ Shaders compiled.")
-                    : UpdateNeedsCompile()
-                    ? L.T("⚠ La mise à jour demande de recompiler les shaders : fais-le avant de jouer pour éviter les saccades. Le jeu reste caché pendant ce temps.", "⚠ The update needs the shaders compiled again: do it before playing to avoid stutters. The game stays hidden meanwhile.")
                     : PackChanged()
                     ? L.T("⚠ Le pack de shaders a changé : recompile les shaders avant de jouer pour éviter les saccades. Le jeu reste caché pendant ce temps.", "⚠ The shader pack changed: compile the shaders again before playing to avoid stutters. The game stays hidden meanwhile.")
                     : (cov < 0
@@ -762,9 +760,7 @@ namespace Amertune
             if (!HasWarmCache())
             {
                 DialogResult r = MessageBox.Show(this,
-                    (UpdateNeedsCompile()
-                        ? L.T("La mise à jour demande de recompiler les shaders.\n\n", "The update needs the shaders compiled again.\n\n")
-                        : PackChanged()
+                    (PackChanged()
                         ? L.T("Le pack de shaders a changé : les shaders doivent être recompilés.\n\n", "The shader pack changed: the shaders must be compiled again.\n\n")
                         : L.T("Les shaders ne sont pas encore compilés.\n\n", "The shaders are not compiled yet.\n\n")) +
                     L.T("Jouer sans les compiler peut provoquer de fortes saccades.\nLa compilation se fait en arrière-plan, puis le jeu démarre tout seul.\n\nOui = compiler puis jouer (conseillé)\nNon = jouer quand même\nAnnuler = retour",
@@ -1253,7 +1249,7 @@ namespace Amertune
 
         private bool IsReady(int cov)
         {
-            if (PackChanged() || UpdateNeedsCompile()) return false;
+            if (PackChanged()) return false;
             if (cov >= ReadyPercent) return true;
             try { return cov >= ReadyAfterCompile && File.Exists(CompiledMark); }
             catch { return false; }
@@ -1313,43 +1309,6 @@ namespace Amertune
             {
                 Directory.CreateDirectory(PipelineDir);
                 File.WriteAllText(PackStampPath, PackStamp(), new UTF8Encoding(false));
-            }
-            catch { }
-        }
-
-        // Une release qui change le traducteur de shaders ou le pack le dit : son
-        // shader-compile.txt (à la racine, fourni par tools\make-release.ps1) porte la
-        // version qui l'a demandé. Tant qu'aucune compilation n'a été faite depuis, les
-        // shaders sont à recompiler. Le lanceur ne peut pas voir lui-même un changement
-        // du traducteur, d'où cette annonce.
-        private string CompileVersionWanted()
-        {
-            try
-            {
-                string f = Path.Combine(_root, "shader-compile.txt");
-                return File.Exists(f) ? File.ReadAllText(f, Encoding.UTF8).Trim() : "";
-            }
-            catch { return ""; }
-        }
-
-        private string CompileVersionPath { get { return Path.Combine(PipelineDir, "amertune-compile-version.txt"); } }
-
-        private bool UpdateNeedsCompile()
-        {
-            string wanted = CompileVersionWanted();
-            if (wanted.Length == 0) return false;
-            try { return !File.Exists(CompileVersionPath) || File.ReadAllText(CompileVersionPath, Encoding.UTF8).Trim() != wanted; }
-            catch { return false; }
-        }
-
-        private void SaveCompileVersion()
-        {
-            string wanted = CompileVersionWanted();
-            if (wanted.Length == 0) return;
-            try
-            {
-                Directory.CreateDirectory(PipelineDir);
-                File.WriteAllText(CompileVersionPath, wanted, new UTF8Encoding(false));
             }
             catch { }
         }
@@ -1587,7 +1546,7 @@ namespace Amertune
             _progress.Style = ProgressBarStyle.Blocks;
             SetBusy(false, "");
             bool ok = (code == 0 || _preloadDone) && !_preloadStopped;
-            if (ok) { SaveCompiledMark(); SavePackStamp(); SaveCompileVersion(); }
+            if (ok) { SaveCompiledMark(); SavePackStamp(); }
             RefreshState();
             if (ok)
             {
