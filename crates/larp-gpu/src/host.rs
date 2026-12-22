@@ -20070,7 +20070,7 @@ impl Host {
     /// Both of the system's memory groups for this process, in bytes: for
     /// the card's own memory and then for the PC's memory shared with the
     /// card, the budget, the use, what could still be reserved and what
-    /// is reserved (the layer reserves none).
+    /// is reserved (on small cards, `LARP_VRAM_RESERVE`).
     pub(crate) fn video_memory_groups(&self) -> Option<[[u64; 4]; 2]> {
         let adapter = self.adapter.as_ref()?;
         let mut own = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
@@ -20088,6 +20088,14 @@ impl Host {
             [m.Budget, m.CurrentUsage, m.AvailableForReservation, m.CurrentReservation]
         };
         Some([all(&own), all(&shared)])
+    }
+
+    /// Asks the system to keep `bytes` of the card's own memory for this
+    /// process (`crate::cardmem` `small`, `LARP_VRAM_RESERVE`).
+    pub(crate) fn reserve_video_memory(&self, bytes: u64) -> windows::core::Result<()> {
+        let adapter = self.adapter.as_ref().ok_or(windows::Win32::Foundation::E_NOINTERFACE)?;
+        // SAFETY: a call on a live adapter.
+        unsafe { adapter.SetVideoMemoryReservation(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, bytes) }
     }
 
     /// Logs [`Self::video_memory_groups`], with `when` it is said.

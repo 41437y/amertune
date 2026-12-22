@@ -104,6 +104,8 @@ pub fn ask(budget: Option<u64>) {
     }
 }
 
+mod small;
+
 /// The card's memory as the layer goes by it, in bytes.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Figures {
@@ -113,13 +115,16 @@ pub(crate) struct Figures {
     pub(crate) system: u64,
     /// The card's own memory in use, by the system's count.
     pub(crate) used: u64,
+    /// What the target is at most: the use and the PC's commit room
+    /// (`small`, `LARP_COMMIT_ROOM`).
+    pub(crate) cap: u64,
 }
 
 impl Figures {
     /// What the layer aims to stay under: the budget less a thirty-second
     /// of it, at least [`MARGIN_LEAST`] (upstream PR #5690).
     pub(crate) fn target(&self) -> u64 {
-        self.budget.saturating_sub((self.budget / 32).max(MARGIN_LEAST))
+        self.budget.saturating_sub((self.budget / 32).max(MARGIN_LEAST)).min(self.cap)
     }
 
     /// The free space the streamed textures' heaps are held at while the
@@ -173,6 +178,7 @@ fn look() -> (Option<Figures>, u64) {
         budget: if asked == 0 { system } else { system.min(asked) },
         system,
         used,
+        cap: small::cap(used),
     });
     l.heaps = crate::texheap::bytes().map_or(0, |[heaps, _]| heaps);
     PLACED_SINCE.store(0, Relaxed);
@@ -181,7 +187,11 @@ fn look() -> (Option<Figures>, u64) {
     if l.figures.is_some_and(|f| f.used > f.target()) {
         add(LOOKS_OVER, 1);
     }
-    (l.figures, l.heaps)
+    let (figures, heaps) = (l.figures, l.heaps);
+    drop(l);
+    // The card's memory kept for this process (`small`), with no lock held.
+    small::reserve(figures);
+    (figures, heaps)
 }
 
 /// The card's memory as the layer goes by it this frame; `None`: the
@@ -465,8 +475,43 @@ pub(crate) fn pressure_tick(frame: u64) {
 ///   and cap at `6,400 MiB` so DLSS/FG stays clear of the ~7 GB WDDM cliff.
 /// - `8 GiB` with explicit `--card-budget` or `> 9 GiB`: `budget - 128 MiB`.
 fn elastic_cap_for(f: Figures, asked: u64) -> u64 {
+    elastic_cap_with(f, asked, stream_cap())
+}
+
+/// The 8 GiB tier's ceiling of [`elastic_cap_for`] (amertune): 6,800 MiB, at
+/// most `budget - 128 MiB`, so that the streamed textures' pool may grow nearer
+/// the title's own budget while driving (fewer refusals, fewer hitches in busy
+/// streets; tried on an RTX 3060 8 GB, 2026-12-22). `LARP_STREAM_CAP_MB=<MB>`
+/// asks another; `0` keeps the former 6,400 MiB and `budget - 384 MiB`. Other
+/// tiers, or a run with `--card-budget`, keep theirs. Said once in the log.
+const STREAM_CAP_MB: u64 = 6800;
+
+fn stream_cap() -> u64 {
+    static CAP: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *CAP.get_or_init(|| {
+        let asked = std::env::var("LARP_STREAM_CAP_MB").ok().and_then(|v| v.trim().parse::<u64>().ok());
+        let mb = asked.unwrap_or(STREAM_CAP_MB);
+        if mb != 0 {
+            tracing::info!(
+                cap_mb = mb,
+                "card memory: the streamed pool's ceiling on an 8 GB card is {mb} MB, at most the budget less 128 MB \
+                 (LARP_STREAM_CAP_MB{}; 0 keeps 6400 MB)",
+                if asked.is_some() { " asked" } else { " unset" }
+            );
+        } else {
+            tracing::info!("card memory: the streamed pool's ceiling on an 8 GB card kept at 6400 MB (LARP_STREAM_CAP_MB=0)");
+        }
+        mb << 20
+    })
+}
+
+/// [`elastic_cap_for`] with `wanted` (`stream_cap`, 0: the former 6,400 MiB).
+fn elastic_cap_with(f: Figures, asked: u64, wanted: u64) -> u64 {
     let default_cap = f.budget.saturating_sub(128 << 20).max(f.target());
     if asked == 0 && f.budget > (6656 << 20) && f.budget <= (9216 << 20) {
+        if wanted != 0 {
+            return wanted.min(f.budget.saturating_sub(128 << 20)).max(f.target().min(6400 << 20));
+        }
         let safe_8gb = f.budget.saturating_sub(384 << 20).min(6400 << 20);
         return safe_8gb.max(f.target().min(6400 << 20));
     }
@@ -741,7 +786,7 @@ mod tests {
         let free = 300 * MB;
         let mut prev = 0u64;
         for used_mb in (4600..=5200).step_by(8) {
-            let f = Figures { budget, system: budget, used: used_mb * MB };
+            let f = Figures { budget, system: budget, used: used_mb * MB, cap: u64::MAX };
             let eff = effective_used_with(f, free);
             assert!(eff >= prev, "non-monotonic at {used_mb} MB: {eff} < {prev}");
             if used_mb * MB >= budget - HARD_GUARD {
@@ -815,16 +860,23 @@ mod tests {
 
     #[test]
     fn elastic_cap_preserves_6gb_and_protects_8gb_headroom() {
-        let f6 = Figures { budget: 5152 << 20, system: 5152 << 20, used: 4500 << 20 };
+        let f6 = Figures { budget: 5152 << 20, system: 5152 << 20, used: 4500 << 20, cap: u64::MAX };
         assert_eq!(elastic_cap_for(f6, 0), 5024 << 20);
 
-        let f8_unasked = Figures { budget: 7100 << 20, system: 7100 << 20, used: 5000 << 20 };
-        assert_eq!(elastic_cap_for(f8_unasked, 0), 6400 << 20);
+        let f8_unasked = Figures { budget: 7100 << 20, system: 7100 << 20, used: 5000 << 20, cap: u64::MAX };
+        assert_eq!(elastic_cap_with(f8_unasked, 0, 0), 6400 << 20);
 
-        let f8_asked = Figures { budget: 6400 << 20, system: 7100 << 20, used: 5000 << 20 };
+        let f8_asked = Figures { budget: 6400 << 20, system: 7100 << 20, used: 5000 << 20, cap: u64::MAX };
         assert_eq!(elastic_cap_for(f8_asked, 6400 << 20), 6272 << 20);
 
-        let f12 = Figures { budget: 11264 << 20, system: 11264 << 20, used: 6000 << 20 };
+        // `LARP_STREAM_CAP_MB`: asked on an 8 GB card, at most the budget less 128 MB; others keep theirs.
+        let f8 = Figures { budget: 7266 << 20, system: 7266 << 20, used: 5000 << 20, cap: u64::MAX };
+        assert_eq!(elastic_cap_with(f8, 0, 6800 << 20), 6800 << 20);
+        assert_eq!(elastic_cap_with(f8, 0, 9000 << 20), 7138 << 20);
+        assert_eq!(elastic_cap_with(f8, 6400 << 20, 6800 << 20), elastic_cap_with(f8, 6400 << 20, 0));
+        assert_eq!(elastic_cap_with(f6, 0, 6800 << 20), 5024 << 20);
+
+        let f12 = Figures { budget: 11264 << 20, system: 11264 << 20, used: 6000 << 20, cap: u64::MAX };
         assert_eq!(elastic_cap_for(f12, 0), 11136 << 20);
     }
 }

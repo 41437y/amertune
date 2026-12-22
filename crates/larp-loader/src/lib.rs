@@ -31,6 +31,7 @@ mod after;
 pub mod callhook;
 mod relocate;
 mod replay;
+mod script_guard;
 pub mod resolve;
 mod stacks;
 mod threads;
@@ -45,6 +46,7 @@ pub use crash::{
     locate, log_crash, log_crashes_to, note_title_output, report_crashes, report_unhandled,
 };
 pub use after::call_after;
+pub use script_guard::enable_script_guard;
 pub use detour::{DetourError, call_site, call_stub, detour, near_data, patch, replace};
 pub use prepare::{PrepareError, PreparedImage, prepare};
 pub use relocate::{MoveError, Moved, function_ends, move_data};

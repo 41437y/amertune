@@ -369,6 +369,13 @@ unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i32 {
     if unsafe { emulate_amd_only(info) } {
         return -1; // EXCEPTION_CONTINUE_EXECUTION
     }
+    // a script's small read through an empty reference: 0, the title goes on (`script_guard`)
+    // SAFETY: the faulting thread's record and context, for the exception being dispatched.
+    if unsafe {
+        crate::script_guard::recover(&*(*info).ExceptionRecord, &mut *(*info).ContextRecord)
+    } {
+        return -1; // EXCEPTION_CONTINUE_EXECUTION
+    }
     // SAFETY: as above.
     if FATAL.contains(&unsafe { (*(*info).ExceptionRecord).ExceptionCode }) {
         // SAFETY: as above.

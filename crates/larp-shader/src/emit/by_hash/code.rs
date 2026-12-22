@@ -798,6 +798,16 @@ const POPS_NOTHING_TO_WAIT_FOR: &[u32] = &[
             0x7E0A_0305, // 764 v_mov_b32 v5, v5
         ],
     },
+    // The sun's 16x16 shadow tiles (2f03a2df10503cef), after frizzynero's Whiskey 0.1.1 by way of
+    // VODKA and GimzzyLarp #112 (GPL-3.0). s20 holds an OR over the wave, and all of it went into
+    // the byte stored for the tile, where more than its low four bits gives a black square on
+    // sunlit ground. Those four are kept in s9 (free there) before 0x1334 loads over s20, and
+    // packed with s8 as before. Kept here only (not in `by_hash.rs`), so that only this program
+    // is translated again, not the whole cache.
+    Code { len: 7424, fnv: 0x7c6d_ae8c_1b0c_607b, every_host: true, from: 0x1330, to: 0x1334,
+        words: &[0x8709_8F14] }, // s_and_b32 s9, s20, 15
+    Code { len: 7424, fnv: 0x7c6d_ae8c_1b0c_607b, every_host: true, from: 0x1354, to: 0x1358,
+        words: &[0x98AE_0809] }, // s_lshl4_add_u32 s46, s9, s8
     // CS_GenerateRayCoords (022eb4531da1421b) emits a 2x2 block of fog
     // reconstruction tiles per group. The final group can extend one tile
     // past the visible grid on either axis. Padding must never take a slot

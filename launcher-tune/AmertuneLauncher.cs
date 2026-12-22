@@ -343,6 +343,241 @@ namespace Amertune
     }
 
     // ------------------------------------------------------------------------
+    // Vérification du PC : ce qui manque pour jouer, et où le trouver
+    // (idée reprise d'AURA 1.1.5, verificar-requisitos.cmd, GPL v3)
+    // ------------------------------------------------------------------------
+    static class Requirements
+    {
+        public const int Ok = 0, Warn = 1, Bad = 2;
+
+        public sealed class Item
+        {
+            public int Level;
+            public string Text, Url;
+            /// À la place d'une page : ce qui corrige le point (null s'il n'y en a pas).
+            public Action Fix;
+            public Item(int level, string text, string url) { Level = level; Text = text; Url = url; }
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MEMORYSTATUSEX
+        {
+            public uint dwLength, dwMemoryLoad;
+            public ulong ullTotalPhys, ullAvailPhys, ullTotalPageFile, ullAvailPageFile, ullTotalVirtual, ullAvailVirtual, ullAvailExtendedVirtual;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX m);
+
+        private const string VcRedistUrl = "https://aka.ms/vs/17/release/vc_redist.x64.exe";
+        private const ulong GiB = 1UL << 30;
+
+        private static string Go(ulong bytes) { return (bytes / (double)GiB).ToString("0.#", CultureInfo.CurrentCulture) + L.T(" Go", " GB"); }
+
+        /// `quick` : sans lancer d'exe (le profil NVIDIA), pour le démarrage du lanceur.
+        public static List<Item> Check(string root, bool quick)
+        {
+            List<Item> items = new List<Item>();
+            try { CheckWindows(items); } catch { }
+            try { CheckMemory(items); } catch { }
+            try { CheckGpu(items); } catch { }
+            if (!quick) try { CheckNvProfile(items, root); } catch { }
+            try { CheckCpu(items); } catch { }
+            try { CheckFiles(items, root); } catch { }
+            try { CheckDisk(items, root); } catch { }
+            return items;
+        }
+
+        public static int Worst(List<Item> items)
+        {
+            int w = Ok;
+            foreach (Item i in items) w = Math.Max(w, i.Level);
+            return w;
+        }
+
+        private static void CheckWindows(List<Item> items)
+        {
+            if (!Environment.Is64BitOperatingSystem)
+            {
+                items.Add(new Item(Bad, L.T("Windows 32 bits : le jeu demande Windows 10 ou 11 en 64 bits.", "32-bit Windows: the game needs 64-bit Windows 10 or 11."), null));
+                return;
+            }
+            int build = 0;
+            using (RegistryKey k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion"))
+                if (k != null) int.TryParse((k.GetValue("CurrentBuildNumber") as string) ?? "", NumberStyles.Integer, CultureInfo.InvariantCulture, out build);
+            if (build == 0) return;
+            string name = build >= 22000 ? "Windows 11" : "Windows 10";
+            if (build >= 19045)
+                items.Add(new Item(Ok, string.Format(L.T("{0} (build {1})", "{0} (build {1})"), name, build), null));
+            else if (build >= 19041)
+                items.Add(new Item(Warn, string.Format(L.T("{0} (build {1}) : fais les mises à jour Windows (22H2 au moins).", "{0} (build {1}): run Windows Update (22H2 at least)."), name, build), "ms-settings:windowsupdate"));
+            else
+                items.Add(new Item(Bad, string.Format(L.T("Windows trop ancien (build {0}) : il faut Windows 10 22H2 ou Windows 11.", "Windows too old (build {0}): Windows 10 22H2 or Windows 11 is needed."), build), "ms-settings:windowsupdate"));
+        }
+
+        private static void CheckMemory(List<Item> items)
+        {
+            MEMORYSTATUSEX m = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf(typeof(MEMORYSTATUSEX)) };
+            if (!GlobalMemoryStatusEx(ref m) || m.ullTotalPhys == 0) return;
+            ulong ram = m.ullTotalPhys;
+            // 16 Go installés en font un peu moins pour Windows.
+            if (ram >= 15 * GiB)
+                items.Add(new Item(Ok, L.T("Mémoire vive : ", "Memory: ") + Go(ram), null));
+            else if (ram >= 7 * GiB)
+                items.Add(new Item(Warn, L.T("Mémoire vive : ", "Memory: ") + Go(ram) + L.T(" (16 Go conseillés : ferme les autres programmes avant de jouer).", " (16 GB advised: close other programs before playing)."), null));
+            else
+                items.Add(new Item(Bad, L.T("Mémoire vive : ", "Memory: ") + Go(ram) + L.T(" (8 Go au moins, 16 Go conseillés).", " (8 GB at least, 16 GB advised)."), null));
+            // La limite de mémoire de Windows : mémoire vive + fichier d'échange. La mémoire
+            // de la carte y est comptée aussi ; sans fichier d'échange, le jeu peut fermer.
+            ulong pageFile = m.ullTotalPageFile > ram ? m.ullTotalPageFile - ram : 0;
+            if (pageFile < 4 * GiB)
+                items.Add(new Item(Warn, string.Format(L.T("Fichier d'échange de {0} seulement : laisse Windows le gérer (Performances > Avancé > Mémoire virtuelle).", "Page file of only {0}: let Windows manage it (Performance > Advanced > Virtual memory)."), Go(pageFile)), "SystemPropertiesPerformance.exe"));
+            else
+                items.Add(new Item(Ok, L.T("Fichier d'échange : ", "Page file: ") + Go(pageFile), null));
+        }
+
+        private static void CheckGpu(List<Item> items)
+        {
+            if (Gpu.VramBytes == 0)
+            {
+                items.Add(new Item(Bad, L.T("Aucune carte graphique DirectX 12 trouvée : installe le pilote de ta carte.", "No DirectX 12 graphics card found: install your card's driver."), null));
+                return;
+            }
+            string line = Gpu.Name + " (" + Go(Gpu.VramBytes) + ")";
+            if (Gpu.VramBytes >= 5900UL << 20)
+                items.Add(new Item(Ok, line, null));
+            else if (Gpu.VramBytes >= 3900UL << 20)
+                items.Add(new Item(Warn, line + L.T(" : moins de 6 Go, baisse la résolution ou la qualité.", ": under 6 GB, lower the resolution or quality."), null));
+            else
+                items.Add(new Item(Bad, line + L.T(" : moins de 4 Go, le jeu risque de ne pas tenir.", ": under 4 GB, the game may not fit."), null));
+            DateTime date;
+            if (DriverDate(out date) && date < DateTime.Now.AddMonths(-18))
+                items.Add(new Item(Warn, string.Format(L.T("Pilote graphique du {0:d} : mets-le à jour.", "Graphics driver from {0:d}: update it."), date),
+                    Gpu.IsNvidia ? "https://www.nvidia.com/Download/index.aspx" : Gpu.IsAmd ? "https://www.amd.com/support/download/drivers.html" : "https://www.intel.com/content/www/us/en/download-center/home.html"));
+        }
+
+        /// La date du pilote de la carte retenue, d'après le registre des cartes d'affichage.
+        private static bool DriverDate(out DateTime date)
+        {
+            date = DateTime.MinValue;
+            using (RegistryKey cls = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"))
+            {
+                if (cls == null) return false;
+                foreach (string sub in cls.GetSubKeyNames())
+                {
+                    if (sub.Length != 4) continue;
+                    try
+                    {
+                        using (RegistryKey k = cls.OpenSubKey(sub))
+                        {
+                            if (k == null) continue;
+                            string desc = ((k.GetValue("DriverDesc") as string) ?? "").Trim();
+                            if (desc.Length == 0 || !string.Equals(desc, Gpu.Name, StringComparison.OrdinalIgnoreCase)) continue;
+                            string text = (k.GetValue("DriverDate") as string) ?? "";
+                            if (DateTime.TryParseExact(text, new[] { "M-d-yyyy", "MM-dd-yyyy" }, CultureInfo.InvariantCulture, DateTimeStyles.None, out date)) return true;
+                        }
+                    }
+                    catch { }
+                }
+            }
+            return false;
+        }
+
+        /// Les exe du jeu (bin\larp*.exe) et le tas de shaders que le pilote NVIDIA donne à
+        /// chacun : 512 Mo par défaut, trop peu pour le jeu (1 ou 2 Go avec `nv-profile`).
+        private static void CheckNvProfile(List<Item> items, string root)
+        {
+            if (!Gpu.IsNvidia) return;
+            string bin = Path.Combine(root, "bin");
+            if (!Directory.Exists(bin)) return;
+            List<string> exes = new List<string>();
+            foreach (string f in Directory.GetFiles(bin, "larp*.exe")) exes.Add(Path.GetFileName(f));
+            if (exes.Count == 0) return;
+            StringBuilder args = new StringBuilder("nv-profile");
+            foreach (string e in exes) args.Append(" --exe ").Append(e);
+            string output = RunHidden(Path.Combine(bin, exes[0]), args.ToString(), 15000);
+            if (output == null) return;
+            List<string> low = new List<string>();
+            foreach (string e in exes)
+            {
+                Match m = Regex.Match(output, "^" + Regex.Escape(e) + @":.*?shader heap (\d+) MiB", RegexOptions.Multiline | RegexOptions.IgnoreCase);
+                int mb;
+                if (!m.Success || !int.TryParse(m.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out mb) || mb < 1024) low.Add(e);
+            }
+            if (low.Count == 0)
+            {
+                items.Add(new Item(Ok, string.Format(L.T("Profil NVIDIA (tas de shaders) : en place pour les {0} exe", "NVIDIA profile (shader heap): set for all {0} exes"), exes.Count), null));
+                return;
+            }
+            int size = Gpu.VramBytes > 9200UL << 20 ? 2048 : 1024;
+            Item item = new Item(Warn, string.Format(L.T("Profil NVIDIA : tas de shaders à 512 Mo (défaut du pilote) pour {0}. Correction : {1} Mo pour tous les exe (demande les droits administrateur).", "NVIDIA profile: shader heap at 512 MB (driver default) for {0}. Fix: {1} MB for every exe (asks for administrator rights)."), string.Join(", ", low.ToArray()), size), null);
+            string exe = Path.Combine(bin, exes[0]);
+            string install = "nv-profile --mb " + size.ToString(CultureInfo.InvariantCulture) + args.ToString().Substring("nv-profile".Length);
+            item.Fix = () =>
+            {
+                ProcessStartInfo psi = new ProcessStartInfo(exe, install) { UseShellExecute = true, Verb = "runas", WorkingDirectory = bin, WindowStyle = ProcessWindowStyle.Hidden };
+                using (Process p = Process.Start(psi)) { if (p != null) p.WaitForExit(30000); }
+            };
+            items.Add(item);
+        }
+
+        /// La sortie d'un exe lancé sans fenêtre, ou null s'il ne répond pas à temps.
+        private static string RunHidden(string exe, string args, int timeoutMs)
+        {
+            ProcessStartInfo psi = new ProcessStartInfo(exe, args)
+            {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                WorkingDirectory = Path.GetDirectoryName(exe)
+            };
+            using (Process p = Process.Start(psi))
+            {
+                if (p == null) return null;
+                p.StandardError.ReadToEndAsync();
+                System.Threading.Tasks.Task<string> output = p.StandardOutput.ReadToEndAsync();
+                if (!p.WaitForExit(timeoutMs)) { try { p.Kill(); } catch { } return null; }
+                return output.Result;
+            }
+        }
+
+        private static void CheckCpu(List<Item> items)
+        {
+            if (Cpu.Avx2)
+                items.Add(new Item(Ok, Cpu.Name, null));
+            else
+                items.Add(new Item(Warn, Cpu.Name + L.T(" : sans AVX2, seule la version générique (plus lente) tourne.", ": without AVX2, only the generic (slower) build runs."), null));
+        }
+
+        private static void CheckFiles(List<Item> items, string root)
+        {
+            string bin = Path.Combine(root, "bin");
+            string sys = Environment.SystemDirectory;
+            List<string> missingVc = new List<string>();
+            foreach (string f in new[] { "vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll" })
+                if (!File.Exists(Path.Combine(bin, f)) && !File.Exists(Path.Combine(sys, f))) missingVc.Add(f);
+            if (missingVc.Count > 0)
+                items.Add(new Item(Bad, L.T("Visual C++ 2015-2022 (x64) manque (", "Visual C++ 2015-2022 (x64) is missing (") + string.Join(", ", missingVc.ToArray()) + L.T(") : installe-le depuis Microsoft.", "): install it from Microsoft."), VcRedistUrl));
+            else
+                items.Add(new Item(Ok, L.T("Visual C++ 2015-2022 : présent", "Visual C++ 2015-2022: present"), null));
+            List<string> missing = new List<string>();
+            foreach (string f in new[] { "SDL3.dll", @"D3D12\D3D12Core.dll" })
+                if (!File.Exists(Path.Combine(bin, f))) missing.Add(@"bin\" + f);
+            if (missing.Count > 0)
+                items.Add(new Item(Bad, L.T("Fichiers d'amertune manquants : ", "Missing amertune files: ") + string.Join(", ", missing.ToArray()) + L.T(". Réinstalle l'archive en entier (ton antivirus a pu les retirer).", ". Reinstall the whole archive (your antivirus may have removed them)."), "https://github.com/41437y/amertune/releases/latest"));
+        }
+
+        private static void CheckDisk(List<Item> items, string root)
+        {
+            DriveInfo d = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(root)));
+            if (!d.IsReady) return;
+            ulong free = (ulong)d.AvailableFreeSpace;
+            if (free < 5 * GiB)
+                items.Add(new Item(Warn, string.Format(L.T("Plus que {0} libres sur {1} : le cache des shaders et les sauvegardes ont besoin de place.", "Only {0} free on {1}: the shader cache and saves need room."), Go(free), d.Name), null));
+            else
+                items.Add(new Item(Ok, string.Format(L.T("Espace libre sur {0} : {1}", "Free space on {0}: {1}"), d.Name, Go(free)), null));
+        }
+    }
+
+    // ------------------------------------------------------------------------
     // Fenêtre principale
     // ------------------------------------------------------------------------
     sealed class LauncherForm : Form
@@ -398,8 +633,47 @@ namespace Amertune
             _loading = false;
             RefreshState();
             Updater.CleanupOld();
-            Shown += (s, e) => { ResetAmdCacheOnce(); CheckForUpdate(); };
+            Shown += (s, e) => { ResetAmdCacheOnce(); ShowRequirements(true); CheckForUpdate(); };
             FormClosing += (s, e) => { _playAfterPreload = false; StopPreload(); };
+        }
+
+        /// Ce que le PC a et ce qui lui manque pour jouer. `onlyIfBlocking` : au démarrage,
+        /// la fenêtre ne s'ouvre que s'il manque de quoi lancer le jeu.
+        private void ShowRequirements(bool onlyIfBlocking)
+        {
+            List<Requirements.Item> items = Requirements.Check(_root, onlyIfBlocking);
+            int worst = Requirements.Worst(items);
+            if (onlyIfBlocking && worst < Requirements.Bad) return;
+            StringBuilder sb = new StringBuilder();
+            Requirements.Item fix = null;
+            foreach (Requirements.Item i in items)
+            {
+                sb.Append(i.Level == Requirements.Ok ? "✔  " : i.Level == Requirements.Warn ? "⚠  " : "✖  ").AppendLine(i.Text);
+                if (fix == null && (i.Url != null || i.Fix != null) && i.Level == worst) fix = i;
+            }
+            sb.AppendLine();
+            sb.Append(worst == Requirements.Ok ? L.T("Tout est en ordre.", "Everything is in order.")
+                : worst == Requirements.Warn ? L.T("Le jeu peut tourner, mais ces points peuvent gêner.", "The game can run, but these points may get in the way.")
+                : L.T("Il manque de quoi lancer le jeu.", "Something the game needs is missing."));
+            MessageBoxIcon icon = worst == Requirements.Ok ? MessageBoxIcon.Information : worst == Requirements.Warn ? MessageBoxIcon.Warning : MessageBoxIcon.Error;
+            if (fix == null)
+            {
+                MessageBox.Show(this, sb.ToString(), L.T("Amertune - vérification du PC", "Amertune - PC check"), MessageBoxButtons.OK, icon);
+                return;
+            }
+            sb.AppendLine().AppendLine().Append(fix.Fix != null ? L.T("Le corriger maintenant ?", "Fix it now?") : L.T("Ouvrir de quoi le corriger ?", "Open what fixes it?"));
+            if (MessageBox.Show(this, sb.ToString(), L.T("Amertune - vérification du PC", "Amertune - PC check"), MessageBoxButtons.YesNo, icon) != DialogResult.Yes) return;
+            try
+            {
+                if (fix.Fix != null) { fix.Fix(); ShowRequirements(false); }
+                else Process.Start(new ProcessStartInfo(fix.Url) { UseShellExecute = true });
+            }
+            catch (System.ComponentModel.Win32Exception ex)
+            {
+                // 1223 : la demande de droits administrateur a été refusée.
+                if (ex.NativeErrorCode != 1223) MessageBox.Show(this, L.T("Ouverture impossible :\n", "Could not open it:\n") + ex.Message, "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            catch (Exception ex) { MessageBox.Show(this, L.T("Ouverture impossible :\n", "Could not open it:\n") + ex.Message, "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Error); }
         }
 
         /// Le dossier d'AMER : celui du lanceur, ou son parent s'il est rangé dans un sous-dossier.
@@ -436,6 +710,15 @@ namespace Amertune
             Label by = new Label { Text = L.T("fork d'AMER, par 41437", "AMER fork, by 41437"), ForeColor = SystemColors.GrayText, AutoSize = true, Margin = new Padding(3, 0, 3, 8) };
             main.Controls.Add(title);
             main.Controls.Add(by);
+            Button check = new Button
+            {
+                Text = L.T("VÉRIFIER MON PC", "CHECK MY PC"), Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+                Height = 34, Anchor = AnchorStyles.Left | AnchorStyles.Right, BackColor = Color.FromArgb(207, 226, 255),
+                FlatStyle = FlatStyle.Flat, Margin = new Padding(3, 0, 3, 10)
+            };
+            check.FlatAppearance.BorderColor = Color.FromArgb(66, 133, 244);
+            check.Click += (s, e) => ShowRequirements(false);
+            main.Controls.Add(check);
             _btnUpdate = new Button { AutoSize = true, Visible = false, Anchor = AnchorStyles.Left | AnchorStyles.Right, BackColor = Color.FromArgb(255, 236, 179), Margin = new Padding(3, 0, 3, 8) };
             _btnUpdate.Click += (s, e) => RunUpdate();
             main.Controls.Add(_btnUpdate);
@@ -997,7 +1280,8 @@ namespace Amertune
             env["LARP_ASYNC_RESIDENT"] = "1";
 
             // Optimisations amertune
-            env["LARP_DYN_LOD"] = "25,29,0.25,1";
+            // Jamais sous 0.5 : en dessous, personnages grossiers, monde clairsemé (AURA).
+            env["LARP_DYN_LOD"] = "25,29,0.5,1";
             env["LARP_FRAME_THREAD_PRIORITY"] = "1";
             if (!Cpu.IsAmd)
             {
@@ -1921,8 +2205,8 @@ namespace Amertune
             _defender = Check(t, L.T("Microsoft Defender : couper la protection en temps réel pendant la partie", "Microsoft Defender: turn real-time protection off while playing"), cfg.Defender);
             t.Controls.Add(new Label
             {
-                Text = L.T("⚠ Ton PC est exposé aux menaces tant que la partie dure. Il faut aussi désactiver « Protection contre les falsifications » dans Sécurité Windows, sinon Windows refuse de couper Defender.",
-                           "⚠ Your PC is exposed to threats while you play. \"Tamper Protection\" must also be turned off in Windows Security, otherwise Windows refuses to turn Defender off."),
+                Text = L.T("⚠ Ton PC est exposé aux menaces tant que la partie dure. Il faut aussi désactiver « Protection contre les falsifications » dans Sécurité Windows, sinon Windows refuse de couper Defender. Le raccourci sera aussi traité comme un virus par Defender.",
+                           "⚠ Your PC is exposed to threats while you play. \"Tamper Protection\" must also be turned off in Windows Security, otherwise Windows refuses to turn Defender off. Defender will also treat the shortcut as a virus."),
                 AutoSize = true, MaximumSize = new Size(440, 0), ForeColor = Color.Firebrick, Margin = new Padding(20, 0, 3, 6)
             });
             _intro = Check(t, L.T("Passer l'intro", "Skip the intro"), cfg.SkipIntro);

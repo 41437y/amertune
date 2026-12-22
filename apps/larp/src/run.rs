@@ -217,6 +217,12 @@ pub fn run(
             Ok(()) => println!("pause menu     Exit Game ends the game (LARP_EXIT_GAME=0 leaves it to the title)"),
             Err(why) => tracing::warn!(why, "pause menu: installation skipped"),
         }
+        // The F10 menu's settings in the game's Settings screen (from rdtg's Native Settings).
+        // SAFETY: the recognized title image is mapped and has not started yet.
+        match unsafe { larp_hle::native_settings::install(&image) } {
+            Ok(()) => println!("settings       the F10 menu's tabs are in the game's Settings screen too (LARP_NATIVE_SETTINGS=0 leaves them out)"),
+            Err(why) => println!("settings       game Settings screen left as it is: {why}"),
+        }
     }
     // Reserve a virtual-only cushion below 4 GiB before the host D3D12 device
     // (e.g. AMD `amdxc64.dll`) is created, so the title's 32-bit descriptor
@@ -259,6 +265,9 @@ pub fn run(
     }
     drop(original);
     larp_loader::report_crashes();
+    if larp_loader::enable_script_guard(&hash, image.base()) {
+        tracing::info!("script guard: a script's read through an empty reference gives 0");
+    }
     larp_loader::log_crashes_to(temp.with_file_name("crashes.log"));
     larp_hle::modules::kernel::report_host_aborts();
     larp_hle::runtime::use_console_timers();

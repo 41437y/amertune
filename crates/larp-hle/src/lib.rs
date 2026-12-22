@@ -34,6 +34,7 @@ pub mod fp_view;
 pub mod phone_focus;
 pub mod vehicle_exposure;
 pub mod native_pause;
+pub mod native_settings;
 pub mod population;
 mod host;
 pub mod mousehook;

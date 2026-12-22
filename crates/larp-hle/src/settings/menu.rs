@@ -913,6 +913,7 @@ pub(super) fn change(s: &mut State, o: usize, to: Pick) {
         was,
         opt.text(to)
     );
+    crate::native_settings::changed_elsewhere();
 }
 
 /// Words / characters of `text` in lines of at most `width` display columns.

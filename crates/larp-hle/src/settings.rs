@@ -37,6 +37,7 @@ pub use menu::{
 };
 #[cfg(test)]
 pub(crate) use menu::{SWALLOW_MAX, Swallow};
+pub use look::{NATIVE_TAB_ROWS, NativeRow, NativeSection, NativeTab};
 
 /// An option's value: one of its choices, or `None`, the title's own (the
 /// layer's, for one of the layer's options).
@@ -838,6 +839,25 @@ pub fn live() -> bool {
     LIVE.load(Ordering::Relaxed)
 }
 
+/// The F10 menu's tabs and rows for the game's own Settings screen
+/// (`crate::native_settings`); none before the settings are read.
+pub fn native_tabs() -> Option<Vec<NativeTab>> {
+    state().as_ref().map(look::native_tabs)
+}
+
+/// A row of [`native_tabs`] given its value `to`, as the F10 menu gives it
+/// (at once where the F10 menu changes it at once). False before the
+/// settings are read.
+pub fn native_set(slot: usize, to: usize) -> bool {
+    let mut guard = state();
+    let Some(s) = guard.as_mut() else { return false };
+    look::native_set(s, slot, to);
+    if let Some(note) = s.menu.note.take() {
+        println!("settings       game menu: {note}");
+    }
+    true
+}
+
 /// Where the title keeps its world LOD scale, in the image
 /// (`larp_game::hooks::LodScale`).
 pub fn lod_scale_at(at: usize) {
@@ -908,7 +928,7 @@ pub fn lod_scale_once() {
 
 /// From AURA (github.com/nogueiraaaabb/aura, GPL-3.0-or-later), as amertune runs it.
 /// Dynamic object detail distance (`LARP_DYN_LOD=low,high,min,max`, e.g.
-/// `15,19,0.25,0.75`): the world LOD scale [`lod_scale_once`] holds is made
+/// `15,19,0.5,0.75`): the world LOD scale [`lod_scale_once`] holds is made
 /// smaller while the title's frames run under `low` a second and larger,
 /// slowly, while they run over `high`, between `min` and `max`. The frames
 /// are counted here: [`asking`] runs once a frame of the world. Draws follow
@@ -946,9 +966,8 @@ mod dyn_lod {
     /// the title's characters fall to their coarsest models (and vanish in
     /// cutscenes), the world around the camera thins out and streamed
     /// models arrive late (AURA 1.0.1 and 1.0.2 at 0.25, 11/12).
-    /// (amertune: lowered from AURA's 0.5 so `min` may go under it; AURA saw those troubles
-    /// at 0.25, which stays the bottom.)
-    const FLOOR: f32 = 0.25;
+    /// (amertune keeps AURA's 0.5: never under it, whatever `min` says.)
+    const FLOOR: f32 = 0.5;
 
     static GOV: Mutex<Option<Gov>> = Mutex::new(None);
 
@@ -960,7 +979,7 @@ mod dyn_lod {
             let c = match v.as_slice() {
                 [low, high, min, max] => Config { low: *low, high: *high, min: min.max(FLOOR), max: max.max(FLOOR) },
                 _ => {
-                    tracing::warn!(value = %text, "LARP_DYN_LOD: expected low,high,min,max (e.g. 15,19,0.25,0.75); off");
+                    tracing::warn!(value = %text, "LARP_DYN_LOD: expected low,high,min,max (e.g. 15,19,0.5,0.75); off");
                     return None;
                 }
             };

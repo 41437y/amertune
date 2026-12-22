@@ -74,6 +74,16 @@ Quelques lignes utiles :
 - `LARP_SHADER_REPLACE=0` : sans les shaders de remplacement d'AMER. À essayer sur une carte AMD si le jeu plante au lancement dans `amdxc64.dll`.
 - `LARP_ACHIEVEMENTS=0` : sans les succès hors ligne. `LARP_EXIT_GAME=0` : le « Quitter » du menu pause redevient celui du jeu.
 
+## Nouveautés de la 1.2.0
+
+- **Moins de saccades en roulant sur les cartes de 8 Go** : les textures en streaming peuvent occuper jusqu'à 6800 Mo de la carte au lieu de 6400. Sur une RTX 3060 8 Go dans les rues les plus chargées, les refus de chargement par minute sont passés d'environ 51 000 à 3 000 au pire, sans débordement vers la mémoire du PC. `LARP_STREAM_CAP_MB` permet de baisser la valeur (`0` remet 6400).
+- **Plus de carrés noirs dans l'ombre du soleil** (GimzzyLarp #112, d'après Whiskey de frizzynero, par VODKA). **Recompile les shaders une fois** depuis le lanceur.
+- **Mémoire de la carte réservée au jeu** sur les cartes de moins de 10 Go, et une marge gardée dans la mémoire du PC (GimzzyLarp #155, d'après Palmline).
+- **Moins de plantages de script** : une lecture dans une référence vide d'un script donne 0 au lieu d'arrêter le jeu (AURA v17).
+- **La distance de détail dynamique ne descend plus sous 0.5** : l'image reste plus nette quand les images par seconde baissent.
+- **Lanceur** : nouveau bouton **VÉRIFIER MON PC**, qui contrôle la configuration et le tas de shaders NVIDIA de chaque exe et propose de le corriger. L'avertissement sur Defender précise que le raccourci sera aussi traité comme un virus.
+- **Tous les réglages intégrés nativement au jeu** : l'écran Paramètres du jeu contient désormais l'ensemble des réglages d'amertune, à la manette comme à la souris : une intégration native qui supprime le besoin de passer par un second menu (le menu F10 reste disponible). Les changements s'appliquent tout de suite quand c'est possible. Affichage, Commandes et HUD complètent les onglets du jeu ; Mise à l'échelle, Première personne, Mémoire, Images et EXPERIMENTAL arrivent en nouveaux onglets. Repris de Native Settings de rdtg. `LARP_NATIVE_SETTINGS=0` le retire.
+
 ## Nouveautés de la 1.1.1
 
 - **Visée précise en première personne rétablie** quand on passe en première personne par le cycle des caméras (bouton Affichage) : la visée Ironsight / Remember ne s'activait plus qu'avec l'option forcée.
@@ -205,6 +215,16 @@ A few useful lines:
 - `LARP_DENSITY=auto`: crowds and traffic thin out (down to 60 %) when the CPU cannot keep up, then come back (up to 100 %). `LARP_DENSITY_TARGET_FPS=30` sets the target, in real frames per second before frame generation. `LARP_DENSITY=0.8` holds the density at 80 %.
 - `LARP_SHADER_REPLACE=0`: without AMER's replacement shaders. Worth a try on an AMD card if the game crashes at launch in `amdxc64.dll`.
 - `LARP_ACHIEVEMENTS=0`: no offline achievements. `LARP_EXIT_GAME=0`: the pause menu's Exit goes back to the game's own.
+
+## What's new in 1.2.0
+
+- **Fewer hitches while driving on 8 GB cards**: streamed textures may use up to 6800 MB of the card instead of 6400. On an RTX 3060 8 GB in the busiest streets, refused loads per minute went from about 51,000 to 3,000 at worst, with no spill into the PC's memory. `LARP_STREAM_CAP_MB` lowers it (`0` brings back 6400).
+- **No more black squares in the sun's shadow** (GimzzyLarp #112, after frizzynero's Whiskey, by way of VODKA). **Compile the shaders once more** from the launcher.
+- **Card memory reserved for the game** on cards under 10 GB, and room kept free in the PC's memory (GimzzyLarp #155, after Palmline).
+- **Fewer script crashes**: a script reading through an empty reference gets 0 instead of ending the game (AURA v17).
+- **Dynamic detail distance no longer drops under 0.5**: the picture stays sharper when the frame rate drops.
+- **Launcher**: new **CHECK MY PC** button, which checks the requirements and each exe's NVIDIA shader heap and offers to fix it. The Defender warning now says the shortcut will be treated as a virus too.
+- **Every setting built natively into the game**: the game's own Settings screen now holds all of amertune's settings, with a pad or a mouse: a native integration that removes the need for a second menu (the F10 menu is still there). Changes apply at once where they can. Display, Controls and HUD extend the game's tabs; Upscaling, First person, Memory, Frames and EXPERIMENTAL come as new tabs. From rdtg's Native Settings. `LARP_NATIVE_SETTINGS=0` leaves it out.
 
 ## What's new in 1.1.1
 
