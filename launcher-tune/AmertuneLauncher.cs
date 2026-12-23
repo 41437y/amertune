@@ -633,6 +633,7 @@ namespace Amertune
             _loading = false;
             RefreshState();
             Updater.CleanupOld();
+            MusicFolder.Ensure(_root);
             Shown += (s, e) => { ResetAmdCacheOnce(); ShowRequirements(true); CheckForUpdate(); };
             FormClosing += (s, e) => { _playAfterPreload = false; StopPreload(); };
         }
@@ -1959,7 +1960,7 @@ namespace Amertune
 
         // Fichiers et dossiers de l'utilisateur, jamais touchés par une mise à jour.
         private static readonly string[] Keep = { "amertune-launcher.ini", "amertune-env.ini", "game-dir.txt", "amertune-jouer.cmd", "amertune-menage.ps1" };
-        private static readonly string[] KeepDirs = { "data/", "cache/", "logs/", "mods/" };
+        private static readonly string[] KeepDirs = { "data/", "cache/", "logs/", "mods/", "Ma musique/", "My music/" };
 
         public static string InstalledVersion(string root)
         {
@@ -2256,6 +2257,29 @@ namespace Amertune
             _cfg.PowerPlan = _power.Checked;
             _cfg.SkipIntro = _intro.Checked;
             _cfg.Bypass = _bypass.Checked;
+        }
+    }
+
+    /// Le dossier de la radio « Ma musique » : les morceaux du joueur, lus par le jeu à son démarrage.
+    static class MusicFolder
+    {
+        /// Le crée avec un mode d'emploi, sauf s'il existe déjà, sous l'un ou l'autre nom.
+        public static void Ensure(string root)
+        {
+            try
+            {
+                if (Directory.Exists(Path.Combine(root, "Ma musique")) || Directory.Exists(Path.Combine(root, "My music"))) return;
+                string dir = Path.Combine(root, L.T("Ma musique", "My music"));
+                Directory.CreateDirectory(dir);
+                File.WriteAllText(Path.Combine(dir, L.T("LISEZ-MOI.txt", "README.txt")), L.T(
+                    "Déposer ici des morceaux (mp3, m4a, flac, wav, aac), directement ou dans des sous-dossiers.\r\n"
+                    + "Au prochain lancement du jeu, leur station apparaît dans la roue des radios.\r\n"
+                    + "Dossier sans morceau : pas de station.\r\n",
+                    "Drop songs here (mp3, m4a, flac, wav, aac), directly or in subfolders.\r\n"
+                    + "The next time the game starts, their station is in the radio wheel.\r\n"
+                    + "No song in the folder: no station.\r\n"), new UTF8Encoding(true));
+            }
+            catch { }
         }
     }
 

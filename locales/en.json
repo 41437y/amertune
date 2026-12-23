@@ -514,6 +514,7 @@
     "status.texture_drop_inactive": "not in effect: the title's band choice is not the layer's on this build",
     "status.upscaler_missing": "{0} not there: {1}.",
     "status.waits_frame_reset": "Waits for the title's frame reset.",
-    "profiles.new": "New game"
+    "profiles.new": "New game",
+    "radio.name": "My music"
   }
 }

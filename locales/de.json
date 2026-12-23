@@ -511,6 +511,13 @@
     "status.texture_drop_inactive": "nicht aktiv: Stufenwahl des Titels in diesem Build nicht ersetzt",
     "status.upscaler_missing": "{0} nicht verfügbar: {1}.",
     "status.waits_frame_reset": "Wartet auf Frame-Reset des Titels.",
-    "profiles.new": "Neues Spiel"
+    "profiles.new": "Neues Spiel",
+    "setting.vehicle_drivecam.label": "Fahrzeugkamera",
+    "setting.vehicle_drivecam.about": "Ego-Ansicht im Fahrzeug: eine lebendige Kamera. Der Kopf bewegt sich beim Bremsen, bei Tempo, in Kurven, auf Unebenheiten, bei Aufprallen und beim Schalten, das Sichtfeld weitet sich mit der Geschwindigkeit, und Motorräder, Boote und Flugzeuge behalten einen geraden Horizont. Feineinstellungen in fp-drivecam.ini im Ordner data (werden laufend gelesen). Aus fp-drivecam von reqlay (MIT).",
+    "setting.phone_focus.label": "Telefonate scharf",
+    "setting.phone_focus.about": "Ego-Ansicht: Während eines Telefonats bleibt die Welt scharf, statt hinter dem Telefon zu verschwimmen. Klingelndes Telefon, Lesen einer Nachricht und Fotomodus bleiben unverändert. Aus Villain-FPS.",
+    "setting.vehicle_exposure.label": "Belichtung im Fahrzeug",
+    "setting.vehicle_exposure.about": "Ego-Ansicht im Fahrzeug: Das Bild wird mit steigender Geschwindigkeit dunkler, damit die Windschutzscheibe nicht überstrahlt (nichts im Stand, voll ab etwa 180 km/h). Aus Villain-FPS.",
+    "radio.name": "Meine Musik"
   }
 }

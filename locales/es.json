@@ -509,6 +509,13 @@
     "status.texture_drop_inactive": "sin efecto: la elección de banda del juego no es la de la capa en esta versión",
     "status.upscaler_missing": "{0} no está: {1}.",
     "status.waits_frame_reset": "Espera al reinicio de fotograma del juego.",
-    "profiles.new": "Partida nueva"
+    "profiles.new": "Partida nueva",
+    "setting.vehicle_drivecam.label": "Cámara del vehículo",
+    "setting.vehicle_drivecam.about": "Vista en primera persona, en un vehículo: una cámara viva. La cabeza se mueve al frenar, con la velocidad, en las curvas, los baches, los impactos y los cambios de marcha, la vista se amplía con la velocidad, y motos, barcos y aviones mantienen el horizonte nivelado. Ajustes finos en fp-drivecam.ini, en la carpeta data (se leen en directo). De fp-drivecam, de reqlay (MIT).",
+    "setting.phone_focus.label": "Llamadas nítidas",
+    "setting.phone_focus.about": "Vista en primera persona: durante una llamada, el mundo sigue nítido en lugar de desenfocarse detrás del teléfono. El teléfono sonando, la lectura de un mensaje y el modo foto no cambian. De Villain-FPS.",
+    "setting.vehicle_exposure.label": "Exposición en vehículo",
+    "setting.vehicle_exposure.about": "Primera persona en un vehículo: la imagen se oscurece al subir la velocidad para que el parabrisas no quede quemado (nada en parado, todo desde unos 180 km/h). De Villain-FPS.",
+    "radio.name": "Mi música"
   }
 }

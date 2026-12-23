@@ -508,6 +508,13 @@
     "status.texture_drop_inactive": "etkin değil: bu sürümde oyunun doku seviye seçimi devralınmadı",
     "status.upscaler_missing": "{0} kullanılamıyor: {1}.",
     "status.waits_frame_reset": "Oyunun kare sıfırlaması bekleniyor.",
-    "profiles.new": "Yeni oyun"
+    "profiles.new": "Yeni oyun",
+    "setting.vehicle_drivecam.label": "Araç kamerası",
+    "setting.vehicle_drivecam.about": "Araçta birinci şahıs görünümü: canlı bir kamera. Baş; frenleme, hız, virajlar, tümsekler, çarpmalar ve vites değişimleriyle hareket eder, görüş hızla genişler; motosikletler, tekneler ve uçaklar ufku düz tutar. İnce ayarlar data klasöründeki fp-drivecam.ini dosyasındadır (anında okunur). reqlay'in fp-drivecam projesinden (MIT).",
+    "setting.phone_focus.label": "Aramalarda net görüntü",
+    "setting.phone_focus.about": "Birinci şahıs görünümü: telefon görüşmesi sırasında dünya telefonun arkasında bulanıklaşmak yerine net kalır. Çalan telefon, mesaj okuma ve fotoğraf modu değişmez. Villain-FPS'ten.",
+    "setting.vehicle_exposure.label": "Araçta pozlama",
+    "setting.vehicle_exposure.about": "Araçta birinci şahıs: ön camın aşırı parlamaması için görüntü hız arttıkça kararır (dururken hiç, yaklaşık 180 km/sa'ten itibaren tam). Villain-FPS'ten.",
+    "radio.name": "Müziğim"
   }
 }

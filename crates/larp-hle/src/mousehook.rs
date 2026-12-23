@@ -383,6 +383,19 @@ fn query_hud_state() -> (bool, HudMenuState) {
     }
 }
 
+/// Whether the title is paused or shows its pause menu (whichever controls are in use): for the
+/// known build's image at `base`.
+///
+/// # Safety
+/// `base` is the known build's image, mapped.
+pub(crate) unsafe fn paused(base: usize) -> bool {
+    // SAFETY: as this function's contract; the table is checked before it is read through.
+    unsafe {
+        [UI_FRONTEND_ACTIVE, USER_PAUSE, MENU_PAUSE, SYS_PAUSE].iter().any(|&at| *((base + at) as *const u8) != 0)
+            || hud_table(base).is_some_and(|(entries, count)| hud_comp_visible(base, entries, count, HUD_PAUSE_MENU))
+    }
+}
+
 /// Whether the title shows its weapon / equipment / radio wheel
 /// (`hud_quick_select`), and no pause or shop menu.
 pub fn is_radial_wheel_active() -> bool {

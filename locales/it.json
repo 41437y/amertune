@@ -508,6 +508,13 @@
     "status.texture_drop_inactive": "non attivo: la scelta della fascia del gioco non è quella del layer in questa versione",
     "status.upscaler_missing": "{0} non presente: {1}.",
     "status.waits_frame_reset": "Attende il reset dei frame del gioco.",
-    "profiles.new": "Nuova partita"
+    "profiles.new": "Nuova partita",
+    "setting.vehicle_drivecam.label": "Telecamera del veicolo",
+    "setting.vehicle_drivecam.about": "Visuale in prima persona, in un veicolo: una telecamera viva. La testa si muove con frenate, velocità, curve, dossi, urti e cambi di marcia, la visuale si allarga con la velocità, e moto, barche e aerei mantengono l'orizzonte livellato. Regolazioni fini in fp-drivecam.ini, nella cartella data (lette in tempo reale). Da fp-drivecam di reqlay (MIT).",
+    "setting.phone_focus.label": "Telefonate a fuoco",
+    "setting.phone_focus.about": "Visuale in prima persona: durante una telefonata il mondo resta nitido invece di sfocarsi dietro il telefono. Telefono che squilla, lettura di un messaggio e modalità foto restano invariati. Da Villain-FPS.",
+    "setting.vehicle_exposure.label": "Esposizione nel veicolo",
+    "setting.vehicle_exposure.about": "Prima persona in un veicolo: l'immagine si scurisce all'aumentare della velocità, così il parabrezza non risulta sovraesposto (nulla da fermi, tutto da circa 180 km/h). Da Villain-FPS.",
+    "radio.name": "La mia musica"
   }
 }

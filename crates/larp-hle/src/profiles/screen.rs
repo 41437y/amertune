@@ -17,8 +17,9 @@ macro_rules! portrait {
 }
 static PORTRAITS: [&[u8]; super::COUNT] = [portrait!("1"), portrait!("2"), portrait!("3"), portrait!("4"), portrait!("5")];
 
-/// Time from the title's own settings being read to the row.
-const AFTER_SETTINGS: Duration = Duration::from_millis(1500);
+/// Time from the title's own settings being read to the row: its grey screen is well there by
+/// then. Until the row shows, the keys and the mouse are the title's ([`ON`]).
+const AFTER_SETTINGS: Duration = Duration::from_millis(5500);
 const TICK: Duration = Duration::from_millis(33);
 /// Two clicks this close are a double one.
 const DOUBLE: Duration = Duration::from_millis(500);

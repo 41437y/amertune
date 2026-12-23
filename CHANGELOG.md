@@ -4,6 +4,16 @@
 
 # Français
 
+## 1.4.1
+
+- **Sa propre musique à la radio du jeu.** Une station « Ma musique » s'ajoute à la roue des radios, sans en remplacer aucune. Elle joue les morceaux du joueur dans un ordre aléatoire, avec leur titre et leur artiste sous la roue, et suit le volume radio du jeu. Aucun fichier du jeu n'est modifié.
+  1. Ouvrir Amertune Launcher une fois : il crée le dossier `Ma musique` à côté de lui (`My music` si Windows n'est pas en français).
+  2. Y déposer des morceaux (mp3, m4a, flac, wav, aac), directement ou dans des sous-dossiers.
+  3. Lancer le jeu, monter en voiture et choisir la station. Tant que le dossier est vide, la roue reste celle d'origine.
+- **Écran d'accueil plus calme** : les profils de sauvegarde apparaissent 4 secondes plus tard.
+
+Mise à jour : décompresser par-dessus l'installation existante, les sauvegardes sont conservées. Dans un nouveau dossier, copier l'ancien dossier `data` pour les retrouver. Pas de recompilation des shaders depuis la 1.3.0.
+
 ## 1.4.0
 
 - **5 profils de sauvegarde, à choisir dès l'écran d'accueil.** Chaque profil a sa propre partie et ses propres succès, avec son avatar, son nom et sa progression dans l'histoire. La partie existante est dans le premier profil. Y (Triangle), F ou Tab pour choisir, ou un simple clic ; double-clic pour lancer directement. X (Carré), F2 ou clic droit pour renommer. Le jeu s'ouvre ensuite sur le dernier profil utilisé.
@@ -76,6 +86,16 @@ Mise à jour : décompresser par-dessus l'installation existante, les sauvegarde
 
 
 # English
+
+## 1.4.1
+
+- **Your own music on the game's radio.** A "My music" station joins the radio wheel and replaces none. It plays the player's songs in random order, with their title and artist under the wheel, and follows the game's radio volume. No game file is modified.
+  1. Open Amertune Launcher once: it makes the `My music` folder next to it (`Ma musique` when Windows is in French).
+  2. Drop songs in it (mp3, m4a, flac, wav, aac), directly or in subfolders.
+  3. Start the game, get in a car and pick the station. As long as the folder is empty, the wheel stays the original one.
+- **A calmer title screen**: the save profiles show up 4 seconds later.
+
+Updating: extract over the existing install, saves are kept. In a new folder, copy the old `data` folder to get them back. No shader recompile needed from 1.3.0.
 
 ## 1.4.0
 

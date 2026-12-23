@@ -223,6 +223,13 @@ pub fn run(
             Ok(()) => println!("settings       the F10 menu's tabs are in the game's Settings screen too (LARP_NATIVE_SETTINGS=0 leaves them out)"),
             Err(why) => println!("settings       game Settings screen left as it is: {why}"),
         }
+        // amertune's own radio station, for the player's music.
+        // SAFETY: the recognized title image is mapped and has not started yet.
+        match unsafe { larp_hle::radio::install(&image, &cfg.cache_dir) } {
+            Ok(true) => println!("radio          the music folder has its station in the radio wheel (LARP_RADIO=0 leaves it out)"),
+            Ok(false) => {}
+            Err(why) => println!("radio          no station added: {why}"),
+        }
     }
     // Reserve a virtual-only cushion below 4 GiB before the host D3D12 device
     // (e.g. AMD `amdxc64.dll`) is created, so the title's 32-bit descriptor

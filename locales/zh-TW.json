@@ -510,6 +510,13 @@
     "status.texture_drop_inactive": "未生效：目前版本未接管遊戲的紋理分級選擇",
     "status.upscaler_missing": "{0} 不可用：{1}。",
     "status.waits_frame_reset": "等待遊戲幀重置。",
-    "profiles.new": "新遊戲"
+    "profiles.new": "新遊戲",
+    "setting.vehicle_drivecam.label": "載具鏡頭",
+    "setting.vehicle_drivecam.about": "第一人稱視角（載具內）：生動的鏡頭。頭部會隨煞車、速度、轉彎、顛簸、碰撞和換檔而移動，視野隨速度變寬，機車、船隻和飛機保持地平線水平。細部設定位於 data 資料夾的 fp-drivecam.ini（即時讀取）。來自 reqlay 的 fp-drivecam（MIT）。",
+    "setting.phone_focus.label": "通話時保持清晰",
+    "setting.phone_focus.about": "第一人稱視角：通話時世界保持清晰，不會在手機後方變模糊。來電響鈴、閱讀簡訊和拍照模式不變。來自 Villain-FPS。",
+    "setting.vehicle_exposure.label": "載具內曝光",
+    "setting.vehicle_exposure.about": "載具內第一人稱：畫面隨速度升高而變暗，避免擋風玻璃過曝（靜止時無效果，約 180 km/h 起達到最大）。來自 Villain-FPS。",
+    "radio.name": "我的音樂"
   }
 }

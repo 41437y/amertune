@@ -507,6 +507,13 @@
     "status.texture_drop_inactive": "nieaktywne: w tej wersji gry wybór pasma tekstur nie jest przejmowany przez warstwę",
     "status.upscaler_missing": "{0} niedostępny: {1}.",
     "status.waits_frame_reset": "Oczekuje na reset klatki gry.",
-    "profiles.new": "Nowa gra"
+    "profiles.new": "Nowa gra",
+    "setting.vehicle_drivecam.label": "Kamera w pojeździe",
+    "setting.vehicle_drivecam.about": "Widok z pierwszej osoby w pojeździe: żywa kamera. Głowa porusza się przy hamowaniu, przyspieszaniu, na zakrętach, wybojach, przy uderzeniach i zmianie biegów, pole widzenia rośnie z prędkością, a motocykle, łodzie i samoloty zachowują poziomy horyzont. Dokładne ustawienia w fp-drivecam.ini w folderze data (odczytywane na bieżąco). Z fp-drivecam autorstwa reqlay (MIT).",
+    "setting.phone_focus.label": "Ostrość podczas rozmów",
+    "setting.phone_focus.about": "Widok z pierwszej osoby: podczas rozmowy telefonicznej świat pozostaje ostry, zamiast rozmywać się za telefonem. Dzwoniący telefon, czytanie wiadomości i tryb fotograficzny bez zmian. Z Villain-FPS.",
+    "setting.vehicle_exposure.label": "Ekspozycja w pojeździe",
+    "setting.vehicle_exposure.about": "Pierwsza osoba w pojeździe: obraz ciemnieje wraz z prędkością, aby przednia szyba nie była prześwietlona (nic na postoju, w pełni od około 180 km/h). Z Villain-FPS.",
+    "radio.name": "Moja muzyka"
   }
 }

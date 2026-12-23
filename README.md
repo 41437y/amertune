@@ -23,6 +23,7 @@ An [AMER](https://github.com/MorizBrasco/amer) fork built for modest PCs: more f
 
 **Confort**
 - **5 profils de sauvegarde** dès l'écran d'accueil, chacun avec sa partie, ses succès, son avatar et sa progression.
+- **Sa propre musique à la radio du jeu** : une station « Ma musique » s'ajoute à la roue des radios, sans en remplacer aucune, avec le titre et l'artiste affichés. Il suffit de déposer des morceaux (mp3, m4a, flac, wav, aac) dans le dossier `Ma musique`, à côté du launcher (idée : Spotify Radio Bridge).
 - **Tous les réglages dans le menu Paramètres du jeu**, à la manette comme à la souris (Native Settings de rdtg). Le menu F10 reste disponible.
 - **Vue à la première personne**, à pied comme au volant, avec la visée précise : elle s'ajoute au cycle des caméras et se règle dans son propre onglet (caméra de conduite de reqlay, Villain-FPS).
 - **Succès hors ligne**, avec leurs notifications et leur son.
@@ -84,7 +85,7 @@ Pour les utilisateurs avancés : chaque ligne `NOM=valeur` d'un fichier `amertun
 
 - `LARP_DENSITY=auto` : la foule et la circulation baissent doucement (jusqu'à 75 %, sans toucher aux voitures garées) quand le processeur ne suit plus.
 - `LARP_SHADER_REPLACE=0` : sans les shaders de remplacement d'AMER, à essayer sur AMD si le jeu plante au lancement dans `amdxc64.dll`.
-- `LARP_PROFILES=0` : sans les profils de sauvegarde. `LARP_ACHIEVEMENTS=0` : sans les succès. `LARP_EXIT_GAME=0` : le « Quitter » du menu pause d'origine.
+- `LARP_RADIO=0` : sans la station « Ma musique ». `LARP_PROFILES=0` : sans les profils de sauvegarde. `LARP_ACHIEVEMENTS=0` : sans les succès. `LARP_EXIT_GAME=0` : le « Quitter » du menu pause d'origine.
 
 ## Quelle famille de processeur ?
 
@@ -136,6 +137,7 @@ GNU GPL v3 ou ultérieure, comme AMER et larp. Le code source est ce dépôt. Le
 
 **Comfort**
 - **5 save profiles** right on the title screen, each with its own game, achievements, avatar and progress.
+- **Their own music on the game's radio**: a "My music" station joins the radio wheel and replaces none, with the title and artist shown. Just drop songs (mp3, m4a, flac, wav, aac) in the `My music` folder, next to the launcher (idea: Spotify Radio Bridge).
 - **Every setting in the game's own Settings menu**, with a controller or a mouse (rdtg's Native Settings). The F10 menu is still there.
 - **First-person view**, on foot and at the wheel, with precise aiming: it joins the camera cycle and has its own settings tab (reqlay's driving camera, Villain-FPS).
 - **Offline achievements**, with their notifications and sound.
@@ -197,7 +199,7 @@ For advanced users: each `NAME=value` line of an `amertune-env.ini` file next to
 
 - `LARP_DENSITY=auto`: crowds and traffic ease off gently (down to 75%, parked cars untouched) when the CPU can't keep up.
 - `LARP_SHADER_REPLACE=0`: without AMER's replacement shaders, worth a try on AMD if the game crashes at launch in `amdxc64.dll`.
-- `LARP_PROFILES=0`: without save profiles. `LARP_ACHIEVEMENTS=0`: without achievements. `LARP_EXIT_GAME=0`: the pause menu's original "Quit".
+- `LARP_RADIO=0`: without the "My music" station. `LARP_PROFILES=0`: without save profiles. `LARP_ACHIEVEMENTS=0`: without achievements. `LARP_EXIT_GAME=0`: the pause menu's original "Quit".
 
 ## Which CPU family?
 

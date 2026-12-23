@@ -546,6 +546,9 @@ unsafe extern "system" fn update(menu: *mut u8) {
 }
 
 unsafe extern "system" fn lookup(ctx: *mut c_void, hash: u32, flag: u32) -> *const c_char {
+    if let Some(name) = crate::radio::name(hash) {
+        return name;
+    }
     if enabled() {
         if let Some(tab) = super::catalog::TABS
             .iter()

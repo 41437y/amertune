@@ -44,6 +44,7 @@ pub mod mousehook;
 pub mod modules;
 pub mod inputnames;
 mod registry;
+pub mod radio;
 pub mod rainrange;
 pub mod runtime;
 pub mod scriptevents;

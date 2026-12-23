@@ -197,6 +197,10 @@ pub(crate) fn translate(path: &[u16]) -> Option<Vec<u16>> {
     if colon != u16::from(b':') {
         return None;
     }
+    // Our radio station's icon, in a pack of its own.
+    if let Some(pack) = crate::radio::icon::file_of(rest) {
+        return Some(pack);
+    }
     let index = u8::try_from(letter).ok().and_then(drive_index)?;
     if !is_mounted(index) {
         return None;
