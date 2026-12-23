@@ -812,6 +812,17 @@ fn available_ditto() -> Result<u32, String> {
     Ok(FSR_MOST)
 }
 
+/// The vertical field of view (radians, f32 bits) of the title's last
+/// upscaler dispatch; 0: none yet.
+static VIEW_FOV: AtomicU32 = AtomicU32::new(0);
+
+/// The vertical field of view, in degrees, of the frame the title last gave
+/// its upscaler (DLSS's or FSR's), if it gave one.
+pub fn view_fov_degrees() -> Option<f32> {
+    let bits = VIEW_FOV.load(Relaxed);
+    (bits != 0).then(|| f32::from_bits(bits).to_degrees())
+}
+
 /// What the layer's answer to the title's upscaler dispatch (DLSS's or
 /// FSR's) knows of the frame.
 pub(crate) struct Dispatched {
@@ -1192,6 +1203,11 @@ pub(crate) const CARD_INPUTS: &str = "layer: frame generation's copies of depth 
 /// `title_list`: the frame's depth and motion vectors are copied where the
 /// dispatch stands, and its camera is read.
 pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
+    // amertune: the field of view of the title's last upscaled frame, for
+    // whoever must know a zoom (`larp_hle::settings`, binoculars).
+    if d.fov.is_finite() && d.fov > 0.0 {
+        VIEW_FOV.store(d.fov.to_bits(), Relaxed);
+    }
     // Streamline's (`crate::slfg`) and XeSS's (`crate::xefg`) frame generation tag the same copies.
     if generated_each() == 0 && !(crate::slfg::live() && asked() != 0) && !crate::xefg::presents() {
         return;
@@ -3367,6 +3383,13 @@ pub(crate) fn present(
                             }
                         });
                         let [right, up, forward, position] = view.axes();
+                        // amertune: at the wheel, a part of the screen kept out of
+                        // AMD's generation, where the title gave no colour without
+                        // the interface (`crate::fgmask`).
+                        let masked = match (&hudless, context.library()) {
+                            (None, crate::ffx::Library::Amd) => crate::fgmask::masked_kept(list, &pictures.kept),
+                            _ => None,
+                        };
                         let frame = crate::fsrfg::Frame {
                             swap_chain,
                             depth: &inputs.copies.depth,
@@ -3386,7 +3409,7 @@ pub(crate) fn present(
                             up,
                             right,
                             forward,
-                            hudless: hudless.as_ref().map(|h| &h.texture),
+                            hudless: hudless.as_ref().map(|h| &h.texture).or(masked.as_ref()),
                         };
                         failure = context.generate(list, &frame).err();
                         if let (None, Some(bare)) = (&failure, bare) {

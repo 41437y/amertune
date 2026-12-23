@@ -350,7 +350,7 @@ impl AchievementStore {
                 );
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                let txt_path = path.with_file_name("achievements.txt");
+                let txt_path = path.with_extension("txt");
                 if let Ok(text) = std::fs::read_to_string(&txt_path) {
                     let imported = parse_achievements_txt(&text);
                     if !imported.is_empty() {
@@ -859,7 +859,7 @@ fn enqueue_save(store: &AchievementStore) {
     let Some(json_path) = store.json_path.clone() else {
         return;
     };
-    let txt_path = json_path.with_file_name("achievements.txt");
+    let txt_path = json_path.with_extension("txt");
     let job = SaveJob {
         json_path,
         json_bytes: store.serialize_json().into_bytes(),

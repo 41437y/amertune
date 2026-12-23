@@ -103,6 +103,13 @@ pub unsafe fn selecting(mode: *mut u32) {
     // SAFETY: the caller's view mode.
     let now = unsafe { mode.read_unaligned() };
     VIEW_MODE.store(if on() { FIRST_PERSON } else { now }, Ordering::Relaxed);
+    // The camera the title shows in its list (1 / 2 / 3 in its camera
+    // menu): the same object's +0xac, the view mode's +0x98 (`crate::fp_view`'s
+    // list fill reads both).
+    // SAFETY: the caller's view mode lies in that object, whose list fill
+    // reads up to +0xf0.
+    let camera = unsafe { mode.cast::<u8>().add(0xac - 0x98).cast::<u32>().read_unaligned() };
+    crate::fg_vehicle_mask::update(if on() { FIRST_PERSON } else { now }, camera);
     if on() {
         if now != FIRST_PERSON {
             if !HELD.swap(true, Ordering::Relaxed) {

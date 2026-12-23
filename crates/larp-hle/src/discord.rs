@@ -152,8 +152,18 @@ fn escape(s: &str) -> String {
     out
 }
 
-/// The newest `saves/USER/CONTAINER/SARC*/v*/0` at least 0x160 bytes long.
+/// The story's completion (percent) in the newest save of a profile's folder; none without one.
+pub(crate) fn completion_in(user: &Path) -> Option<f32> {
+    newest_save_in(user).and_then(|p| read_save(&p)).and_then(|i| i.completion)
+}
+
+/// The newest save of the profile in use.
 fn newest_save(saves: &Path) -> Option<PathBuf> {
+    newest_save_in(&crate::profiles::user_folder(saves))
+}
+
+/// The newest `USER/CONTAINER/SARC*/v*/0` at least 0x160 bytes long.
+fn newest_save_in(user: &Path) -> Option<PathBuf> {
     let dirs = |p: &Path| -> Vec<PathBuf> {
         std::fs::read_dir(p)
             .map(|r| r.filter_map(Result::ok).map(|e| e.path()).filter(|p| p.is_dir()).collect())
@@ -163,19 +173,17 @@ fn newest_save(saves: &Path) -> Option<PathBuf> {
         p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.to_ascii_uppercase().starts_with(prefix))
     };
     let mut best: Option<(SystemTime, PathBuf)> = None;
-    for user in dirs(saves) {
-        for container in dirs(&user) {
-            for sarc in dirs(&container).into_iter().filter(|p| starts(p, "SARC")) {
-                for v in dirs(&sarc).into_iter().filter(|p| starts(p, "V")) {
-                    let f = v.join("0");
-                    let Ok(m) = f.metadata() else { continue };
-                    if m.len() < 0x160 {
-                        continue;
-                    }
-                    let t = m.modified().unwrap_or(UNIX_EPOCH);
-                    if best.as_ref().is_none_or(|(b, _)| t > *b) {
-                        best = Some((t, f));
-                    }
+    for container in dirs(user) {
+        for sarc in dirs(&container).into_iter().filter(|p| starts(p, "SARC")) {
+            for v in dirs(&sarc).into_iter().filter(|p| starts(p, "V")) {
+                let f = v.join("0");
+                let Ok(m) = f.metadata() else { continue };
+                if m.len() < 0x160 {
+                    continue;
+                }
+                let t = m.modified().unwrap_or(UNIX_EPOCH);
+                if best.as_ref().is_none_or(|(b, _)| t > *b) {
+                    best = Some((t, f));
                 }
             }
         }

@@ -2661,6 +2661,49 @@ fn should_hide_pad_cursor(message: u32, lparam: isize, foreground: bool) -> bool
     message == wm::WM_SETCURSOR && foreground && (lparam as u16) == wm::HTCLIENT as u16
 }
 
+/// The save profiles' share of the window's messages, on the title screen only: a pointer once
+/// the mouse is moved, and its buttons, which the title does not get. True: ours alone.
+#[cfg(windows)]
+fn profiles_message(hwnd: windows_sys::Win32::Foundation::HWND, message: u32, lparam: isize) -> bool {
+    use crate::profiles::screen;
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+    if !screen::shown() {
+        return false;
+    }
+    if owns_capture(hwnd as usize) {
+        set_capture(hwnd, false);
+        MENU_CAPTURE.store(MENU_CAP_OPEN, Ordering::Relaxed);
+    }
+    let at = || {
+        let mut rc = RECT::default();
+        // SAFETY: a window of ours and a rectangle to fill.
+        let known = unsafe { wm::GetClientRect(hwnd, &mut rc) } != 0 && rc.right > 0 && rc.bottom > 0;
+        let (x, y) = (f32::from(lparam as i16), f32::from((lparam >> 16) as i16));
+        known.then(|| (x / rc.right as f32, y / rc.bottom as f32))
+    };
+    match message {
+        wm::WM_SETCURSOR if (lparam as u16) == wm::HTCLIENT as u16 && screen::pointer() => {
+            // SAFETY: a cursor of the system's.
+            unsafe { wm::SetCursor(wm::LoadCursorW(std::ptr::null_mut(), wm::IDC_ARROW)) };
+            true
+        }
+        wm::WM_MOUSEMOVE => {
+            if let Some(at) = at() {
+                screen::mouse_moved(hwnd as usize, at);
+            }
+            false
+        }
+        wm::WM_LBUTTONDOWN | wm::WM_RBUTTONDOWN | wm::WM_LBUTTONDBLCLK | wm::WM_RBUTTONDBLCLK => {
+            if let Some(at) = at() {
+                screen::mouse_pressed(at, matches!(message, wm::WM_RBUTTONDOWN | wm::WM_RBUTTONDBLCLK));
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
 #[cfg(windows)]
 pub fn handle_window_message(
     hwnd: windows_sys::Win32::Foundation::HWND,
@@ -2678,6 +2721,9 @@ pub fn handle_window_message(
     } else {
         false
     };
+    if profiles_message(hwnd, message, lparam) {
+        return true;
+    }
     if !mnk_enabled() {
         if owns_capture(target) {
             MAP_RELEASED.store(false, Ordering::Relaxed);
@@ -2714,7 +2760,8 @@ pub fn handle_window_message(
     } else {
         crate::mapmouse::is_map_active()
     };
-    let menu_open = crate::settings::is_open();
+    // The save profiles let the mouse go as the menu does, and it is taken back after them.
+    let menu_open = crate::settings::is_open() || crate::profiles::screen::shown();
     if menu_open {
         if owns_capture(target) {
             set_capture(hwnd, false);

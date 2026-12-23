@@ -58,7 +58,6 @@ Le lanceur se ferme dès que la fenêtre du jeu apparaît. Si le jeu s'arrête a
 - **les applis à fermer pendant la partie**, choisies dans une liste : navigateurs, launchers (Steam, Epic, GOG, EA, Ubisoft…), Xbox Game Bar, application Xbox, OneDrive, Windows Update, et d'autres ;
 - **Discord** : optimisation de son usage RAM ;
 - **le plan d'alimentation « Performances élevées »** ;
-- **Microsoft Defender** : sa protection en temps réel coupée pendant la partie ;
 - **passer l'intro** ;
 - **lancer le jeu directement**, sans ouvrir le lanceur.
 
@@ -73,6 +72,17 @@ Quelques lignes utiles :
 - `LARP_DENSITY=auto` : la foule et la circulation baissent doucement (jusqu'à 75 %, sans toucher aux voitures garées) quand le processeur n'arrive plus à suivre, puis remontent (jusqu'à 100 %). `LARP_DENSITY_TARGET_FPS=30` règle la cible, en vraies images par seconde avant la génération d'images. `LARP_DENSITY=0.8` fixe la densité à 80 %.
 - `LARP_SHADER_REPLACE=0` : sans les shaders de remplacement d'AMER. À essayer sur une carte AMD si le jeu plante au lancement dans `amdxc64.dll`.
 - `LARP_ACHIEVEMENTS=0` : sans les succès hors ligne. `LARP_EXIT_GAME=0` : le « Quitter » du menu pause redevient celui du jeu.
+- `LARP_PROFILES=0` : sans les profils de sauvegarde, toujours la partie du premier.
+
+## Nouveautés de la 1.4.0
+
+- **5 profils de sauvegarde, à choisir dès l'écran d'accueil.** Chaque profil a sa propre partie et ses propres succès, avec son avatar, son nom et sa progression dans l'histoire. La partie existante est dans le premier profil. Y (Triangle), F ou Tab pour choisir, ou un simple clic ; double-clic pour lancer directement. X (Carré), F2 ou clic droit pour renommer. Le jeu s'ouvre ensuite sur le dernier profil utilisé.
+- **Frame generation FSR : plus de traînée derrière le véhicule.** En voiture et en bateau, l'image reste nette autour du véhicule, dans les trois caméras.
+- **Jumelles et lunettes de visée fluides.** La fréquence d'images reste stable pendant un zoom. Les objets lointains y sont un peu moins détaillés.
+- **Cartes AMD : la compilation des shaders n'est plus redemandée à chaque lancement.**
+- **Launcher : l'option qui coupait Microsoft Defender est retirée.** Si elle était cochée, recréer le raccourci depuis le launcher pour que Defender reste actif.
+
+Mise à jour : décompresser par-dessus l'installation existante, les sauvegardes sont conservées. Dans un nouveau dossier, copier l'ancien dossier `data` pour les retrouver. Pas de recompilation des shaders depuis la 1.3.0.
 
 ## Nouveautés de la 1.3.0
 
@@ -219,7 +229,6 @@ The launcher closes as soon as the game window shows up. If the game stops befor
 - **apps to close while playing**, picked from a list: web browsers, launchers (Steam, Epic, GOG, EA, Ubisoft…), Xbox Game Bar, the Xbox app, OneDrive, Windows Update, and more;
 - **Discord**: RAM usage optimisation;
 - **the "High performance" power plan**;
-- **Microsoft Defender**: real-time protection off while playing;
 - **skipping the intro**;
 - **starting the game directly**, without opening the launcher.
 
@@ -234,6 +243,17 @@ A few useful lines:
 - `LARP_DENSITY=auto`: crowds and traffic thin out slowly (down to 75 %, parked cars untouched) when the CPU cannot keep up, then come back (up to 100 %). `LARP_DENSITY_TARGET_FPS=30` sets the target, in real frames per second before frame generation. `LARP_DENSITY=0.8` holds the density at 80 %.
 - `LARP_SHADER_REPLACE=0`: without AMER's replacement shaders. Worth a try on an AMD card if the game crashes at launch in `amdxc64.dll`.
 - `LARP_ACHIEVEMENTS=0`: no offline achievements. `LARP_EXIT_GAME=0`: the pause menu's Exit goes back to the game's own.
+- `LARP_PROFILES=0`: no save profiles, always the first one's game.
+
+## What's new in 1.4.0
+
+- **5 save profiles, picked right on the title screen.** Each profile has its own game and its own achievements, with its picture, its name and its story progress. The existing game is in the first profile. Y (Triangle), F or Tab to choose, or just a click; double click to start right away. X (Square), F2 or right click to rename. The game then opens on the last profile used.
+- **FSR frame generation: no more smear behind the vehicle.** In cars and boats, the picture stays sharp around the vehicle, in all three cameras.
+- **Smooth binoculars and scopes.** The frame rate stays steady while zoomed. Distant objects are slightly less detailed there.
+- **AMD cards: shader compilation is no longer asked for again at every launch.**
+- **Launcher: the option that turned off Microsoft Defender is removed.** If it was ticked, recreate the shortcut from the launcher so Defender stays on.
+
+Updating: extract over the existing install, saves are kept. In a new folder, copy the old `data` folder to get them back. No shader recompile needed from 1.3.0.
 
 ## What's new in 1.3.0
 

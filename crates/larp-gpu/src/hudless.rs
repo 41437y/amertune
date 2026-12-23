@@ -304,6 +304,8 @@ pub(crate) fn before_target_draw(list: &HostList, target: This, pipeline: &HostP
     // ours is a copy's destination; same size, one level, formats of one
     // family.
     unsafe { list.list.CopyResource(&copy.texture, texture) };
+    // amertune: at the wheel, a part of the screen kept out of FSR's frame generation.
+    crate::fgmask::apply(&list.list, &copy.texture, texture);
     crate::barriers::record_textures(&list.list, std::slice::from_ref(&back));
     list.keep(&copy.texture);
     // The host copy outlives the title's release of its resource until the

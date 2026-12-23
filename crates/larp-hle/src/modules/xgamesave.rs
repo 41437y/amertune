@@ -28,7 +28,7 @@ use super::xasync::{self, AsyncBlock, E_INVALIDARG};
 use super::xgameruntime::{
     Guid, HRESULT, Interface, Methods, Object, S_OK, add_ref, missing, put, text,
 };
-use super::{storage, xuser};
+use super::storage;
 use crate::runtime;
 
 mod layout;
@@ -406,8 +406,13 @@ fn used_bytes(root: &Path) -> u64 {
     summaries(root).iter().map(|v| v.bytes).sum()
 }
 
-struct Provider {
-    root: PathBuf,
+/// The saves' folder and the service configuration's in a profile's ([`Provider::root`]).
+struct Provider(Place);
+enum Place {
+    Profile { saves: PathBuf, folder: String },
+    /// Always this folder.
+    #[cfg(test)]
+    Fixed(PathBuf),
 }
 struct Container {
     name: String,
@@ -446,27 +451,48 @@ impl Provider {
     /// folder itself, where the other configurations' folders are.
     fn open(saves: &Path, config: Option<&str>) -> Result<Provider, HRESULT> {
         let config = config.filter(|c| !c.is_empty()).unwrap_or("default");
-        let root = saves
-            .join(format!("{:016X}", xuser::XUID))
-            .join(file_name(config));
+        let folder = file_name(config);
+        let root = crate::profiles::user_folder(saves).join(&folder);
         std::fs::create_dir_all(&root).map_err(|e| {
             save_warning!("create_provider", e.kind(), NO_ACCESS);
             NO_ACCESS
         })?;
         let _saves = saves_lock();
         summaries(&root); // converts old containers now
-        Ok(Provider { root })
+        Ok(Provider(Place::Profile { saves: saves.to_owned(), folder }))
+    }
+
+    /// The folder of the profile in use. The title opens its provider once, before its title
+    /// screen, and lists and reads the saves only when play is asked for: until then another
+    /// profile can be picked (`crate::profiles::switch`) and this is where it takes effect.
+    fn root(&self) -> PathBuf {
+        let (saves, folder) = match &self.0 {
+            Place::Profile { saves, folder } => (saves, folder),
+            #[cfg(test)]
+            Place::Fixed(root) => return root.clone(),
+        };
+        let root = crate::profiles::user_folder(saves).join(folder);
+        if !root.is_dir()
+            && let Err(e) = std::fs::create_dir_all(&root)
+        {
+            save_warning!("profile_folder", e.kind());
+        }
+        root
     }
 
     fn remaining(&self) -> u64 {
         let _saves = saves_lock();
-        remaining(&self.root)
+        remaining(&self.root())
     }
 
     fn container(&self, name: &str) -> Container {
+        // One of the player's saves in hand: the profile stays, listed or not.
+        if name.starts_with("SARC") {
+            crate::profiles::settle();
+        }
         Container {
             name: name.to_owned(),
-            dir: container_dir(&self.root, name),
+            dir: container_dir(&self.root(), name),
         }
     }
 }
@@ -1174,6 +1200,11 @@ fn commit_retries_past_transient_windows_read_lock() {
 
 /// Reads the named blobs (all of them for `None`) of a container.
 fn read(c: &Container, names: Option<Vec<String>>) -> Result<Vec<(String, Vec<u8>)>, HRESULT> {
+    // Its own settings, read at its start: the title screen comes next.
+    #[cfg(not(test))]
+    if c.name == "SettingsProfileSettings" {
+        crate::profiles::screen::start();
+    }
     let _saves = saves_lock();
     let version = current_named(&c.dir, &c.name)
         .map_err(|e| io_error!("load_read_base", e))?
@@ -1331,7 +1362,7 @@ extern "system" fn delete_async(
     block: *mut AsyncBlock,
 ) -> HRESULT {
     let hr = match (get(provider), text(name)) {
-        (Some(p), Some(name)) if valid_container(&name) => delete(&p.root, &name),
+        (Some(p), Some(name)) if valid_container(&name) => delete(&p.root(), &name),
         (Some(_), Some(_)) => INVALID_CONTAINER_NAME,
         _ => E_INVALIDARG,
     };
@@ -1357,7 +1388,7 @@ extern "system" fn container_info(
     if !valid_container(&name) {
         return INVALID_CONTAINER_NAME;
     }
-    report(&p.root, |n| n == name, context, callback);
+    report(&p.root(), |n| n == name, context, callback);
     S_OK
 }
 
@@ -1370,7 +1401,9 @@ extern "system" fn enumerate_containers(
     let (Some(p), Some(callback)) = (get(provider), callback) else {
         return E_INVALIDARG;
     };
-    report(&p.root, |_| true, context, callback);
+    // From here the title keeps what it lists: the profile stays.
+    crate::profiles::settle();
+    report(&p.root(), |_| true, context, callback);
     S_OK
 }
 

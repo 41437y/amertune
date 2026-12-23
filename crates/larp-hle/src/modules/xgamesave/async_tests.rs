@@ -62,9 +62,7 @@ fn pending_snapshots_commit_in_order_before_read_and_manual_completion() {
     }
 
     let fixture = legacy_tests::Fixture::new();
-    let provider = Provider {
-        root: fixture.0.clone(),
-    };
+    let provider = Provider(super::Place::Fixed(fixture.0.clone()));
     let slot = provider.container("slot");
     let mut first = block();
     let mut second = block();
@@ -114,9 +112,7 @@ fn pending_snapshots_commit_in_order_before_read_and_manual_completion() {
 #[test]
 fn cancellation_does_not_undo_accepted_work_or_complete_a_reused_block() {
     let fixture = legacy_tests::Fixture::new();
-    let slot = Provider {
-        root: fixture.0.clone(),
-    }
+    let slot = Provider(super::Place::Fixed(fixture.0.clone()))
     .container("slot");
     let mut block = block();
     let release = block_commits();
@@ -156,9 +152,7 @@ fn cancellation_during_registration_cannot_read_or_delete_ahead_of_the_save() {
     }
 
     let fixture = legacy_tests::Fixture::new();
-    let slot = Provider {
-        root: fixture.0.clone(),
-    }
+    let slot = Provider(super::Place::Fixed(fixture.0.clone()))
     .container("slot");
     let snapshot = Update {
         name: slot.name.clone(),
@@ -213,9 +207,7 @@ fn failed_commit_reports_its_hresult_and_keeps_the_previous_version() {
     use std::os::windows::fs::OpenOptionsExt;
 
     let fixture = legacy_tests::Fixture::new();
-    let slot = Provider {
-        root: fixture.0.clone(),
-    }
+    let slot = Provider(super::Place::Fixed(fixture.0.clone()))
     .container("slot");
     commit(&slot.dir, 1, "slot", "", &[("value", Source::Data(b"old"))]).unwrap();
     let staged = slot.dir.join("v2.new");
@@ -265,9 +257,7 @@ fn immediate_completion_can_wait_for_another_submit_and_delete() {
     }
 
     let fixture = legacy_tests::Fixture::new();
-    let slot = Provider {
-        root: fixture.0.clone(),
-    }
+    let slot = Provider(super::Place::Fixed(fixture.0.clone()))
     .container("slot");
     let a = update(&slot, b"start");
     let (send, received) = mpsc::channel();

@@ -213,6 +213,19 @@ pub fn show_painted(painter: Painter) {
     put_content(Place::Middle, Content::Painted(painter));
 }
 
+pub use painted::profiles::{ProfileHit, ProfileKeyboard, ProfileRow, SIDE as PROFILE_SIDE};
+
+/// What is at `at` (0 to 1 of the output) of a row of `n` profiles shown, with letters in rows
+/// of `keys` places.
+pub fn profile_hit(n: usize, keys: Option<&[usize]>, at: (f32, f32)) -> Option<ProfileHit> {
+    painted::profile_hit(n, keys, at)
+}
+
+/// Shows the save profiles in the middle from the next present on ([`hide`] takes them away).
+pub fn show_profiles(row: ProfileRow) {
+    show_painted(painted::profile_row(row));
+}
+
 /// Shows no panel in the middle from the next present on.
 pub fn hide() {
     take_away(Place::Middle);

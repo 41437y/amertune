@@ -11,7 +11,7 @@
 //  - téléchargement vérifié (SHA-256) des DLL DLSS / Streamline / FSR /
 //    MFG Unlocker, jamais redistribuées (code repris d'AMER, GPL v3) ;
 //  - raccourci de lancement : .cmd sur mesure (applis à fermer, Discord,
-//    Defender, plan d'alimentation, intro, lancement direct) ;
+//    plan d'alimentation, intro, lancement direct) ;
 //  - variables en plus dans amertune-env.ini (NOM=valeur, une par ligne) ;
 //  - compilation des shaders sans afficher le jeu (LARP_PRELOAD, comme AMER) ;
 //  - se ferme dès que la fenêtre du jeu apparaît.
@@ -275,7 +275,7 @@ namespace Amertune
         public bool LauncherOnly = false;    // pas de raccourci : bouton Jouer dans le lanceur
         // Raccourci de lancement
         public string CutApps = "gamebar,xboxapp,widgets,phonelink,onedrive,edge,winupdate,search,telemetry";
-        public bool TrimDiscord = true, Defender = false, PowerPlan = true, Bypass = true;
+        public bool TrimDiscord = true, PowerPlan = true, Bypass = true;
 
         public static Config Load(string path)
         {
@@ -304,7 +304,6 @@ namespace Amertune
                         case "launcher_only": c.LauncherOnly = v == "1"; break;
                         case "cut_apps": c.CutApps = v; break;
                         case "trim_discord": c.TrimDiscord = v == "1"; break;
-                        case "defender_off": c.Defender = v == "1"; break;
                         case "power_plan": c.PowerPlan = v == "1"; break;
                         case "bypass_launcher": c.Bypass = v == "1"; break;
                     }
@@ -333,7 +332,6 @@ namespace Amertune
                 sb.AppendLine("launcher_only = " + (LauncherOnly ? "1" : "0"));
                 sb.AppendLine("cut_apps = " + CutApps);
                 sb.AppendLine("trim_discord = " + (TrimDiscord ? "1" : "0"));
-                sb.AppendLine("defender_off = " + (Defender ? "1" : "0"));
                 sb.AppendLine("power_plan = " + (PowerPlan ? "1" : "0"));
                 sb.AppendLine("bypass_launcher = " + (Bypass ? "1" : "0"));
                 File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
@@ -1478,9 +1476,6 @@ namespace Amertune
         // 96 % des listes, c'est un cache complet. Le pourcentage affiché est rapporté à ça.
         private const int ReachablePercent = 96;
         private const int ReadyPercent = 95;
-        // Après une compilation allée au bout, 85 % suffisent : sur AMD, des pipelines sont
-        // laissés de côté exprès (contournements du compilateur amdxc64).
-        private const int ReadyAfterCompile = 85;
         private string _coverageKey;
         private int _coverage = -1;
 
@@ -1543,7 +1538,11 @@ namespace Amertune
         {
             if (PackChanged()) return false;
             if (cov >= ReadyPercent) return true;
-            try { return cov >= ReadyAfterCompile && File.Exists(CompiledMark); }
+            // Une compilation lancée par le lanceur est allée au bout avec ce pack et
+            // cette génération de shaders : c'est prêt, quel que soit le pourcentage.
+            // Sur certaines cartes (AMD), une partie des pipelines compilés n'entre
+            // jamais dans le manifeste lu ici, et le pourcentage restait bas à tort.
+            try { return File.Exists(CompiledMark); }
             catch { return false; }
         }
 
@@ -2183,7 +2182,7 @@ namespace Amertune
     {
         private readonly Config _cfg;
         private readonly CheckedListBox _list;
-        private readonly CheckBox _discord, _defender, _power, _intro, _bypass;
+        private readonly CheckBox _discord, _power, _intro, _bypass;
 
         public ShortcutDialog(Config cfg)
         {
@@ -2222,13 +2221,6 @@ namespace Amertune
 
             _discord = Check(t, L.T("Discord : optimisation de l'usage RAM", "Discord: RAM usage optimisation"), cfg.TrimDiscord);
             _power = Check(t, L.T("Plan d'alimentation « Performances élevées »", "\"High performance\" power plan"), cfg.PowerPlan);
-            _defender = Check(t, L.T("Microsoft Defender : couper la protection en temps réel pendant la partie", "Microsoft Defender: turn real-time protection off while playing"), cfg.Defender);
-            t.Controls.Add(new Label
-            {
-                Text = L.T("⚠ Ton PC est exposé aux menaces tant que la partie dure. Il faut aussi désactiver « Protection contre les falsifications » dans Sécurité Windows, sinon Windows refuse de couper Defender. Le raccourci sera aussi traité comme un virus par Defender.",
-                           "⚠ Your PC is exposed to threats while you play. \"Tamper Protection\" must also be turned off in Windows Security, otherwise Windows refuses to turn Defender off. Defender will also treat the shortcut as a virus."),
-                AutoSize = true, MaximumSize = new Size(440, 0), ForeColor = Color.Firebrick, Margin = new Padding(20, 0, 3, 6)
-            });
             _intro = Check(t, L.T("Passer l'intro", "Skip the intro"), cfg.SkipIntro);
             _bypass = Check(t, L.T("Lancer le jeu directement, sans ouvrir le lanceur", "Start the game directly, without opening the launcher"), cfg.Bypass);
 
@@ -2262,7 +2254,6 @@ namespace Amertune
             _cfg.CutApps = string.Join(",", _list.CheckedItems.Cast<AppGroup>().Select(g => g.Id).ToArray());
             _cfg.TrimDiscord = _discord.Checked;
             _cfg.PowerPlan = _power.Checked;
-            _cfg.Defender = _defender.Checked;
             _cfg.SkipIntro = _intro.Checked;
             _cfg.Bypass = _bypass.Checked;
         }
@@ -2280,7 +2271,7 @@ namespace Amertune
             List<AppGroup> groups = cfg.CutApps.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
                 .Select(id => AppGroups.Find(id.Trim())).Where(g => g != null).ToList();
             bool cutExplorer = groups.Any(g => g.Id == "explorer");
-            bool needsAdmin = groups.Any(g => g.NeedsAdmin) || cfg.Defender;
+            bool needsAdmin = groups.Any(g => g.NeedsAdmin);
             bool cleanup = groups.Count > 0;
             bool bypass = env != null && args != null;
 
@@ -2315,11 +2306,6 @@ namespace Amertune
                 b.AppendLine("powercfg /setactive SCHEME_MIN >nul 2>&1");
                 b.AppendLine("echo      Plan d'alimentation : performances elevees.");
             }
-            if (cfg.Defender)
-            {
-                b.AppendLine("powershell -NoProfile -Command \"Set-MpPreference -DisableRealtimeMonitoring $true -DisableBehaviorMonitoring $true -DisableIOAVProtection $true -DisableScriptScanning $true\" >nul 2>&1");
-                b.AppendLine("echo      Defender : protection en temps reel coupee ^(si la protection contre les falsifications le permet^).");
-            }
             if (cfg.TrimDiscord)
             {
                 b.AppendLine("start \"\" /b powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"%ROOT%" + PsName + "\" -Mode discord");
@@ -2346,8 +2332,6 @@ namespace Amertune
             b.AppendLine("echo.");
             b.AppendLine("echo   Jeu ferme. Remise en etat...");
             b.AppendLine("type nul > \"%ROOT%cache\\amertune-fin.flag\"");
-            if (cfg.Defender)
-                b.AppendLine("powershell -NoProfile -Command \"Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false -DisableScriptScanning $false\" >nul 2>&1");
             if (cleanup) b.AppendLine("powershell -NoProfile -ExecutionPolicy Bypass -File \"%ROOT%" + PsName + "\" -Mode restore");
             b.AppendLine("exit /b");
 

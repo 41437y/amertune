@@ -913,7 +913,7 @@ pub fn lod_scale_once() {
     if let Some(bits) = dyn_lod::tick(LOD_WANT.load(Ordering::Relaxed)) {
         LOD_WANT.store(bits, Ordering::Relaxed);
     }
-    let want = LOD_WANT.load(Ordering::Relaxed);
+    let want = zoom_lod::hold(LOD_WANT.load(Ordering::Relaxed));
     let Some(was) = lod_hold(want, LOD_SCALE_AT.load(Ordering::Relaxed)) else {
         return;
     };
@@ -923,6 +923,67 @@ pub fn lod_scale_once() {
             f32::from_bits(want),
             f32::from_bits(was)
         );
+    }
+}
+
+/// amertune (2026-12-23): the object detail distance held down while the
+/// camera zooms (binoculars, scopes). The title stretches its detail
+/// distances with a narrow field of view, so a zoom asks at once for the far
+/// world's finest models and textures: the frame rate fell sharply at each
+/// look through the binoculars (6 GB card, 1.3.0). While the field of view
+/// is under `LARP_ZOOM_LOD`'s degrees, the world LOD scale is held at its
+/// scale at most (never under 0.35, a zoom's exception to `dyn_lod`'s 0.5): far things look a
+/// little coarser through the binoculars, without the drop.
+/// `LARP_ZOOM_LOD=degrees,scale` (default `30,0.35`), `0` turns it off.
+mod zoom_lod {
+    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// Lower than dyn_lod's 0.5, during a zoom only (2026-12-23).
+    const FLOOR: f32 = 0.35;
+
+    fn config() -> Option<(f32, f32)> {
+        static C: OnceLock<Option<(f32, f32)>> = OnceLock::new();
+        *C.get_or_init(|| {
+            let text = std::env::var("LARP_ZOOM_LOD").unwrap_or_default();
+            let text = text.trim();
+            if matches!(text, "0" | "off" | "false" | "no") {
+                return None;
+            }
+            let v: Vec<f32> = text.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            let (deg, scale) = match v.as_slice() {
+                [deg, scale] if *deg > 1.0 && *deg < 90.0 && *scale > 0.0 => (*deg, scale.max(FLOOR)),
+                _ => (30.0, 0.35),
+            };
+            tracing::info!(degrees = deg, scale, "object detail distance held down while zoomed (LARP_ZOOM_LOD)");
+            Some((deg, scale))
+        })
+    }
+
+    /// The world LOD scale to hold (f32 bits, `0` = the title's own), from
+    /// the one asked without a zoom.
+    pub(super) fn hold(asked: u32) -> u32 {
+        static ZOOMED: AtomicBool = AtomicBool::new(false);
+        let Some((deg, scale)) = config() else { return asked };
+        let fov = larp_gpu::dlssfg::view_fov_degrees();
+        let zoomed = fov.is_some_and(|f| f < deg) && !super::menu_open();
+        if ZOOMED.swap(zoomed, Ordering::Relaxed) != zoomed {
+            tracing::info!(zoomed, fov = fov.unwrap_or(0.0), "object detail distance: zoom (LARP_ZOOM_LOD)");
+        }
+        // The title's own scale is 1.0 (its LOD start-up stores it).
+        let base = if asked == 0 { 1.0 } else { f32::from_bits(asked) };
+        // A zoom held the title's own scale: 1.0 is put back once after it.
+        static HELD_OWN: AtomicBool = AtomicBool::new(false);
+        if zoomed {
+            if asked == 0 {
+                HELD_OWN.store(true, Ordering::Relaxed);
+            }
+            base.min(scale).to_bits()
+        } else if asked == 0 {
+            if HELD_OWN.swap(false, Ordering::Relaxed) { 1.0f32.to_bits() } else { 0 }
+        } else {
+            asked
+        }
     }
 }
 

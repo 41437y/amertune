@@ -30,6 +30,7 @@ macro_rules! assert_layout {
 
 pub mod achievements;
 pub mod discord;
+pub mod fg_vehicle_mask;
 pub mod firstperson;
 pub mod fp_view;
 pub mod phone_focus;
@@ -37,6 +38,7 @@ pub mod vehicle_exposure;
 pub mod native_pause;
 pub mod native_settings;
 pub mod population;
+pub mod profiles;
 mod host;
 pub mod mousehook;
 pub mod modules;

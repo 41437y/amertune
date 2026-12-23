@@ -427,9 +427,7 @@ mod tests {
     fn shutdown_drains_a_queued_commit_without_waiting_for_its_callback() {
         let order = Arc::new(Order::default());
         let fixture = Fixture::new();
-        let slot = Provider {
-            root: fixture.0.clone(),
-        }
+        let slot = Provider(crate::modules::xgamesave::Place::Fixed(fixture.0.clone()))
         .container("drain");
         let update = Update {
             name: slot.name.clone(),

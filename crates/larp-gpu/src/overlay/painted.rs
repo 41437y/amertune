@@ -5,6 +5,7 @@
 
 mod canvas;
 mod paint;
+pub(super) mod profiles;
 mod screen;
 mod small;
 pub(super) mod toast;
@@ -244,6 +245,20 @@ fn straight(px: &[u8]) -> Vec<[u8; 4]> {
             }
         })
         .collect()
+}
+
+/// What of the save profiles' row is at `at` (0 to 1 of the output).
+pub(super) fn profile_hit(n: usize, keys: Option<&[usize]>, at: (f32, f32)) -> Option<profiles::ProfileHit> {
+    profiles::hit(n, keys, output(), at)
+}
+
+/// A painter for the overlay giving the save profiles' row.
+pub(super) fn profile_row(row: profiles::ProfileRow) -> super::Painter {
+    Arc::new(move |w, h| {
+        OUTPUT.store((u64::from(w) << 32) | u64::from(h), Ordering::Relaxed);
+        let c = profiles::paint(&row, w, h);
+        Some((c.w, c.h, straight(&c.px)))
+    })
 }
 
 /// A painter for the overlay giving `strip`, if it was painted for that output.

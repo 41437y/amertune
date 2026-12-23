@@ -38,6 +38,7 @@ amertune is a fork of AMER by **41437** ([41437y/amertune](https://github.com/41
 - **[fp-drivecam](https://github.com/reqlay/fp-drivecam)** v0.6.1 by reqlay (MIT, `crates/fp-drivecam/LICENSE`) — the vehicle camera option (`vehicle_drivecam`), in `crates/fp-drivecam`; found through Villain-FPS (Villain-GH).
 - **[Villain-FPS](https://github.com/Villain-GH/Villain-FPS)** v1.2.16 by Villain (GNU GPL v3.0 or later) — first person as the 4th step of the title's camera cycle and in the camera menu (`crates/larp-hle/src/fp_view.rs`, after PengVIn), phone calls kept in focus (`crates/larp-hle/src/phone_focus.rs`), and first person in a vehicle darkened with speed (`crates/larp-hle/src/vehicle_exposure.rs`).
 - **Achievement sound** (`assets/sounds/achievement.wav`) — made for amertune with Morphic, GNU GPL v3.0.
+- **Profile pictures** (`assets/profiles/`) — unofficial fan art of the game's characters: descriptions written with ChatGPT (OpenAI), images generated from them with Gemini (Google), put together for amertune by 41437; no game file in them. The characters belong to Rockstar Games, which has no part in this project and does not endorse it.
 
 ## Third-Party Libraries
 

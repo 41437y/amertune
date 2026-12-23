@@ -97,7 +97,7 @@ pub struct Title {
 impl Title {
     /// The offline achievements' record (`crate::achievements`), beside the storage folder.
     pub fn achievements_file(&self) -> PathBuf {
-        self.storage.with_file_name("achievements.json")
+        self.storage.with_file_name(crate::profiles::achievements_name())
     }
 
     /// Id, store id and storage quota from the manifest (zero or empty
@@ -184,6 +184,9 @@ fn elements(text: &str) -> Vec<(String, String)> {
 static TITLE: Mutex<Option<Title>> = Mutex::new(None);
 
 pub fn set_title(title: Title) {
+    if !title.storage.as_os_str().is_empty() {
+        crate::profiles::bind(title.storage.with_file_name("profiles.ini"));
+    }
     crate::achievements::bind_title(&title);
     crate::discord::start(&title);
     *TITLE.lock().unwrap_or_else(|e| e.into_inner()) = Some(title);

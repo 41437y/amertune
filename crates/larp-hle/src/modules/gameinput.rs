@@ -550,7 +550,61 @@ fn menu_input(pads: &[Option<PadState>; PADS], keys: &[KeyState]) -> bool {
     if pad_pressed || !keys.is_empty() {
         menu::from_pad(pad_pressed && keys.is_empty());
     }
-    menu::input_with_state(held, pad_buttons, &raw_vks)
+    let menu = menu::input_with_state(held, pad_buttons, &raw_vks);
+    menu || profile_input(pads, keys, pad_pressed)
+}
+
+/// The save profiles' share of a poll, on the title screen only (`crate::profiles::screen`).
+fn profile_input(pads: &[Option<PadState>; PADS], keys: &[KeyState], pad_pressed: bool) -> bool {
+    use crate::profiles::picker::Key;
+    // The keyboard's own keys on the title screen: F is its profile key (the title's Y) and Space
+    // its play key (A). While a name is written they are characters.
+    const LETTERS: [(u8, Key); 2] = [(0x46, Key::Profile), (0x20, Key::Confirm)];
+    const KEYS: [(u8, Key); 9] = [
+        (0x09, Key::Profile),
+        (0x25, Key::Left),
+        (0x27, Key::Right),
+        (0x26, Key::Up),
+        (0x28, Key::Down),
+        (0x0D, Key::Enter),
+        (0x1B, Key::Cancel),
+        (0x71, Key::Rename),
+        (0x08, Key::Erase),
+    ];
+    const BUTTONS: [(u32, Key); 10] = [
+        (Y, Key::Profile),
+        (LEFT, Key::Left),
+        (RIGHT, Key::Right),
+        (UP, Key::Up),
+        (DOWN, Key::Down),
+        (A, Key::Confirm),
+        (B, Key::Cancel),
+        (X, Key::Rename),
+        (X, Key::Erase),
+        (MENU, Key::Enter),
+    ];
+    let mut down: Vec<Key> = KEYS.iter().filter(|(vk, _)| keys.iter().any(|k| k.virtual_key == *vk)).map(|(_, k)| *k).collect();
+    for pad in pads.iter().flatten() {
+        down.extend(BUTTONS.iter().filter(|(bit, _)| pad.buttons & bit != 0).map(|(_, k)| *k));
+        if pad.left_x < -0.5 {
+            down.push(Key::Left);
+        } else if pad.left_x > 0.5 {
+            down.push(Key::Right);
+        }
+        if pad.left_y > 0.5 {
+            down.push(Key::Up);
+        } else if pad.left_y < -0.5 {
+            down.push(Key::Down);
+        }
+    }
+    let naming = crate::profiles::screen::naming();
+    if !naming {
+        down.extend(LETTERS.iter().filter(|(vk, _)| keys.iter().any(|k| k.virtual_key == *vk)).map(|(_, k)| *k));
+    }
+    let typed = if naming { host::typed(keys) } else { Vec::new() };
+    // A drifting stick alone does not count as something held.
+    let buttons = pads.iter().flatten().any(|p| p.buttons != 0);
+    crate::profiles::screen::input(&down, &typed, (pad_pressed && buttons) || !keys.is_empty() || !down.is_empty())
 }
 
 #[cfg(test)]
@@ -1036,7 +1090,11 @@ impl State {
             // must not all become one turn of the camera on hand-off.
             mouse::discard_motion();
         }
-        let typed = if mapped { fallback(&keys) } else { PadState::default() };
+        let mut typed = if mapped { fallback(&keys) } else { PadState::default() };
+        // A double click on a save profile starts play: the title's own button for it.
+        if !blocked && crate::profiles::screen::starting() {
+            typed.buttons |= A;
+        }
         let capture = mapped && mouse::mouse_captured();
         let fallback = (!any_pad).then(PadState::default);
         for (slot, pad) in pads.into_iter().chain([fallback]).enumerate() {
@@ -1702,7 +1760,7 @@ mod host {
 
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        GetAsyncKeyState, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW,
+        GetAsyncKeyState, GetKeyState, GetKeyboardLayout, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW, ToUnicodeEx,
     };
     use windows_sys::Win32::UI::Input::XboxController::{
         XINPUT_GAMEPAD, XINPUT_GAMEPAD_A, XINPUT_GAMEPAD_B, XINPUT_GAMEPAD_BACK,
@@ -1915,6 +1973,42 @@ mod host {
             );
             assert!(keys.iter().all(|key| key.code_point == 0 && !key.dead_key));
         }
+    }
+
+    /// The characters of the keys down, by the window's keyboard layout, Shift, AltGr and Caps
+    /// Lock; dead keys give none.
+    pub(super) fn typed(keys: &[KeyState]) -> Vec<char> {
+        const SHIFT: usize = 0x10;
+        const CONTROL: usize = 0x11;
+        const ALT: usize = 0x12;
+        const CAPS: usize = 0x14;
+        let mut state = [0u8; 256];
+        for k in keys {
+            state[usize::from(k.virtual_key)] = 0x80;
+        }
+        for (either, left, right) in [(SHIFT, 0xA0, 0xA1), (CONTROL, 0xA2, 0xA3), (ALT, 0xA4, 0xA5)] {
+            state[either] = state[left] | state[right];
+        }
+        // SAFETY: plain queries.
+        let layout = unsafe {
+            state[CAPS] = (GetKeyState(CAPS as i32) & 1) as u8;
+            GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), std::ptr::null_mut()))
+        };
+        // A shortcut (Ctrl or Alt alone) writes nothing.
+        if (state[CONTROL] != 0) != (state[ALT] != 0) {
+            return Vec::new();
+        }
+        keys.iter()
+            .filter_map(|k| {
+                let mut out = [0u16; 8];
+                // SAFETY: the state is 256 bytes and the output's length is given; 4 leaves the
+                // system's own keyboard state alone.
+                let n = unsafe {
+                    ToUnicodeEx(u32::from(k.virtual_key), k.scan_code, state.as_ptr(), out.as_mut_ptr(), out.len() as i32, 4, layout)
+                };
+                (n == 1).then(|| char::from_u32(u32::from(out[0]))).flatten().filter(|c| !c.is_control())
+            })
+            .collect()
     }
 
     fn key_states(held: impl Iterator<Item = u8>) -> Vec<KeyState> {
