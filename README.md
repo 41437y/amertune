@@ -24,6 +24,7 @@ An [AMER](https://github.com/MorizBrasco/amer) fork built for modest PCs: more f
 **Confort**
 - **5 profils de sauvegarde** dès l'écran d'accueil, chacun avec sa partie, ses succès, son avatar et sa progression.
 - **Tous les réglages dans le menu Paramètres du jeu**, à la manette comme à la souris (Native Settings de rdtg). Le menu F10 reste disponible.
+- **Vue à la première personne**, à pied comme au volant, avec la visée précise : elle s'ajoute au cycle des caméras et se règle dans son propre onglet (caméra de conduite de reqlay, Villain-FPS).
 - **Succès hors ligne**, avec leurs notifications et leur son.
 - **Quitter le jeu depuis le menu pause.**
 - **Statut Discord** : la mission en cours, la progression et le temps de jeu.
@@ -136,6 +137,7 @@ GNU GPL v3 ou ultérieure, comme AMER et larp. Le code source est ce dépôt. Le
 **Comfort**
 - **5 save profiles** right on the title screen, each with its own game, achievements, avatar and progress.
 - **Every setting in the game's own Settings menu**, with a controller or a mouse (rdtg's Native Settings). The F10 menu is still there.
+- **First-person view**, on foot and at the wheel, with precise aiming: it joins the camera cycle and has its own settings tab (reqlay's driving camera, Villain-FPS).
 - **Offline achievements**, with their notifications and sound.
 - **Quit the game from the pause menu.**
 - **Discord status**: current mission, progress and play time.
