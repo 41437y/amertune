@@ -1,4 +1,4 @@
-//! The save profiles on the title screen: shown from the moment the title has its settings
+//! The save profiles on the title screen: shown from the moment the title asks for its settings
 //! until it lists its saves ([`super::settle`]), with the keys that change them ([`picker`]).
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -20,6 +20,8 @@ static PORTRAITS: [&[u8]; super::COUNT] = [portrait!("1"), portrait!("2"), portr
 /// Time from the title's own settings being read to the row: its grey screen is well there by
 /// then. Until the row shows, the keys and the mouse are the title's ([`ON`]).
 const AFTER_SETTINGS: Duration = Duration::from_millis(5500);
+/// Time from the title's first frame to [`start_later`]'s start, past the usual query.
+const FIRST_FRAME: Duration = Duration::from_secs(8);
 const TICK: Duration = Duration::from_millis(33);
 /// Two clicks this close are a double one.
 const DOUBLE: Duration = Duration::from_millis(500);
@@ -52,15 +54,38 @@ fn keys() -> std::sync::MutexGuard<'static, Keys> {
     KEYS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The title has read its settings: its title screen comes next. `LARP_PROFILES=0` leaves
-/// the row out.
-pub fn start() {
+fn off() -> bool {
+    std::env::var("LARP_PROFILES").is_ok_and(|v| v.trim() == "0")
+}
+
+/// The title asked for its settings, there or not: its title screen comes next.
+/// `LARP_PROFILES=0` leaves the row out.
+pub fn start(why: &'static str) {
     static STARTED: Once = Once::new();
     STARTED.call_once(|| {
-        if std::env::var("LARP_PROFILES").is_ok_and(|v| v.trim() == "0") {
+        if off() {
             return;
         }
+        tracing::info!(why, "save profiles: the title screen comes next");
         let _ = std::thread::Builder::new().name("larp-profiles".into()).spawn(show);
+    });
+}
+
+/// For a profile without settings, should the title ask for them in no way we see: [`start`]
+/// a while after its first frame.
+pub fn start_later(why: &'static str) {
+    static WAITING: Once = Once::new();
+    WAITING.call_once(|| {
+        if off() {
+            return;
+        }
+        let _ = std::thread::Builder::new().name("larp-profiles-late".into()).spawn(move || {
+            while larp_gpu::queue::presented() == 0 {
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            std::thread::sleep(FIRST_FRAME);
+            start(why);
+        });
     });
 }
 

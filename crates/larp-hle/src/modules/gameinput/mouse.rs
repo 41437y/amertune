@@ -1455,11 +1455,11 @@ pub(crate) fn set_keyboard_driving(on: bool) -> Result<PathBuf, String> {
 
 pub(crate) fn format_binding(control_key: &str) -> String {
     let guard = store().lock().unwrap_or_else(|e| e.into_inner());
-    let Some(meta) = CONTROLS.iter().find(|m| m.key == control_key) else {
+    let Some((aliases, default_text)) = action_names(control_key) else {
         return "(unknown)".to_owned();
     };
-    let lookup = std::iter::once(meta.key)
-        .chain(meta.aliases.iter().copied())
+    let lookup = std::iter::once(control_key)
+        .chain(aliases.iter().copied())
         .find_map(|k| guard.entries.get(k));
     match lookup {
         Some(raw) => {
@@ -1472,19 +1472,76 @@ pub(crate) fn format_binding(control_key: &str) -> String {
                     .filter_map(|p| parse_vk(p.trim()).map(vk_name))
                     .collect();
                 if names.is_empty() {
-                    meta.default_text.to_owned()
+                    default_text.to_owned()
                 } else {
                     names.join(", ")
                 }
             }
         }
-        None if meta.key == "walk" => {
+        None if control_key == "walk" => {
             let names: Vec<String> = guard.bindings.walk_vks.iter().map(|&vk| vk_name(vk)).collect();
             if names.is_empty() { "(unbound)".to_owned() } else { names.join(", ") }
         }
-        None if meta.default_text == "none" => "(unbound)".to_owned(),
-        None => meta.default_text.to_owned(),
+        None if default_text == "none" => "(unbound)".to_owned(),
+        None => default_text.to_owned(),
     }
+}
+
+/// The keys of `controls.ini` the F10 menu does not list, with their default.
+const FILE_ONLY: [(&str, &str); 5] =
+    [("confirm", "Enter"), ("cancel", "Backspace"), ("pause", "P"), ("map", "M"), ("melee", "none")];
+
+/// An action's other names and its default keys.
+fn action_names(control_key: &str) -> Option<(&'static [&'static str], &'static str)> {
+    CONTROLS
+        .iter()
+        .find(|m| m.key == control_key)
+        .map(|m| (m.aliases, m.default_text))
+        .or_else(|| FILE_ONLY.iter().find(|(key, _)| *key == control_key).map(|&(_, default)| (&[][..], default)))
+}
+
+/// Every action `controls.ini` gives keys to.
+#[cfg(test)]
+pub(crate) fn binding_keys() -> impl Iterator<Item = &'static str> {
+    CONTROLS.iter().map(|m| m.key).chain(FILE_ONLY.iter().map(|(key, _)| *key))
+}
+
+/// The keys an action has with the profile `p` alone.
+#[cfg(test)]
+pub(crate) fn preset_vks(p: Profile) -> impl Fn(&str) -> Vec<u8> {
+    move |key| {
+        let text = p.preset().iter().find(|(k, _)| *k == key).map(|(_, v)| *v);
+        vks_of(text.or(action_names(key).map(|(_, default)| default)).unwrap_or_default())
+    }
+}
+
+fn vks_of(text: &str) -> Vec<u8> {
+    text.split(',').filter_map(|name| parse_vk(name.trim())).collect()
+}
+
+/// An action's keys as they stand.
+pub(crate) fn binding_vks(control_key: &str) -> Vec<u8> {
+    vks_of(&format_binding(control_key))
+}
+
+/// A key's name in the file, a left or right modifier as either.
+pub(crate) fn key_name(vk: u8) -> String {
+    vk_name(normalize_rebind_vk(vk))
+}
+
+/// An action's keys replaced by `text` (names joined by commas, or `none`), at once and in the file.
+pub(crate) fn set_binding(control_key: &str, text: &str) -> Result<PathBuf, String> {
+    let (aliases, _) = action_names(control_key).ok_or_else(|| format!("unknown control: {control_key}"))?;
+    mutate_and_save(|s| set_binding_in(s, control_key, aliases, text))
+}
+
+fn set_binding_in(s: &mut LiveStore, control_key: &str, aliases: &[&str], text: &str) {
+    for &alias in aliases {
+        s.entries.remove(alias);
+    }
+    s.entries.insert(control_key.to_owned(), text.to_owned());
+    s.raw_text = upsert_ini_key(&s.raw_text, control_key, aliases, text);
+    mark_custom(s);
 }
 
 pub(crate) fn rebind_control(control_key: &str, raw_vk: u8) -> Result<(String, PathBuf), String> {
@@ -3743,6 +3800,42 @@ mod tests {
                 Some(expected)
             );
         }
+    }
+
+    #[test]
+    fn a_key_set_from_the_game_menu_comes_back_from_the_file() {
+        let mut raw_text = "; mine\nsensitivity = 1.50\n".to_owned();
+        let mut entries = parse_ini_text(&raw_text);
+        apply_profile_to(&mut raw_text, &mut entries, Profile::Classic);
+        let mut s = LiveStore {
+            path: PathBuf::new(),
+            bindings: Arc::new(build_bindings(&entries)),
+            raw_text,
+            entries,
+            sens: 1.5,
+            invert_y: false,
+            wheel_invert: false,
+            vehicle_auto_center: AutoCenterMode::On,
+            keyboard_driving: true,
+            enabled: true,
+            profile: Profile::Classic,
+        };
+        // Two keys become one; the file's own names, `confirm` included; none; a key with no name.
+        for (key, text) in [("enter_vehicle", "K"), ("confirm", "NumAdd"), ("walk", "none"), ("menu", "Esc, O"), ("jump", "0xE2")] {
+            set_binding_in(&mut s, key, action_names(key).unwrap().0, text);
+        }
+        let back = parse_ini_text(&s.raw_text);
+        assert_eq!(back, s.entries);
+        assert!(s.raw_text.starts_with("; mine\nsensitivity = 1.50\n"));
+        assert_eq!(back["profile"], "custom");
+        let b = build_bindings(&back);
+        let keys = |bit: u32| b.buttons.iter().filter(|(_, x)| *x == bit).map(|(vk, _)| *vk).collect::<Vec<_>>();
+        assert_eq!(keys(Y), [b'K']);
+        assert_eq!(keys(X), [0xE2]);
+        assert!(keys(A).contains(&0x6B) && !keys(A).contains(&0x0D));
+        assert!(keys(MENU).contains(&0x1B) && keys(MENU).contains(&b'O'));
+        // The other keys of the layout stay.
+        assert_eq!(keys(LEFT_SHOULDER), [0x09]);
     }
 
     #[test]

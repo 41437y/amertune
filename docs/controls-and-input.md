@@ -72,6 +72,8 @@ A key presses a trigger all the way, but some minigames want a trigger held part
 A held key moves a trigger all the way in 0.8 s. **`F11`** again turns them off and lets both triggers go. They are off at every start.
 
 ### Customizing Keybinds & Sensitivity (`controls.ini`)
+Every key below can be changed in the game's own Settings screen, on its **Keyboard and mouse** page: press right on an action, then the new key or a mouse button (wheel, 4 or 5). Esc cancels and Delete removes the key. The page writes `controls.ini`; it is locked with `LARP_CONTROLS=pad`.
+
 `controls.ini` is **optional** (defaults work automatically without creating it). To customize bindings or sensitivity:
 1. Copy [`docs/controls.example.ini`](controls.example.ini) into your main **`Larp\`** folder and rename it to **`controls.ini`** (next to `options.ini`).
 2. Edit any key or sensitivity value and restart the game.

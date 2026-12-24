@@ -10,6 +10,8 @@ pub(crate) const CONTROLLER: u32 = 0x8555_6C49;
 pub(crate) const UI: u32 = 0xE1FA_E40B;
 pub(crate) const GRAPHICS: u32 = 0x7A62_CA2D;
 const CUSTOM_FIRST: u32 = 0xBD0E_1480;
+/// The keyboard and mouse tab, not the F10 menu's (`super::keys`).
+const KEYS: u32 = CUSTOM_FIRST + 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -27,7 +29,7 @@ pub(crate) struct Tab {
 }
 
 /// Where each F10 tab goes.
-pub(crate) const TABS: [Tab; 8] = [
+pub(crate) const TABS: [Tab; 9] = [
     Tab { id: DISPLAY, key: "look.tab.display", custom: false },
     Tab { id: CONTROLLER, key: "look.tab.controls", custom: false },
     Tab { id: UI, key: "look.tab.hud", custom: false },
@@ -36,6 +38,7 @@ pub(crate) const TABS: [Tab; 8] = [
     Tab { id: CUSTOM_FIRST + 1, key: "look.tab.memory", custom: true },
     Tab { id: CUSTOM_FIRST + 2, key: "look.tab.frames", custom: true },
     Tab { id: CUSTOM_FIRST + 3, key: "EXPERIMENTAL", custom: true },
+    Tab { id: KEYS, key: "", custom: true },
 ];
 
 pub(crate) fn tab(category: u32) -> Option<&'static Tab> {
@@ -44,6 +47,9 @@ pub(crate) fn tab(category: u32) -> Option<&'static Tab> {
 
 /// A tab's name as the F10 menu shows it.
 pub(crate) fn tab_name(tab: &Tab) -> String {
+    if tab.id == KEYS {
+        return super::keys::name().to_owned();
+    }
     if tab.key.starts_with("look.") { larp_core::i18n::text(tab.key).to_owned() } else { tab.key.to_owned() }
 }
 
@@ -60,6 +66,9 @@ pub(crate) struct View {
 
 /// The sections of the tab `category`, titled, with their rows by slot.
 pub(crate) fn sections(category: u32) -> Vec<(String, Vec<(usize, View)>)> {
+    if category == KEYS {
+        return super::keys::sections();
+    }
     let Some(at) = tab(category) else { return Vec::new() };
     let Some(tabs) = native_tabs() else { return Vec::new() };
     let Some(NativeTab { sections, .. }) = tabs.into_iter().find(|t| t.key == at.key) else { return Vec::new() };

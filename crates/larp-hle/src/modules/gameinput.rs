@@ -551,6 +551,10 @@ fn menu_input(pads: &[Option<PadState>; PADS], keys: &[KeyState]) -> bool {
     if pad_pressed || !keys.is_empty() {
         menu::from_pad(pad_pressed && keys.is_empty());
     }
+    // A key awaited by the Settings screen's keyboard and mouse tab.
+    if crate::native_settings::keys::input(pad_buttons, &raw_vks) {
+        return true;
+    }
     let menu = menu::input_with_state(held, pad_buttons, &raw_vks);
     menu || profile_input(pads, keys, pad_pressed)
 }

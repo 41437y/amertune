@@ -444,6 +444,24 @@ namespace Amertune
             }
         }
 
+        /// Une rangée à choisir : son bouton, puis ses cellules. Un clic n'importe où dessus la choisit.
+        public void Choice(NeonRadio pick, bool on, params string[] cells)
+        {
+            int row = RowCount;
+            RowCount = row + 1;
+            pick.Margin = Theme.Pad(8, 5, 14, 5);
+            pick.CheckedChanged += (s, e) => { if (pick.Checked) { Chosen = row; Invalidate(); } };
+            Controls.Add(pick, 0, row);
+            for (int c = 0; c < cells.Length; c++)
+            {
+                Label l = Theme.Text(cells[c]);
+                l.Margin = Theme.Pad(8, 6, 14, 6);
+                l.Click += (s, e) => { pick.Checked = true; pick.Focus(); };
+                Controls.Add(l, c + 1, row);
+            }
+            if (on) pick.Checked = true;
+        }
+
         protected override void OnPaintBackground(PaintEventArgs e)
         {
             base.OnPaintBackground(e);

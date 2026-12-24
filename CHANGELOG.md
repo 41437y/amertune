@@ -6,8 +6,14 @@
 
 ## 1.4.3
 
-- **Moins de plantages sur les cartes Radeon récentes.** Certains effets de ray tracing pouvaient bloquer la carte et fermer le jeu en pleine partie (erreur `0x887A0006`). Le launcher reconnaît une carte AMD et met en place des shaders corrigés (d'après VODKA 0.8.0). Correction confirmée pour l'instant par un seul joueur, sur une RX 9060 XT : d'autres plantages restent possibles.
-- **Rien ne change sur NVIDIA et Intel** : le jeu et ses shaders sont ceux de la 1.4.2.
+- **Moins de plantages sur les cartes Radeon récentes.** Certains effets de ray tracing pouvaient bloquer la carte et fermer le jeu en pleine partie (erreur `0x887A0006`). Le launcher reconnaît une carte AMD et met en place des shaders corrigés (d'après VODKA 0.8.0). Un joueur sur RX 9060 XT est passé d'un plantage après 18 minutes à plusieurs heures de jeu. D'autres plantages restent possibles.
+- **NVIDIA et Intel gardent leurs shaders** : ce sont ceux de la 1.4.2.
+- **Toutes les touches du clavier et de la souris dans les réglages du jeu.** Une nouvelle page « Clavier et souris » permet de changer chaque touche sans ouvrir `controls.ini` : à pied, en véhicule, en avion et en hélicoptère, dans les menus. Le changement est immédiat et enregistré. Une touche remplace un bouton de la manette : les actions que le jeu met sur le même bouton gardent la même touche.
+- **Les 5 profils de sauvegarde s'affichent toujours sur l'écran d'accueil**, même après être passé sur un nouveau profil. Ils pouvaient disparaître au lancement suivant ; les sauvegardes n'étaient pas touchées.
+- **Benchmark : plus de premier passage raté à cause des shaders.** Si les shaders ne sont pas prêts, le launcher propose de les compiler avant. Il charge ensuite la partie une première fois sans mesurer, environ 4 minutes, car le jeu ne demande ses derniers shaders qu'en partie. Cette préparation n'est refaite qu'après une compilation, une mise à jour des shaders ou un changement de pilote.
+- **Conseiller en performances : n'importe quel réglage testé peut être choisi.** Le réglage conseillé est sélectionné au départ. Le réglage choisi s'applique tel quel, ou sert de point de départ avec « Personnaliser ».
+- **Avertissement quand amertune est sur un disque dur**, dans « VÉRIFIER MON PC » et avant de compiler les shaders : la compilation et les chargements y sont bien plus longs. Mieux vaut déplacer le dossier sur un SSD.
+- **La fenêtre s'appelle « Amertune - GTA VI » dès son ouverture.**
 
 Mise à jour : décompresser par-dessus l'installation existante, les sauvegardes sont conservées. Dans un nouveau dossier, copier l'ancien dossier `data` pour les retrouver. **Carte AMD** : ouvrir le launcher une fois après la mise à jour, même pour jouer ensuite par le raccourci du bureau, et accepter de recompiler les shaders. **NVIDIA et Intel** : pas de recompilation des shaders depuis la 1.3.0.
 
@@ -108,8 +114,14 @@ Mise à jour : décompresser par-dessus l'installation existante, les sauvegarde
 
 ## 1.4.3
 
-- **Fewer crashes on recent Radeon cards.** Some ray tracing effects could hang the card and close the game mid-session (error `0x887A0006`). The launcher recognises an AMD card and puts fixed shaders in place (from VODKA 0.8.0). Confirmed so far by a single player, on an RX 9060 XT: other crashes remain possible.
-- **Nothing changes on NVIDIA and Intel**: the game and its shaders are those of 1.4.2.
+- **Fewer crashes on recent Radeon cards.** Some ray tracing effects could hang the card and close the game mid-session (error `0x887A0006`). The launcher recognises an AMD card and puts fixed shaders in place (from VODKA 0.8.0). One player on an RX 9060 XT went from a crash after 18 minutes to several hours of play. Other crashes remain possible.
+- **NVIDIA and Intel keep their shaders**: they are those of 1.4.2.
+- **Every keyboard and mouse key in the game's own settings.** A new "Keyboard and mouse" page changes each key without opening `controls.ini`: on foot, in vehicles, in planes and helicopters, in menus. The change is immediate and saved. A key stands for a pad button: actions the game puts on the same button keep the same key.
+- **The 5 save profiles always show up on the title screen**, even after switching to a new profile. They could be missing at the next start; saves were not affected.
+- **Benchmark: no more failed first run because of shaders.** If the shaders are not ready, the launcher offers to compile them first. It then loads the save once without measuring, about 4 minutes, because the game only asks for its last shaders once in game. This preparation is only done again after a compile, a shader update or a driver change.
+- **Performance advisor: any tested setting can be picked.** The recommended one is selected at first. The picked setting is applied as is, or used as a starting point with "Customize".
+- **A warning when amertune is on a hard disk**, in "CHECK MY PC" and before compiling the shaders: compiling and loading take much longer there. Moving the folder to an SSD is better.
+- **The window is named "Amertune - GTA VI" as soon as it opens.**
 
 Updating: extract over the existing install, saves are kept. In a new folder, copy the old `data` folder to get them back. **AMD card**: open the launcher once after updating, even to play from the desktop shortcut afterwards, and accept the shader recompile. **NVIDIA and Intel**: no shader recompile needed from 1.3.0.
 

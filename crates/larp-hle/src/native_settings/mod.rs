@@ -1,10 +1,11 @@
 //! The F10 menu's settings in the game's own Settings screen (amertune):
-//! every tab and row of the F10 menu, no other, changed as the F10 menu
-//! changes them. On the known build only, after its code is checked; with
+//! every tab and row of the F10 menu, changed as the F10 menu changes them,
+//! and one tab more for the keys ([`keys`]). On the known build only, after its code is checked; with
 //! anything unexpected the screen stays the game's.
 //! `LARP_NATIVE_SETTINGS=0` leaves it out.
 
 mod catalog;
+pub(crate) mod keys;
 mod toggles;
 mod widgets;
 
@@ -64,6 +65,6 @@ mod tests {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), catalog::TABS.len());
-        assert_eq!(catalog::TABS.iter().filter(|t| t.custom).count(), 5);
+        assert_eq!(catalog::TABS.iter().filter(|t| t.custom).count(), 6);
     }
 }

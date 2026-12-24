@@ -459,6 +459,10 @@ impl Provider {
         })?;
         let _saves = saves_lock();
         summaries(&root); // converts old containers now
+        #[cfg(not(test))]
+        if let Some(why) = settings_missing(&container_dir(&root, SETTINGS), SETTINGS) {
+            crate::profiles::screen::start_later(why);
+        }
         Ok(Provider(Place::Profile { saves: saves.to_owned(), folder }))
     }
 
@@ -1198,12 +1202,59 @@ fn commit_retries_past_transient_windows_read_lock() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The title's own settings, asked for at its start: its title screen comes next.
+const SETTINGS: &str = "SettingsProfileSettings";
+
+/// Why the profiles' row starts at a query of `name`, kept in `dir`: the title's settings,
+/// which this profile does not have. The title then never reads them ([`read`]).
+fn settings_missing(dir: &Path, name: &str) -> Option<&'static str> {
+    (name == SETTINGS && !matches!(current_named(dir, name), Ok(Some(_)))).then_some("this profile has no settings yet")
+}
+
+/// The title asks what `name`, kept in `dir`, holds, without reading it.
+fn queried(dir: &Path, name: &str) {
+    let missing = {
+        let _saves = saves_lock();
+        settings_missing(dir, name)
+    };
+    #[cfg(not(test))]
+    if let Some(why) = missing {
+        crate::profiles::screen::start(why);
+    }
+    #[cfg(test)]
+    let _ = missing;
+}
+
+#[cfg(test)]
+mod settings_tests {
+    use super::*;
+
+    #[test]
+    fn a_profile_without_settings_is_seen_at_the_query() {
+        let fixture = legacy_tests::Fixture::new();
+        let root = &fixture.0;
+        let settings = container_dir(root, SETTINGS);
+        // A new profile, then one with a save and no settings.
+        assert!(settings_missing(&settings, SETTINGS).is_some());
+        let save = container_dir(root, "SARC0015");
+        commit(&save, 1, "SARC0015", "", &[("a", Source::Data(b"1"))]).unwrap();
+        assert!(settings_missing(&settings, SETTINGS).is_some());
+        // Another container's absence says nothing.
+        assert!(settings_missing(&container_dir(root, "Player"), "Player").is_none());
+        // Once it has them, their reading is what starts the row.
+        commit(&settings, 1, SETTINGS, "", &[("a", Source::Data(b"1"))]).unwrap();
+        assert!(settings_missing(&settings, SETTINGS).is_none());
+        // The query itself writes nothing.
+        queried(&container_dir(root, "Player"), SETTINGS);
+        assert!(!container_dir(root, "Player").exists());
+    }
+}
+
 /// Reads the named blobs (all of them for `None`) of a container.
 fn read(c: &Container, names: Option<Vec<String>>) -> Result<Vec<(String, Vec<u8>)>, HRESULT> {
-    // Its own settings, read at its start: the title screen comes next.
     #[cfg(not(test))]
-    if c.name == "SettingsProfileSettings" {
-        crate::profiles::screen::start();
+    if c.name == SETTINGS {
+        crate::profiles::screen::start("the title reads its settings");
     }
     let _saves = saves_lock();
     let version = current_named(&c.dir, &c.name)
@@ -1388,7 +1439,9 @@ extern "system" fn container_info(
     if !valid_container(&name) {
         return INVALID_CONTAINER_NAME;
     }
-    report(&p.root(), |n| n == name, context, callback);
+    let root = p.root();
+    queried(&container_dir(&root, &name), &name);
+    report(&root, |n| n == name, context, callback);
     S_OK
 }
 
@@ -1436,6 +1489,7 @@ extern "system" fn enumerate_blobs(
     let (Some(c), Some(callback)) = (get(container), callback) else {
         return E_INVALIDARG;
     };
+    queried(&c.dir, &c.name);
     let prefix = text(prefix).unwrap_or_default();
     let blobs = {
         let _saves = saves_lock();

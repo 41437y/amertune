@@ -25,6 +25,7 @@ amertune is built for modest PCs: more frames per second, fewer stutters and the
 - **5 profils de sauvegarde** dès l'écran d'accueil, chacun avec sa partie, ses succès, son avatar et sa progression.
 - **Sa propre musique à la radio du jeu** : une station « Ma musique » s'ajoute à la roue des radios, sans en remplacer aucune, avec le titre et l'artiste affichés. Il suffit de déposer des morceaux (mp3, m4a, flac, wav, aac) dans le dossier `Ma musique`, à côté du launcher (idée : Spotify Radio Bridge).
 - **Tous les réglages dans le menu Paramètres du jeu**, à la manette comme à la souris (Native Settings de rdtg). Le menu F10 reste disponible.
+- **Toutes les touches du clavier et de la souris au choix**, dans une page du même menu : à pied, en véhicule, en avion, en hélicoptère et dans les menus.
 - **Vue à la première personne**, à pied comme au volant, avec la visée précise : elle s'ajoute au cycle des caméras et se règle dans son propre onglet (caméra de conduite de reqlay, Villain-FPS).
 - **Succès hors ligne**, avec leurs notifications et leur son.
 - **Quitter le jeu depuis le menu pause.**
@@ -36,7 +37,7 @@ amertune is built for modest PCs: more frames per second, fewer stutters and the
 - **Vignettage et flou de profondeur retirés** (PengVIn).
 
 **Amertune Launcher**
-- **Un conseiller en performances** : il essaie jusqu'à 5 réglages et trouve la plus belle image possible à 60 images par seconde fluides. Un clic applique le réglage conseillé.
+- **Un conseiller en performances** : il essaie jusqu'à 5 réglages et trouve la plus belle image possible à 60 images par seconde fluides. Un clic applique le réglage conseillé, ou un autre des réglages testés.
 - **Un test de performance** : la même minute de jeu, rejouée à l'identique, pour comparer Series S et Series X sur son PC.
 - **Un raccourci de jeu sur mesure** : chaque élément de Windows qui prend des ressources (navigateurs, autres launchers, Xbox Game Bar, OneDrive, Windows Update…) peut être coupé pendant la partie, au choix, puis tout revient à la fermeture du jeu. De quoi libérer de la mémoire et du processeur sur les configurations modestes.
 - Installation et compilation des shaders en quelques clics, mises à jour proposées automatiquement, et bouton **VÉRIFIER MON PC** pour contrôler la configuration.
@@ -79,7 +80,7 @@ Le bouton **BENCHMARK** propose deux tests, à lancer une fois les shaders compi
 | Test de performance | Mesure les versions Series S et Series X avec les réglages du launcher. | Environ 7 minutes |
 | Conseiller en performances | Cherche le meilleur réglage pour 60 images par seconde fluides, frame generation comprise, en Series S, avec DLSS sur NVIDIA et FSR sur les autres cartes. | 20 minutes au plus |
 
-Le jeu se lance, joue une séquence enregistrée et se ferme tout seul : ne toucher ni à la manette ni au clavier. Le benchmark a sa propre partie, les sauvegardes du joueur ne sont pas utilisées. Un passage perturbé (jeu figé, shader en attente, autre fenêtre devant) est refait. Le résultat peut être copié pour être partagé. Moins de 5 % d'écart entre deux mesures ne permet pas de conclure.
+Le jeu se lance, joue une séquence enregistrée et se ferme tout seul : ne toucher ni à la manette ni au clavier. Le benchmark a sa propre partie, les sauvegardes du joueur ne sont pas utilisées. La première fois, puis après chaque compilation des shaders ou changement de pilote, une passe de préparation d'environ 4 minutes s'ajoute avant la mesure. Un passage perturbé (jeu figé, shader en attente, autre fenêtre devant) est refait. Le résultat peut être copié pour être partagé. Moins de 5 % d'écart entre deux mesures ne permet pas de conclure.
 
 ### Raccourci de lancement
 
@@ -151,6 +152,7 @@ GNU GPL v3 ou ultérieure, comme AMER et larp. Le code source est ce dépôt. Le
 - **5 save profiles** right on the title screen, each with its own game, achievements, avatar and progress.
 - **Their own music on the game's radio**: a "My music" station joins the radio wheel and replaces none, with the title and artist shown. Just drop songs (mp3, m4a, flac, wav, aac) in the `My music` folder, next to the launcher (idea: Spotify Radio Bridge).
 - **Every setting in the game's own Settings menu**, with a controller or a mouse (rdtg's Native Settings). The F10 menu is still there.
+- **Every keyboard and mouse key can be changed**, on a page of the same menu: on foot, in vehicles, planes and helicopters, and in menus.
 - **First-person view**, on foot and at the wheel, with precise aiming: it joins the camera cycle and has its own settings tab (reqlay's driving camera, Villain-FPS).
 - **Offline achievements**, with their notifications and sound.
 - **Quit the game from the pause menu.**
@@ -162,7 +164,7 @@ GNU GPL v3 ou ultérieure, comme AMER et larp. Le code source est ce dépôt. Le
 - **Vignette and depth of field removed** (PengVIn).
 
 **Amertune Launcher**
-- **A performance advisor**: it tries up to 5 settings and finds the best picture that still gives a smooth 60 frames per second. One click applies the recommended settings.
+- **A performance advisor**: it tries up to 5 settings and finds the best picture that still gives a smooth 60 frames per second. One click applies the recommended settings, or any other it tested.
 - **A performance test**: the same minute of play, replayed identically, to compare Series S and Series X on one's own PC.
 - **A tailored game shortcut**: every part of Windows that takes resources (browsers, other launchers, Xbox Game Bar, OneDrive, Windows Update…) can be turned off for the session, one by one, and everything comes back when the game closes. It frees memory and CPU on modest PCs.
 - Setup and shader compilation in a few clicks, automatic update prompts, and a **CHECK MY PC** button to check the setup.
@@ -205,7 +207,7 @@ The **BENCHMARK** button offers two tests, to run once the shaders are compiled:
 | Performance test | Measures the Series S and Series X versions with the launcher's settings. | About 7 minutes |
 | Performance advisor | Looks for the best settings for a smooth 60 frames per second, frame generation included, in Series S, with DLSS on NVIDIA and FSR on other cards. | 20 minutes at most |
 
-The game starts, plays a recorded sequence and closes by itself: leave the controller and the keyboard alone. The benchmark has its own save, the player's saves are not used. A disturbed run (game frozen, shader not ready, another window in front) is done again. The result can be copied to share it. A gap under 5% between two measurements allows no conclusion.
+The game starts, plays a recorded sequence and closes by itself: leave the controller and the keyboard alone. The benchmark has its own save, the player's saves are not used. The first time, and after each shader compile or driver change, a preparation run of about 4 minutes comes before measuring. A disturbed run (game frozen, shader not ready, another window in front) is done again. The result can be copied to share it. A gap under 5% between two measurements allows no conclusion.
 
 ### Launch shortcut
 

@@ -155,6 +155,7 @@ pub mod wcdemand;
 #[cfg(feature = "diagnostics")]
 mod writers;
 
+pub use host::WINDOW_NAME;
 pub use host::{
     WindowMessageHandler, alt_enter, dispatch_presenter_message, on_alt_enter, on_background_thread,
     on_every_report, on_failure, on_frame_thread, on_presenter_message, on_report, set_borderless,

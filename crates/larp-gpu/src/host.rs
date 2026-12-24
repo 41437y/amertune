@@ -17390,8 +17390,11 @@ impl Meter {
 /// title's own window is named "Americas".
 fn title_text(shown: Option<(f64, bool)>) -> String {
     let rate = shown.map(|(fps, smooth)| format!(" - {}{fps:.0} fps", if smooth { "Smooth " } else { "" }));
-    format!("Amertune - GTA VI{}", rate.unwrap_or_default())
+    format!("{WINDOW_NAME}{}", rate.unwrap_or_default())
 }
+
+/// The window's name from its creation, before any frame counts.
+pub const WINDOW_NAME: &str = "Amertune - GTA VI";
 
 /// The release this executable was built as, for the log: what
 /// `LARP_BUILD` said when it was compiled (a release build sets it, as `v1.2.4-amd`), or

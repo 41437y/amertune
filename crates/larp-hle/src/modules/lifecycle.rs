@@ -151,6 +151,12 @@ pub extern "system" fn UnregisterAppConstrainedChangeNotification(registration: 
 static TITLE_PROCS: LazyLock<Mutex<HashMap<usize, isize>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
+/// Our name for the title's own window, "Americas" (`own`), from its creation: the frame
+/// rate's writer only sets it a second later.
+fn window_name(own: Option<String>) -> Option<String> {
+    own.filter(|n| n == "Americas").map(|_| larp_gpu::WINDOW_NAME.to_owned())
+}
+
 pub extern "system" fn CreateWindowExW(
     ex_style: u32,
     class: PCWSTR,
@@ -166,6 +172,13 @@ pub extern "system" fn CreateWindowExW(
     param: *const c_void,
 ) -> HWND {
     let (x, y, width, height) = fit(parent, x, y, width, height);
+    let mut own = None;
+    if !name.is_null() {
+        // SAFETY: the title's NUL-terminated name.
+        own = unsafe { String::from_utf16((0..).map(|i| *name.add(i)).take_while(|&c| c != 0).collect::<Vec<u16>>().as_slice()) }.ok();
+    }
+    let ours = window_name(own).map(|n| n.encode_utf16().chain([0]).collect::<Vec<u16>>());
+    let name = ours.as_ref().map_or(name, |n| n.as_ptr());
     // SAFETY: the title's own arguments, forwarded (the size fitted).
     let hwnd = unsafe {
         wm::CreateWindowExW(
@@ -192,6 +205,13 @@ pub extern "system" fn CreateWindowExA(
     param: *const c_void,
 ) -> HWND {
     let (x, y, width, height) = fit(parent, x, y, width, height);
+    let mut own = None;
+    if !name.is_null() {
+        // SAFETY: the title's NUL-terminated name.
+        own = unsafe { std::ffi::CStr::from_ptr(name.cast()).to_str().ok().map(str::to_owned) };
+    }
+    let ours = window_name(own).map(|n| [n.as_bytes(), &[0]].concat());
+    let name = ours.as_ref().map_or(name, |n| n.as_ptr());
     // SAFETY: the title's own arguments, forwarded (the size fitted).
     let hwnd = unsafe {
         wm::CreateWindowExA(
@@ -548,6 +568,10 @@ mod wndproc_tests {
         };
         let atom = unsafe { wm::RegisterClassA(&wc) };
         assert_ne!(atom, 0, "RegisterClassA failed: {}", std::io::Error::last_os_error());
+
+        assert_eq!(window_name(Some("Americas".into())).as_deref(), Some("Amertune - GTA VI"));
+        assert_eq!(window_name(Some("larp-test".into())), None);
+        assert_eq!(window_name(None), None);
 
         // CreateWindowExA hooks the window via `hook(hwnd)` and produces a
         // Win32 ANSI->Unicode call-proc handle from `GetWindowLongPtrW`.

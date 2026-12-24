@@ -574,31 +574,40 @@ namespace Amertune
                     Gpu.IsNvidia ? "https://www.nvidia.com/Download/index.aspx" : Gpu.IsAmd ? "https://www.amd.com/support/download/drivers.html" : "https://www.intel.com/content/www/us/en/download-center/home.html"));
         }
 
-        /// La date du pilote de la carte retenue, d'après le registre des cartes d'affichage.
+        /// La date du pilote de la carte retenue.
         private static bool DriverDate(out DateTime date)
         {
-            date = DateTime.MinValue;
-            using (RegistryKey cls = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"))
+            return DateTime.TryParseExact(DriverValue("DriverDate"), new[] { "M-d-yyyy", "MM-dd-yyyy" }, CultureInfo.InvariantCulture, DateTimeStyles.None, out date);
+        }
+
+        /// Ce que le registre des cartes d'affichage dit du pilote de la carte retenue ; vide s'il ne dit rien.
+        public static string DriverValue(string name)
+        {
+            try
             {
-                if (cls == null) return false;
-                foreach (string sub in cls.GetSubKeyNames())
+                using (RegistryKey cls = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"))
                 {
-                    if (sub.Length != 4) continue;
-                    try
+                    if (cls == null) return "";
+                    foreach (string sub in cls.GetSubKeyNames())
                     {
-                        using (RegistryKey k = cls.OpenSubKey(sub))
+                        if (sub.Length != 4) continue;
+                        try
                         {
-                            if (k == null) continue;
-                            string desc = ((k.GetValue("DriverDesc") as string) ?? "").Trim();
-                            if (desc.Length == 0 || !string.Equals(desc, Gpu.Name, StringComparison.OrdinalIgnoreCase)) continue;
-                            string text = (k.GetValue("DriverDate") as string) ?? "";
-                            if (DateTime.TryParseExact(text, new[] { "M-d-yyyy", "MM-dd-yyyy" }, CultureInfo.InvariantCulture, DateTimeStyles.None, out date)) return true;
+                            using (RegistryKey k = cls.OpenSubKey(sub))
+                            {
+                                if (k == null) continue;
+                                string desc = ((k.GetValue("DriverDesc") as string) ?? "").Trim();
+                                if (desc.Length == 0 || !string.Equals(desc, Gpu.Name, StringComparison.OrdinalIgnoreCase)) continue;
+                                string text = (k.GetValue(name) as string) ?? "";
+                                if (text.Length > 0) return text;
+                            }
                         }
+                        catch { }
                     }
-                    catch { }
                 }
             }
-            return false;
+            catch { }
+            return "";
         }
 
         /// Les exe du jeu (bin\larp*.exe) et le tas de shaders que le pilote NVIDIA donne à
@@ -685,6 +694,7 @@ namespace Amertune
 
         private static void CheckDisk(List<Item> items, string root)
         {
+            if (Disk.IsHard(root)) items.Add(new Item(Warn, Disk.Advice(root), null));
             DriveInfo d = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(root)));
             if (!d.IsReady) return;
             ulong free = (ulong)d.AvailableFreeSpace;
@@ -692,6 +702,58 @@ namespace Amertune
                 items.Add(new Item(Warn, string.Format(L.T("Plus que {0} libres sur {1} : le cache des shaders et les sauvegardes ont besoin de place.", "Only {0} free on {1}: the shader cache and saves need room."), Go(free), d.Name), null));
             else
                 items.Add(new Item(Ok, string.Format(L.T("Espace libre sur {0} : {1}", "Free space on {0}: {1}"), d.Name, Go(free)), null));
+        }
+    }
+
+    /// Le disque où amertune est installé : un disque dur ralentit la compilation des
+    /// shaders et les chargements au point de paraître bloqué.
+    static class Disk
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Query { public int Property, Type; public byte More; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SeekPenalty { public uint Version, Size; [MarshalAs(UnmanagedType.U1)] public bool Incurs; }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool DeviceIoControl(Microsoft.Win32.SafeHandles.SafeFileHandle device, uint code, ref Query query, int querySize, out SeekPenalty answer, int answerSize, out int returned, IntPtr overlapped);
+
+        private static bool? _hard;
+
+        /// Vrai seulement si Windows dit que c'est un disque dur ; faux aussi quand il ne sait pas.
+        public static bool IsHard(string path)
+        {
+            if (_hard == null) _hard = Ask(path) == true;
+            return _hard.Value;
+        }
+
+        /// Ce que Windows dit du disque, sans droits d'administrateur ; null s'il ne répond pas
+        /// (certains disques USB, un dossier du réseau).
+        public static bool? Ask(string path)
+        {
+            try
+            {
+                string letter = Path.GetPathRoot(Path.GetFullPath(path)).TrimEnd('\\');
+                if (letter.Length != 2 || letter[1] != ':') return null;
+                using (var volume = CreateFile(@"\\.\" + letter, 0, 3, IntPtr.Zero, 3, 0, IntPtr.Zero))
+                {
+                    if (volume.IsInvalid) return null;
+                    Query q = new Query { Property = 7 };   // StorageDeviceSeekPenaltyProperty
+                    SeekPenalty answer;
+                    int got;
+                    if (!DeviceIoControl(volume, 0x2D1400, ref q, Marshal.SizeOf(typeof(Query)), out answer, Marshal.SizeOf(typeof(SeekPenalty)), out got, IntPtr.Zero) || got < 9) return null;
+                    return answer.Incurs;
+                }
+            }
+            catch { return null; }
+        }
+
+        public static string Advice(string path)
+        {
+            return string.Format(L.T("{0} est un disque dur. Veuillez déplacer le dossier d'amertune sur un disque SSD.", "{0} is a hard disk. Please move the amertune folder to an SSD."), Path.GetPathRoot(Path.GetFullPath(path)));
         }
     }
 
@@ -731,7 +793,7 @@ namespace Amertune
         private StreamWriter _preloadLog;
         private readonly object _preloadLock = new object();
         private long _preloadTotal;
-        private bool _playAfterPreload, _preloadStopped;
+        private bool _playAfterPreload, _benchAfterPreload, _preloadStopped;
         // Le jeu a écrit « preload done » : la compilation est allée au bout, même si sa
         // fermeture renvoie ensuite un autre code (Streamline peut la faire finir en -1).
         private volatile bool _preloadDone;
@@ -761,7 +823,7 @@ namespace Amertune
             Updater.CleanupOld();
             MusicFolder.Ensure(_root);
             Shown += (s, e) => { SayShaderProblem(); ResetAmdCacheOnce(); ShowRequirements(true); CheckForUpdate(); };
-            FormClosing += (s, e) => { _playAfterPreload = false; StopPreload(); if (_bench != null) _bench.Stop(); };
+            FormClosing += (s, e) => { _playAfterPreload = _benchAfterPreload = false; StopPreload(); if (_bench != null) _bench.Stop(); };
         }
 
         // Pourquoi les shaders de la carte n'ont pas pu être mis en place (null : ils le sont).
@@ -1636,11 +1698,15 @@ namespace Amertune
             }
             if (!HasWarmCache())
             {
-                NeonMessage.Show(this, L.T("Compile d'abord les shaders, sinon la mesure serait faussée.", "Compile the shaders first, otherwise the figures would be wrong."), "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
+                DialogResult r = NeonMessage.Show(this,
+                    L.T("Les shaders ne sont pas prêts : la mesure serait faussée.\n\nOui = les compiler, puis ouvrir le benchmark (conseillé)\nNon = continuer : le jeu les termine avant de commencer la mesure, ce qui peut être long\nAnnuler = retour",
+                        "The shaders are not ready: the figures would be wrong.\n\nYes = compile them, then open the benchmark (recommended)\nNo = go on: the game finishes them before measuring starts, which can take long\nCancel = back"),
+                    "Amertune", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+                if (r == DialogResult.Yes) CompileShaders(false, true);
+                if (r != DialogResult.No) return;
             }
             BenchmarkPlan plan;
-            using (BenchmarkSetup d = new BenchmarkSetup(Resolutions, _cfg.Resolution, NativeText()))
+            using (BenchmarkSetup d = new BenchmarkSetup(Resolutions, _cfg.Resolution, NativeText(), !SceneLoaded()))
             {
                 if (d.ShowDialog(this) != DialogResult.OK) return;
                 plan = d.Plan;
@@ -1682,6 +1748,8 @@ namespace Amertune
                     if (skip >= 0) args.RemoveRange(skip, args.Count - skip);
                     return new KeyValuePair<Dictionary<string, string>, List<string>>(env, args);
                 });
+                b.Prepare = !SceneLoaded();
+                b.Prepared += SaveSceneMark;
                 b.Progress += text => { _lblStatus.Text = text; };
                 b.Ended += error => BenchmarkEnded(b, error);
                 _bench = b;
@@ -1718,21 +1786,33 @@ namespace Amertune
             if (error != null)
                 NeonMessage.Show(this, error, "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             if (b.Kept.Count == 0) return;
-            using (BenchmarkDialog d = new BenchmarkDialog(b))
-                if (d.ShowDialog(this) == DialogResult.Yes) Apply(b);
+            ShowResult(b);
         }
 
-        /// Met le réglage conseillé dans le lanceur, avec la résolution où il a été mesuré.
-        private void Apply(Benchmark b)
+        private void ShowResult(Benchmark b)
         {
-            b.Advice.Step.Into(_cfg);
+            using (BenchmarkDialog d = new BenchmarkDialog(b))
+            {
+                DialogResult r = d.ShowDialog(this);
+                if (d.Picked != null && (r == DialogResult.Yes || r == DialogResult.Retry)) Apply(b, d.Picked, r == DialogResult.Retry);
+            }
+        }
+
+        /// Met un réglage testé dans le lanceur, avec la résolution où il a été mesuré.
+        /// `edit` : le joueur veut partir de ce réglage pour le changer.
+        private void Apply(Benchmark b, BenchmarkRun run, bool edit)
+        {
+            run.Step.Into(_cfg);
             _cfg.Resolution = b.Plan.Choice;
             _cfg.Save(_cfgPath);
             _loading = true;
             LoadIntoUi();
             _loading = false;
             RefreshState();
-            _lblStatus.Text = L.T("Réglages appliqués : ", "Settings applied: ") + b.Advice.Step.Name;
+            _lblStatus.Text = edit
+                ? string.Format(L.T("{0} : change ce que tu veux dans les réglages, puis JOUER.", "{0}: change what you like in the settings, then PLAY."), run.Step.Name)
+                : L.T("Réglages appliqués : ", "Settings applied: ") + run.Step.Name;
+            if (edit) { Activate(); _cbScale.Focus(); }
         }
 
         // ---------------- Compilation des shaders ----------------
@@ -1889,6 +1969,35 @@ namespace Amertune
             catch { }
         }
 
+        // Le jeu ne demande une partie de ses shaders (environ un quart) qu'au premier
+        // chargement en partie : la compilation du lanceur ne peut pas les connaître. Le
+        // benchmark charge donc sa partie une fois sans mesurer, à refaire après une
+        // compilation, un autre pack ou un autre pilote.
+        private string SceneMarkPath { get { return Path.Combine(PipelineDir, "amertune-benchmark.stamp"); } }
+
+        private string SceneMark()
+        {
+            string compiled = "";
+            try { if (File.Exists(CompiledMark)) compiled = File.ReadAllText(CompiledMark, Encoding.UTF8).Trim(); } catch { }
+            return PackStamp() + "|" + Gpu.Name + "|" + Requirements.DriverValue("DriverVersion") + "|" + compiled;
+        }
+
+        private bool SceneLoaded()
+        {
+            try { return File.Exists(SceneMarkPath) && File.ReadAllText(SceneMarkPath, Encoding.UTF8).Trim() == SceneMark(); }
+            catch { return false; }
+        }
+
+        private void SaveSceneMark()
+        {
+            try
+            {
+                Directory.CreateDirectory(PipelineDir);
+                File.WriteAllText(SceneMarkPath, SceneMark(), new UTF8Encoding(false));
+            }
+            catch { }
+        }
+
         /// Écrit quand une compilation lancée par le lanceur est allée jusqu'au bout.
         private void SaveCompiledMark()
         {
@@ -1989,11 +2098,25 @@ namespace Amertune
             catch { }
         }
 
-        private void CompileShaders(bool playAfter)
+        private void CompileShaders(bool playAfter, bool benchAfter = false)
         {
-            if (_preload != null) return;
+            if (_preload != null || !HardDiskAccepted()) return;
             PlaceShaders();
-            Prepare((exe, game, generator) => StartPreload(exe, game, generator, playAfter));
+            Prepare((exe, game, generator) => { _benchAfterPreload = benchAfter; StartPreload(exe, game, generator, playAfter); });
+        }
+
+        private bool _hardDiskSaid;
+
+        /// Une fois par ouverture du lanceur : sur un disque dur, compiler prend bien plus longtemps.
+        private bool HardDiskAccepted()
+        {
+            if (_hardDiskSaid || !Disk.IsHard(_root)) return true;
+            if (NeonMessage.Show(this, Disk.Advice(_root) + "\n\n" +
+                L.T("Sur un disque dur, la compilation des shaders et les chargements sont bien plus longs, et peuvent sembler bloqués.\n\nCompiler ici quand même ?",
+                    "On a hard disk, compiling the shaders and loading take much longer, and may look stuck.\n\nCompile here anyway?"),
+                "Amertune", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return false;
+            _hardDiskSaid = true;
+            return true;
         }
 
         private static readonly Regex RxQueued = new Regex(@"earlier runs are queued.*?\bqueued=(\d+)", RegexOptions.Compiled);
@@ -2129,7 +2252,10 @@ namespace Amertune
             if (ok)
             {
                 _lblStatus.Text = L.T("Shaders compilés.", "Shaders compiled.");
+                bool bench = _benchAfterPreload;
+                _benchAfterPreload = false;
                 if (_playAfterPreload) { _playAfterPreload = false; Launch(exe, game, generator); }
+                else if (bench) StartBenchmark();
             }
             else if (_preloadStopped)
                 _lblStatus.Text = L.T("Compilation arrêtée.", "Compiling stopped.");
@@ -2137,7 +2263,7 @@ namespace Amertune
                 NeonMessage.Show(this,
                     string.Format(L.T("La compilation s'est arrêtée (code {0}). Fin du journal :\n\n", "Compiling stopped (code {0}). End of the log:\n\n"), code) + LogTail(log),
                     "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            _playAfterPreload = false;
+            _playAfterPreload = _benchAfterPreload = false;
         }
 
         private void StopPreload()
@@ -2414,6 +2540,8 @@ namespace Amertune
         public string Card { get { return Clock > 0 ? string.Format(CultureInfo.CurrentCulture, "{0:0} MHz, {1:0} °C", Clock, Hottest) : "-"; } }
 
         /// Un passage où le jeu s'est figé, a compilé, a attendu ses shaders ou a été interrompu ne dit rien des réglages.
+        /// Le jeu a encore préparé des shaders, sans être interrompu.
+        public bool Shaders { get { return !Interrupted && (Compiled > 0 || Waits > 0); } }
         public bool Disturbed { get { return Interrupted || Compiled > 0 || Waits > 0 || Worst >= Benchmark.FreezeMs; } }
 
         /// La dernière ligne de resultats.csv, d'après les noms de sa première ligne ; null s'il n'y en a pas.
@@ -2449,10 +2577,15 @@ namespace Amertune
         public const double FreezeMs = 500;
         /// Un passage dure 3 à 4 minutes : au-delà de celle-ci, le jeu est bloqué. Large, pour un disque lent.
         public const int MostMinutes = 15;
+        /// La préparation attend tous les shaders, même s'ils n'ont pas été compilés avant.
+        public const int MostPreparing = 60;
 
         /// Ce que le launcher affiche ; la fin, avec un message si tout n'a pas été fait.
         public event Action<string> Progress;
         public event Action<string> Ended;
+        /// Charger d'abord la partie du benchmark une fois, sans rien mesurer ; et c'est fait.
+        public bool Prepare;
+        public event Action Prepared;
         /// Les passages retenus, un par étape du plan et dans l'ordre, et ceux refaits.
         public readonly List<BenchmarkRun> Kept = new List<BenchmarkRun>();
         public int Redone;
@@ -2469,7 +2602,13 @@ namespace Amertune
         private Process _shell;
         private System.Windows.Forms.Timer _timer;
         private int _lines;
-        private bool _stopped, _over, _late;
+        private int _launches;
+        private bool _stopped, _over, _late, _preparing;
+        /// Les versions de la console dont la partie a déjà été chargée ici.
+        private readonly HashSet<string> _loaded = new HashSet<string>();
+        private string _note = "";
+        private int Most { get { return _preparing ? MostPreparing : MostMinutes; } }
+        private string Preparing { get { return Path.Combine(_results, "preparation"); } }
         private readonly Stopwatch _since = new Stopwatch();
 
         /// `build` donne les variables et les arguments de lancement d'une étape.
@@ -2534,6 +2673,7 @@ namespace Amertune
         {
             _timer = new System.Windows.Forms.Timer { Interval = 500 };
             _timer.Tick += (s, e) => Tick();
+            _preparing = Prepare;
             try { Set(Plan.Next(Kept)); Launch(); }
             catch (Exception ex) { End(L.T("Benchmark impossible :\n", "The benchmark could not run:\n") + ex.Message); }
         }
@@ -2560,11 +2700,11 @@ namespace Amertune
 
         private void Launch()
         {
-            Directory.CreateDirectory(_results);
+            Directory.CreateDirectory(_preparing ? Preparing : _results);
             Directory.CreateDirectory(Path.Combine(_root, "logs"));
             Fresh();
             int n = Kept.Count + 1, redo = Redone;
-            string log = Path.Combine(_root, @"logs\benchmark-" + (Kept.Count + Redone + 1).ToString(CultureInfo.InvariantCulture) + ".log");
+            string log = Path.Combine(_root, @"logs\benchmark-" + (_preparing ? "preparation" : (++_launches).ToString(CultureInfo.InvariantCulture)) + ".log");
             ProcessStartInfo psi = new ProcessStartInfo
             {
                 FileName = "cmd.exe",
@@ -2574,13 +2714,16 @@ namespace Amertune
             foreach (string k in psi.EnvironmentVariables.Keys.Cast<string>().ToArray())
                 if (k.StartsWith("LARP_", StringComparison.OrdinalIgnoreCase) || k.Equals("MIMALLOC_PURGE_DELAY", StringComparison.OrdinalIgnoreCase)) psi.EnvironmentVariables.Remove(k);
             foreach (var kv in _env) psi.EnvironmentVariables[kv.Key] = kv.Value;
+            if (_preparing) { psi.EnvironmentVariables["LARP_BENCH_RESULTS"] = Preparing; psi.EnvironmentVariables["LARP_BENCH_LABEL"] = "preparation"; }
             // Le jeu se met devant lui-même : Windows ne le permet que si le lanceur l'autorise.
             try { AllowSetForegroundWindow(-1); } catch { }
             _shell = Process.Start(psi);
             _late = false;
             _since.Restart();
-            if (Progress != null)
-                Progress(string.Format((Plan.Advice != null ? L.T("Passage {0} ({1} au plus) : {3}{2}. Ne touche à rien, le jeu se ferme tout seul.", "Run {0} ({1} at most): {3}{2}. Leave everything alone, the game closes by itself.") : L.T("Passage {0} sur {1} : {3}{2}. Ne touche à rien, le jeu se ferme tout seul.", "Run {0} of {1}: {3}{2}. Leave everything alone, the game closes by itself.")), n, Plan.Most,
+            if (Progress != null && _preparing)
+                Progress(L.T("Préparation des derniers shaders, la mesure commence ensuite. Ne touche à rien, le jeu se ferme tout seul.", "Preparing the last shaders, measuring starts right after. Leave everything alone, the game closes by itself."));
+            else if (Progress != null)
+                Progress(_note + string.Format((Plan.Advice != null ? L.T("Passage {0} ({1} au plus) : {3}{2}. Ne touche à rien, le jeu se ferme tout seul.", "Run {0} ({1} at most): {3}{2}. Leave everything alone, the game closes by itself.") : L.T("Passage {0} sur {1} : {3}{2}. Ne touche à rien, le jeu se ferme tout seul.", "Run {0} of {1}: {3}{2}. Leave everything alone, the game closes by itself.")), n, Plan.Most,
                     redo > 0 ? string.Format(redo > 1 ? L.T(" ({0} refaits)", " ({0} done again)") : L.T(" ({0} refait)", " ({0} done again)"), redo) : "", _step.Name));
             _timer.Start();
         }
@@ -2592,9 +2735,9 @@ namespace Amertune
             try { running = !_shell.HasExited; } catch { }
             if (running)
             {
-                if (!_late && _since.Elapsed.TotalMinutes >= MostMinutes) { _late = true; Kill(); }
+                if (!_late && _since.Elapsed.TotalMinutes >= Most) { _late = true; Kill(); }
                 // (Si le jeu ne se laisse pas fermer, le lanceur ne reste pas bloqué avec lui.)
-                else if (_late && _since.Elapsed.TotalMinutes >= MostMinutes + 1) End(_stopped ? null : TooLong());
+                else if (_late && _since.Elapsed.TotalMinutes >= Most + 1) End(_stopped ? null : TooLong());
                 return;
             }
             _timer.Stop();
@@ -2603,13 +2746,23 @@ namespace Amertune
             if (_stopped) { End(null); return; }
             try
             {
-                BenchmarkRun r = BenchmarkRun.Read(Path.Combine(_results, "resultats.csv"), _lines);
+                BenchmarkRun r = BenchmarkRun.Read(Path.Combine(_preparing ? Preparing : _results, "resultats.csv"), _preparing ? 0 : _lines);
                 if (r == null)
                 {
                     End(_late ? TooLong() : L.T("Le jeu s'est fermé avant la fin du passage : benchmark arrêté.", "The game closed before the end of the run: benchmark stopped."));
                     return;
                 }
+                if (_preparing)
+                {
+                    // (Interrompue, elle a tout de même chargé la partie ; la prochaine fois la refera.)
+                    if (!r.Interrupted && Prepared != null) Prepared();
+                    _preparing = false;
+                    _loaded.Add(_step.Console);
+                    Launch();
+                    return;
+                }
                 _lines++;
+                _note = "";
                 r.Step = _step;
                 if (!r.Disturbed)
                 {
@@ -2618,6 +2771,10 @@ namespace Amertune
                     if (next == null) { End(null); return; }
                     Set(next);
                 }
+                // Le premier chargement de cette version de la console : ses derniers shaders sont
+                // prêts maintenant. Ce n'est pas un passage raté.
+                else if (r.Shaders && _loaded.Add(_step.Console))
+                    _note = L.T("Derniers shaders prêts, la mesure recommence. ", "Last shaders ready, measuring again. ");
                 else
                 {
                     if (Redone >= Retries)
@@ -2634,10 +2791,10 @@ namespace Amertune
             catch (Exception ex) { End(L.T("Benchmark arrêté :\n", "Benchmark stopped:\n") + ex.Message); }
         }
 
-        private static string TooLong()
+        private string TooLong()
         {
             return string.Format(L.T("Le passage n'était pas terminé après {0} minutes : benchmark arrêté.\nLance le jeu une fois normalement pour vérifier qu'il arrive en partie, puis recommence sans toucher aux autres fenêtres.",
-                "The run was not over after {0} minutes: benchmark stopped.\nStart the game normally once to check that it gets in game, then try again and leave the other windows alone."), MostMinutes);
+                "The run was not over after {0} minutes: benchmark stopped.\nStart the game normally once to check that it gets in game, then try again and leave the other windows alone."), Most);
         }
 
         private void End(string error)
@@ -2746,7 +2903,7 @@ namespace Amertune
         public BenchmarkPlan Plan;
         private const int Wide = 480;
 
-        public BenchmarkSetup(string[] resolutions, string current, string native)
+        public BenchmarkSetup(string[] resolutions, string current, string native, bool prepare)
         {
             AsDialog("Benchmark");
             Grid t = new Grid(1) { Padding = Theme.Pad(20, 18, 20, 16) };
@@ -2768,6 +2925,8 @@ namespace Amertune
             Label rest = Note(t, L.T("Les autres réglages sont ceux du lanceur. Le jeu se lance et se ferme tout seul : ne touche ni à la manette ni au clavier. Tes sauvegardes ne sont pas utilisées.",
                 "The other settings are the launcher's. The game starts and closes by itself: leave the pad and the keyboard alone. Your saves are not used."));
             rest.Margin = Theme.Pad(0, 4, 0, 12);
+            if (prepare)
+                Note(t, L.T("Cette fois, une passe de préparation des shaders s'ajoute avant la mesure : environ 4 minutes.", "This time, one run to prepare the shaders comes before measuring: about 4 minutes.")).ForeColor = Theme.Warn;
 
             Button cancel = new NeonButton(L.T("Annuler", "Cancel"), Look.Outline) { DialogResult = DialogResult.Cancel, Anchor = AnchorStyles.Right, Margin = Padding.Empty };
             t.Controls.Add(cancel);
@@ -2804,6 +2963,9 @@ namespace Amertune
     /// Le résultat du benchmark, et de quoi le copier.
     sealed class BenchmarkDialog : NeonForm
     {
+        /// Le réglage choisi dans la liste, le conseillé au départ.
+        public BenchmarkRun Picked;
+
         public BenchmarkDialog(Benchmark b)
         {
             AsDialog(L.T("Résultat du benchmark", "Benchmark result"));
@@ -2826,14 +2988,19 @@ namespace Amertune
             }
             if (!advisor) card.Controls.Add(big);
 
+            Button apply = new NeonButton(L.T("Appliquer ce réglage", "Apply these settings"), Look.Sun) { DialogResult = DialogResult.Yes, Enabled = false };
+            Button edit = new NeonButton(L.T("Personnaliser", "Customize"), Look.Outline) { DialogResult = DialogResult.Retry, Enabled = false };
+            Button[] use = { apply, edit };
             ResultTable runs = new ResultTable(4);
             if (advisor)
             {
                 runs.Line(true, L.T("Réglage", "Settings"), L.T("Images réelles/s", "Real frames/s"), L.T("Images affichées/s", "Shown frames/s"), L.T("Fluide", "Smooth"));
                 foreach (BenchmarkRun r in b.Kept)
                 {
-                    if (r == advice) runs.Chosen = runs.RowCount;
-                    runs.Line(false, (r == advice ? "▸ " : "") + r.Step.Name, r.Fps.ToString("0.0", CultureInfo.CurrentCulture), r.Shown.ToString("0", CultureInfo.CurrentCulture), r.Smooth ? L.T("oui", "yes") : L.T("non", "no"));
+                    BenchmarkRun run = r;
+                    NeonRadio pick = new NeonRadio(r.Step.Name + (r == advice ? L.T(" (conseillé)", " (recommended)") : ""));
+                    pick.CheckedChanged += (s, e) => { if (pick.Checked) { Picked = run; foreach (Button x in use) x.Enabled = true; } };
+                    runs.Choice(pick, r == advice, r.Fps.ToString("0.0", CultureInfo.CurrentCulture), r.Shown.ToString("0", CultureInfo.CurrentCulture), r.Smooth ? L.T("oui", "yes") : L.T("non", "no"));
                 }
             }
             else runs.Line(true, L.T("Version", "Version"), L.T("1 % le plus lent", "1% low"), L.T("Pire image", "Worst frame"), L.T("Carte graphique", "Graphics card"));
@@ -2846,9 +3013,11 @@ namespace Amertune
             string note = b.Gap() ?? "";
             if (advice != null)
                 note = advice.ReachesGoal
-                    ? L.T("Ce réglage arrive à 60 images affichées par seconde, fluides, avec la plus belle image possible.", "These settings reach a smooth 60 shown frames per second, with the best picture possible.")
+                    ? L.T("Le réglage conseillé arrive à 60 images affichées par seconde, fluides, avec la plus belle image possible.", "The recommended settings reach a smooth 60 shown frames per second, with the best picture possible.")
                     : L.T("Aucun réglage testé n'arrive à 60 images affichées par seconde fluides : c'est celui qui s'en approche le plus.", "No tested settings reach a smooth 60 shown frames per second: these come closest.");
-            if (!advisor)
+            if (advisor)
+                note += (note.Length > 0 ? "\n" : "") + L.T("Tu peux aussi choisir un autre réglage testé dans la liste, ou le personnaliser dans le launcher.", "You can also pick another tested setting in the list, or customize it in the launcher.");
+            else
                 note += (note.Length > 0 ? "\n" : "") + L.T("Pour comparer d'autres réglages, mesure-les l'un juste après l'autre. Moins de 5 % d'écart : pas de conclusion.",
                     "To compare other settings, measure one right after the other. A gap under 5%: no conclusion.");
             if (b.Redone > 0) note += (note.Length > 0 ? "\n" : "") + string.Format(L.T("Passages refaits car perturbés : {0}.", "Disturbed runs done again: {0}."), b.Redone);
@@ -2871,7 +3040,7 @@ namespace Amertune
             };
             buttons.Controls.Add(close);
             buttons.Controls.Add(copy);
-            if (advice != null) buttons.Controls.Add(new NeonButton(L.T("Appliquer ces réglages", "Apply these settings"), Look.Sun) { DialogResult = DialogResult.Yes });
+            if (advisor) buttons.Controls.AddRange(new Control[] { edit, apply });
             t.Controls.Add(buttons);
             AcceptButton = copy;
             CancelButton = close;

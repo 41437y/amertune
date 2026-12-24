@@ -166,7 +166,11 @@ pub(super) fn apply(index: usize, choice: usize) {
     if !enabled() {
         return;
     }
-    if !row(index).locked && !crate::settings::native_set(index, choice) {
+    if index >= super::keys::FIRST {
+        if !row(index).locked {
+            super::keys::set(index, choice);
+        }
+    } else if !row(index).locked && !crate::settings::native_set(index, choice) {
         tracing::warn!("game settings menu: a change before the settings were read is left out");
     }
     DIRTY.store(true, Ordering::Release);
