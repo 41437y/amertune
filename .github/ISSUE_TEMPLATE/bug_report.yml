@@ -9,7 +9,7 @@ body:
         **This ticket and its files are public.** Leave out anything personal, and any game file.
 
   - type: dropdown
-    id: type
+    id: problem
     attributes:
       label: Quel est le problème ? / What is the problem?
       options:
