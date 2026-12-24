@@ -213,6 +213,7 @@ pub fn show_painted(painter: Painter) {
     put_content(Place::Middle, Content::Painted(painter));
 }
 
+pub(crate) use painted::Pace;
 pub use painted::profiles::{ProfileHit, ProfileKeyboard, ProfileRow, SIDE as PROFILE_SIDE};
 
 /// What is at `at` (0 to 1 of the output) of a row of `n` profiles shown, with letters in rows

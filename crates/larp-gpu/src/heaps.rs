@@ -34,9 +34,10 @@
 //! with every piece free is released, but for one spare of each kind kept
 //! empty for the next buffers: made and let go every frame, they would
 //! otherwise make and release a heap at the boundary, also while the card's
-//! use is past the layer's target, where it stays on a small card. So
-//! memory the reserved buffers give back is the card's again, but for one
-//! heap. A heap's number stays its own while it lives (pieces name it); a released
+//! use is past the layer's target, where it stays on a small card. That spare
+//! goes too once it has stayed empty for [`CARD_SPARE_HOLD`] with the card
+//! nearly full ([`trim_idle`]). So memory the reserved buffers give back is the
+//! card's again, but for one heap. A heap's number stays its own while it lives (pieces name it); a released
 //! one's number is taken by the next heap made. Releasing is safe once every
 //! piece is free: a buffer's piece is given back when the host destroys the
 //! buffer, and a [`Tiles`] only once no tile is mapped to it and no
@@ -66,9 +67,13 @@ const MOST: u64 = 32 << 20;
 /// falling back to committed buffers (which trigger OS page-zeroing stutters).
 const PC_HEAP: u64 = 64 << 20;
 /// Grace period before releasing an extra empty system-memory heap (`Upload`,
-/// `ReadBack`, `Shared`, ported from PR #3571). `on_card()` VRAM heaps keep
-/// immediate release.
+/// `ReadBack`, `Shared`, ported from PR #3571).
 const PC_EMPTY_HOLD: Duration = Duration::from_secs(60);
+/// How long the spare empty heap of a kind on the card (`Card`, `CardTiles`, `CardRtTiles`) stays
+/// once the card's memory in use is past three quarters of its budget. (With [`memory_pressure`]
+/// and [`reap_expired_card_locked`], from AMER 6.0.2, github.com/MorizBrasco/amer,
+/// GPL-3.0-or-later.)
+const CARD_SPARE_HOLD: Duration = Duration::from_secs(15);
 
 /// The piece a buffer of `size` bytes takes for `kind` on a card with
 /// `dedicated` bytes of local VRAM (whole 64 KiB steps); `None` where it is
@@ -223,7 +228,7 @@ struct Heap {
     free: Free,
     /// Its size ([`heap_size`], [`PC_HEAP`], or [`TILE_HEAP`] when it was made).
     size: u64,
-    /// When a system-memory heap last became completely empty, for [`PC_EMPTY_HOLD`].
+    /// When the heap last became completely empty, for [`PC_EMPTY_HOLD`] and [`CARD_SPARE_HOLD`].
     empty_since: Option<Instant>,
 }
 
@@ -462,6 +467,14 @@ fn try_take_locked(pool: &mut Pool, len: u64) -> Option<(ID3D12Heap, usize, u64)
 /// Buffers placed, buffers given back, pieces lost (a buffer that took no
 /// private data), heaps released.
 static COUNT: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+/// The card's heaps since the start: made, the microseconds that took, the longest of them,
+/// released, and of those the spares let go by [`trim_idle`].
+static CARD: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+
+/// [`CARD`], for `crate::cardmem`'s summary.
+pub(crate) fn card_turnover() -> [u64; 5] {
+    std::array::from_fn(|i| CARD[i].load(Ordering::Relaxed))
+}
 
 fn pools() -> std::sync::MutexGuard<'static, [Pool; KINDS]> {
     POOLS.lock().unwrap_or_else(|e| e.into_inner())
@@ -544,8 +557,10 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
             Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS | not_zeroed,
         };
         let mut heap: Option<ID3D12Heap> = None;
+        let began = Instant::now();
         // SAFETY: plain creation.
         let made = unsafe { device.CreateHeap(&desc, &mut heap) };
+        let took = began.elapsed().as_micros() as u64;
         let Some(heap) = made.as_ref().ok().and(heap) else {
             let error = made.err().map(|err| err.code());
             let notice = pools()[kind as usize].creation.failed(attempt, error, Instant::now);
@@ -564,6 +579,11 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
             }
             return None;
         };
+        if kind.on_card() {
+            CARD[0].fetch_add(1, Ordering::Relaxed);
+            CARD[1].fetch_add(took, Ordering::Relaxed);
+            CARD[2].fetch_max(took, Ordering::Relaxed);
+        }
         crate::made::at("heap of placed buffers", size);
         crate::hostmem::heap_of_pieces(kind.place(), size);
         crate::residency::set_heap(
@@ -629,8 +649,7 @@ fn put_back(kind: usize, heap: usize, at: u64, len: u64) {
         h.free.give_back(at, len);
         if h.empty() {
             if on_card {
-                let keep_spare = kind != Kind::CardSlabs as usize
-                    && !(kind == Kind::CardRtTiles as usize && PRESSURE.load(Ordering::Relaxed));
+                let keep_spare = kind != Kind::CardSlabs as usize;
                 let other_empty = pool
                     .heaps
                     .iter()
@@ -640,6 +659,8 @@ fn put_back(kind: usize, heap: usize, at: u64, len: u64) {
                     if let Some(gone) = pool.heaps[heap].take() {
                         released.push(gone);
                     }
+                } else if let Some(Some(h)) = pool.heaps.get_mut(heap) {
+                    h.empty_since = Some(Instant::now());
                 }
             } else {
                 let now = Instant::now();
@@ -655,6 +676,7 @@ fn put_back(kind: usize, heap: usize, at: u64, len: u64) {
     for h in released {
         crate::hostmem::heap_of_pieces_gone(place, h.size);
         COUNT[3].fetch_add(1, Ordering::Relaxed);
+        CARD[3].fetch_add(u64::from(on_card), Ordering::Relaxed);
         drop(h);
     }
 }
@@ -684,28 +706,65 @@ fn reap_expired_pc_locked(pool: &mut Pool, now: Instant, force_immediate: bool, 
     }
 }
 
+/// Collects the card's heaps that have stayed empty for [`CARD_SPARE_HOLD`]. Nothing on the card
+/// can still use one: a piece is free only once the submissions that name it have finished (module
+/// comment), and none is cut from the heap meanwhile, as that takes the same lock.
+fn reap_expired_card_locked(pool: &mut Pool, now: Instant, out: &mut Vec<Heap>) {
+    for slot in &mut pool.heaps {
+        let expired = slot.as_ref().is_some_and(|h| h.empty() && spare_expired(h.empty_since, now));
+        if expired && let Some(gone) = slot.take() {
+            out.push(gone);
+        }
+    }
+}
+
+fn spare_expired(empty_since: Option<Instant>, now: Instant) -> bool {
+    empty_since.is_some_and(|t| now.saturating_duration_since(t) >= CARD_SPARE_HOLD)
+}
+
+/// Whether the card's own memory, then the PC's it shares, is used past three quarters of its
+/// budget, from `Host::video_memory`.
+fn memory_pressure([own_budget, own_used, shared_budget, shared_used]: [u64; 4]) -> (bool, bool) {
+    (
+        own_budget > 0 && own_used > own_budget / 4 * 3,
+        shared_budget > 0 && shared_used > shared_budget / 4 * 3,
+    )
+}
+
 /// Reclaims extra empty PC (`Upload`, `ReadBack`, `Shared`) heaps whose 60 s
 /// [`PC_EMPTY_HOLD`] grace period has expired (or immediately for `Upload` under
-/// >75% VRAM budget pressure). Called once per second from `host::sweep()`.
+/// >75% shared memory pressure), and the card's spare empty heaps idle for
+/// [`CARD_SPARE_HOLD`] while its own memory is used past 75%. Called once per
+/// second from `host::sweep()`.
 pub(crate) fn trim_idle() {
-    let pressure = crate::host::host()
-        .and_then(|h| h.video_memory())
-        .is_some_and(|[_, _, shared_budget, shared_used]| shared_budget > 0 && shared_used > shared_budget / 4 * 3);
+    let (card_pressure, pressure) =
+        crate::host::host().and_then(|h| h.video_memory()).map_or((false, false), memory_pressure);
     PRESSURE.store(pressure, Ordering::Relaxed);
     let retain_upload = crate::perf_flags::upload_heap_retain();
     let now = Instant::now();
     let mut released: Vec<Heap> = Vec::new();
+    let mut released_card: Vec<Heap> = Vec::new();
     {
         let mut pools = pools();
         for kind in [Kind::Upload, Kind::ReadBack, Kind::Shared] {
             let force = kind == Kind::Upload && (!retain_upload || pressure);
             reap_expired_pc_locked(&mut pools[kind as usize], now, force, &mut released);
         }
+        if card_pressure {
+            for kind in [Kind::Card, Kind::CardTiles, Kind::CardRtTiles] {
+                reap_expired_card_locked(&mut pools[kind as usize], now, &mut released_card);
+            }
+        }
     }
-    for h in released {
-        crate::hostmem::heap_of_pieces_gone(crate::hostmem::Place::Pc, h.size);
-        COUNT[3].fetch_add(1, Ordering::Relaxed);
-        drop(h);
+    CARD[3].fetch_add(released_card.len() as u64, Ordering::Relaxed);
+    CARD[4].fetch_add(released_card.len() as u64, Ordering::Relaxed);
+    // Dropped outside the lock, as in [`put_back`].
+    for (place, gone) in [(crate::hostmem::Place::Pc, released), (crate::hostmem::Place::Card, released_card)] {
+        for h in gone {
+            crate::hostmem::heap_of_pieces_gone(place, h.size);
+            COUNT[3].fetch_add(1, Ordering::Relaxed);
+            drop(h);
+        }
     }
 }
 
@@ -1209,5 +1268,23 @@ mod tests {
         assert_eq!(piece_len_for(Kind::ReadBack, 16 << 20), Some(16 << 20));
         assert_eq!(PC_EMPTY_HOLD, Duration::from_secs(60));
         assert_eq!(PC_HEAP % (16 << 20), 0);
+    }
+
+    #[test]
+    fn a_spare_heap_of_the_card_goes_after_15s_empty() {
+        let since = Instant::now();
+        assert!(!spare_expired(None, since + Duration::from_secs(60)), "in use");
+        assert!(!spare_expired(Some(since), since));
+        assert!(!spare_expired(Some(since), since + Duration::from_secs(14)));
+        assert!(spare_expired(Some(since), since + Duration::from_secs(15)));
+    }
+
+    #[test]
+    fn the_cards_pressure_is_apart_from_the_shared_memorys() {
+        assert_eq!(memory_pressure([5000, 4500, 16000, 1600]), (true, false));
+        assert_eq!(memory_pressure([8000, 4000, 16000, 12800]), (false, true));
+        // At three quarters, not yet.
+        assert_eq!(memory_pressure([8000, 6000, 16000, 12000]), (false, false));
+        assert_eq!(memory_pressure([0, 100, 0, 100]), (false, false));
     }
 }

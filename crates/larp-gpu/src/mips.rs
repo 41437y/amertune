@@ -2412,8 +2412,16 @@ const COMPACT_EVERY: u64 = 24;
 const COMPACT_MOST_REFUSED: u32 = 4;
 /// Submissions to cool down a source heap after a `no_room` refusal.
 const COMPACT_HEAP_COOLDOWN: u64 = 120;
+/// Submissions without a look after one that found too little room ([`found_no_room`]): while the
+/// card is over its target the hysteresis would arm again at once, and the same moves be refused.
+/// (From AMER 6.0.2, github.com/MorizBrasco/amer, GPL-3.0-or-later.)
+const COMPACT_REFUSED_BACKOFF: u64 = 120;
 
 static COMPACT_LOOKS: AtomicU64 = AtomicU64::new(0);
+/// The submission the next look waits for.
+static COMPACT_NEXT_ALLOWED: AtomicU64 = AtomicU64::new(0);
+/// Times the looks were put off so, since the start.
+static COMPACT_PAUSES: AtomicU64 = AtomicU64::new(0);
 /// Since the start: textures moved and their bytes, kept ones dropped from
 /// sparse heaps, moves refused.
 static COMPACTED: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
@@ -2459,9 +2467,12 @@ struct Group {
 /// under it again where nothing changed meanwhile ([`movable`]).
 fn compact_look() {
     static COOLDOWN: std::sync::LazyLock<Mutex<HashMap<u64, u64>>> = std::sync::LazyLock::new(Default::default);
+    let now = crate::host::started();
+    if now < COMPACT_NEXT_ALLOWED.load(Relaxed) {
+        return;
+    }
     let Some(host) = crate::host::host() else { return };
     let Some(order) = with_mips(compact) else { return };
-    let now = crate::host::started();
     let mut cooled = COOLDOWN.lock().unwrap_or_else(|e| e.into_inner());
     cooled.retain(|_, &mut until| until > now);
     let (mut moved, mut bytes, mut refused) = (0usize, 0u64, 0u32);
@@ -2490,10 +2501,12 @@ fn compact_look() {
         placed.push((g, new, count, size));
     }
     drop(cooled);
+    if found_no_room(placed.len(), refused) {
+        crate::texheap::compaction_cool_down();
+        COMPACT_NEXT_ALLOWED.store(now.saturating_add(COMPACT_REFUSED_BACKOFF), Relaxed);
+        COMPACT_PAUSES.fetch_add(1, Relaxed);
+    }
     if placed.is_empty() {
-        if refused > 0 {
-            crate::texheap::compaction_cool_down();
-        }
         return;
     }
     let (moved, bytes) = with_mips(|m| {
@@ -2522,6 +2535,21 @@ fn compact_look() {
     });
     COMPACTED[0].fetch_add(moved, Relaxed);
     COMPACTED[1].fetch_add(bytes, Relaxed);
+}
+
+/// Whether a look that placed `placed` textures and was refused `refused` is not worth another
+/// soon: it stopped at the most refusals, or placed nothing.
+fn found_no_room(placed: usize, refused: u32) -> bool {
+    refused >= COMPACT_MOST_REFUSED || (placed == 0 && refused > 0)
+}
+
+#[cfg(test)]
+#[test]
+fn a_look_with_too_little_room_is_not_repeated_soon() {
+    assert!(found_no_room(0, 1));
+    assert!(found_no_room(20, COMPACT_MOST_REFUSED));
+    assert!(!found_no_room(20, COMPACT_MOST_REFUSED - 1));
+    assert!(!found_no_room(0, 0), "nothing to move");
 }
 
 /// Whether `g` may still be moved, under the handles' lock again: each of
@@ -2609,6 +2637,11 @@ fn compact(m: &mut Mips) -> Option<Vec<Group>> {
 /// moves refused for room.
 pub(crate) fn compacted() -> [u64; 4] {
     std::array::from_fn(|i| COMPACTED[i].load(Relaxed))
+}
+
+/// [`COMPACT_PAUSES`].
+pub(crate) fn compact_pauses() -> u64 {
+    COMPACT_PAUSES.load(Relaxed)
 }
 
 /// Diagnostics builds with `LARP_KEPT_CHECK=1` (read once): a change

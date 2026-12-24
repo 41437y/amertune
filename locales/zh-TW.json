@@ -14,6 +14,7 @@
     "controls.about.keyboard_driving": "啟用後，W/S 控制汽車、船隻和機車的油門與煞車。需要重新啟動遊戲。",
     "controls.keyboard_driving.label": "鍵盤駕駛",
     "controls.saved.keyboard_driving": "鍵盤駕駛 -> {0}（已儲存到 {1}；需要重新啟動）。",
+    "discord.playing": "遊戲中",
     "look.color.black": "黑色",
     "look.color.brown": "棕色",
     "look.color.forest": "森林綠",

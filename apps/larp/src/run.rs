@@ -275,6 +275,9 @@ pub fn run(
     if larp_loader::enable_script_guard(&hash, image.base()) {
         tracing::info!("script guard: a script's read through an empty reference gives 0");
     }
+    if larp_loader::enable_search_guard(&hash, image.base()) {
+        tracing::info!("script guard: an entity search without a model finds nothing");
+    }
     larp_loader::log_crashes_to(temp.with_file_name("crashes.log"));
     larp_hle::modules::kernel::report_host_aborts();
     larp_hle::runtime::use_console_timers();

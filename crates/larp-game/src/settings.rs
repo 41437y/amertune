@@ -227,6 +227,25 @@ pub struct Setting {
     pub env: Option<&'static str>,
 }
 
+impl Setting {
+    /// amertune: the value the layer gives a field of the title's left at
+    /// default; `None` leaves the title's own.
+    pub fn layer_choice(&self) -> Option<&'static Choice> {
+        let text = match self.key {
+            // The title's own is 0.8 on Series S and 1 on Series X.
+            "grass_lod" => "0.25",
+            _ => return None,
+        };
+        self.choices.iter().find(|c| c.text == text)
+    }
+
+    /// The text of what the layer does with the option left at default;
+    /// `None` where that is the title's own value.
+    pub fn layer_default(&self) -> Option<&'static str> {
+        self.target.layer_default().or_else(|| self.layer_choice().map(|c| c.text))
+    }
+}
+
 const fn c(text: &'static str, value: f64) -> Choice {
     Choice { text, value }
 }
@@ -727,7 +746,7 @@ pub const SETTINGS: &[Setting] = &[
     untested("deepsurface_quality", "Deep surface quality", "Quality of deep surfaces (snow, mud, sand that deforms).", 0x508, Kind::I32, QUALITY, When::Reset),
     untested("directional_screen_space_shadow_quality", "Sun screen-space shadows", "Quality of the sun's screen-space shadows.", 0x50c, Kind::F32, &[c("0", 0.0), c("1", 1.0), c("2", 2.0), c("3", 3.0)], When::Now),
     untested("fur_display_quality", "Fur display quality", "Quality of fur.", 0x514, Kind::I32, QUALITY, When::Now),
-    untested("grass_lod", "Grass detail distance", "Distance scale of grass detail.", 0x518, Kind::F32, &[c("0.25", 0.25), c("0.5", 0.5), c("0.75", 0.75), c("1", 1.0), c("1.5", 1.5), c("2", 2.0), c("4", 4.0)], When::Now),
+    untested("grass_lod", "Grass detail distance", "Distance scale of grass detail.", 0x518, Kind::F32, &[c("0.25", 0.25), c("0.5", 0.5), c("0.75", 0.75), c("0.8", 0.8), c("1", 1.0), c("1.5", 1.5), c("2", 2.0), c("4", 4.0)], When::Now),
     untested("hair_gpu_memory_budget", "Hair memory budget", "Memory budget of hair on the card.", 0x51c, Kind::I32, QUALITY, When::Now),
     untested("hair_simulation_quality", "Hair simulation quality", "Quality of the hair simulation.", 0x520, Kind::I32, QUALITY, When::Now),
     untested("object_detail_distance", "Object detail distance", "Distance scale of object detail.", 0x524, Kind::F32, &[c("0.25", 0.25), c("0.5", 0.5), c("0.75", 0.75), c("1", 1.0), c("1.5", 1.5), c("2", 2.0), c("4", 4.0)], When::Now),

@@ -8,7 +8,9 @@
       - racine : AmertuneLauncher.exe, version.txt, controls.example.ini, et README.md /
                  CREDITS.md / LICENSE du depot ;
       - bin    : les 5 larp-<famille>.exe, larp.exe (copie de la version x86-64-v3),
-                 SDL3.dll, les DLL Visual C++, D3D12\, shader-replace\.
+                 SDL3.dll, les DLL Visual C++, D3D12\, shader-replace\ ;
+      - benchmark : partie\ (la sauvegarde du benchmark) et sequence.txt, rien d'autre.
+    S'arrete si un exe contient un chemin de ce PC, ou si un fichier interdit s'est glisse.
     Jamais : DLSS, Streamline, FSR, MFG Unlocker (telecharges par le lanceur),
     cache, data (sauvegardes, settings.ini), logs, game-dir.txt, amertune-env.ini,
     fichiers .cmd, .bak, .pdb, journaux.
@@ -38,7 +40,7 @@ $bin = Join-Path $AmerDir "bin"
 $families = @("x86-64-v2", "x86-64-v3", "x86-64-v4", "znver4", "alderlake")
 $missing = @()
 foreach ($f in $families) { if (-not (Test-Path -LiteralPath (Join-Path $bin "larp-$f.exe"))) { $missing += "bin\larp-$f.exe" } }
-foreach ($f in @("AmertuneLauncher.exe")) { if (-not (Test-Path -LiteralPath (Join-Path $AmerDir $f))) { $missing += $f } }
+foreach ($f in @("AmertuneLauncher.exe", "benchmark\sequence.txt", "benchmark\partie")) { if (-not (Test-Path -LiteralPath (Join-Path $AmerDir $f))) { $missing += $f } }
 if ($missing.Count -gt 0) { throw ("Fichiers manquants dans $AmerDir : " + ($missing -join ", ")) }
 
 New-Item -ItemType Directory -Force -Path (Join-Path $stage "bin") | Out-Null
@@ -66,6 +68,24 @@ foreach ($f in @("SDL3.dll", "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1
 foreach ($d in @("D3D12", "shader-replace")) {
     $src = Join-Path $bin $d
     if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination (Join-Path $stage "bin") -Recurse -Force }
+}
+
+# benchmark : ses resultats et ses copies de travail restent ici.
+New-Item -ItemType Directory -Force -Path (Join-Path $stage "benchmark") | Out-Null
+Copy-Item -LiteralPath (Join-Path $AmerDir "benchmark\partie") -Destination (Join-Path $stage "benchmark") -Recurse -Force
+Copy-One (Join-Path $AmerDir "benchmark\sequence.txt") (Join-Path $stage "benchmark\sequence.txt")
+
+# Rien de personnel ni d'interdit dans ce qui part.
+$latin = [Text.Encoding]::GetEncoding(28591)
+$private = @($env:USERPROFILE, (Split-Path -Parent $repo)) | ForEach-Object { $_; $_.Replace("\", "/") }
+foreach ($e in Get-ChildItem -LiteralPath $stage -Recurse -File) {
+    if ($e.Name -match "^(nvngx|sl\.|nvlowlatency|amd_fidelityfx|ffx_|libxess|rtxmfg|dlssg|game_scarlett)|\.(rpf|pdb|cmd|bak|log|lnk)$") { throw "Fichier a ne pas livrer : $($e.FullName)" }
+    if ($e.Name -notmatch "^(larp.*|AmertuneLauncher)\.exe$" -and $e.FullName -notlike "*\benchmark\*") { continue }
+    $text = $latin.GetString([IO.File]::ReadAllBytes($e.FullName))
+    foreach ($p in $private) {
+        $wide = $latin.GetString([Text.Encoding]::Unicode.GetBytes($p))
+        if ($text.IndexOf($p, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or $text.IndexOf($wide, [StringComparison]::OrdinalIgnoreCase) -ge 0) { throw "Un chemin de ce PC est dans $($e.Name) : $p" }
+    }
 }
 
 Compress-Archive -Path $stage -DestinationPath $zip -CompressionLevel Optimal

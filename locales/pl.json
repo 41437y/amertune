@@ -11,6 +11,7 @@
     "controls.about.keyboard_driving": "Po włączeniu W/S sterują gazem i hamulcem w samochodach, łodziach i motocyklach. Wymaga ponownego uruchomienia gry.",
     "controls.keyboard_driving.label": "Sterowanie jazdą z klawiatury",
     "controls.saved.keyboard_driving": "Sterowanie jazdą z klawiatury -> {0} (zapisano w {1}; wymagany restart).",
+    "discord.playing": "W grze",
     "look.color.black": "Czarny",
     "look.color.brown": "Brązowy",
     "look.color.forest": "Leśna zieleń",

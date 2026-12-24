@@ -69,6 +69,7 @@ impl Opt {
             .as_ref()
             .map(|e| e.1)
             .or_else(|| self.running.map(|i| self.def.choices[i].value))
+            .or_else(|| self.def.layer_choice().map(|c| c.value))
     }
 
     /// When a change takes effect in this run. One of the layer's own
@@ -97,7 +98,7 @@ impl Opt {
     fn text(&self, pick: Pick) -> String {
         match pick {
             Some(i) => self.def.choices[i].text.to_owned(),
-            None if let Some(ours) = self.def.target.layer_default() => format!("default ({ours})"),
+            None if let Some(ours) = self.def.layer_default() => format!("default ({ours})"),
             None => match self.title {
                 Some(v) => format!("title ({})", self.number(v)),
                 None => "title".to_owned(),
@@ -109,7 +110,7 @@ impl Opt {
     fn display_text(&self, pick: Pick) -> String {
         match pick {
             Some(i) => display_choice(self.def.target, self.def.choices[i].text),
-            None if let Some(ours) = self.def.target.layer_default() => {
+            None if let Some(ours) = self.def.layer_default() => {
                 let default_word = larp_core::i18n::text("menu.value.default");
                 let ours_label = match self.def.target {
                     Target::Upscaler | Target::FrameGenerator => {
@@ -765,7 +766,7 @@ pub fn load(path: PathBuf) {
         "settings       {}: {}{}",
         path.display(),
         if set.is_empty() {
-            "every option at default (the title's own values)".to_owned()
+            "every option at default".to_owned()
         } else {
             format!(
                 "{} of {} options set: {}",
@@ -960,13 +961,28 @@ mod zoom_lod {
         })
     }
 
+    fn narrow(fov: Option<f32>, degrees: f32) -> bool {
+        fov.is_some_and(|f| f < degrees)
+    }
+
+    /// Whether the camera zooms, as [`hold`] takes it; never when it is off.
+    pub(super) fn zoomed() -> bool {
+        config().is_some_and(|(deg, _)| narrow(larp_gpu::dlssfg::view_fov_degrees(), deg)) && !super::menu_open()
+    }
+
+    #[test]
+    fn a_zoom_is_a_field_of_view_under_the_limit() {
+        assert!(narrow(Some(12.0), 30.0));
+        assert!(!narrow(Some(30.0), 30.0) && !narrow(Some(50.0), 30.0) && !narrow(None, 30.0));
+    }
+
     /// The world LOD scale to hold (f32 bits, `0` = the title's own), from
     /// the one asked without a zoom.
     pub(super) fn hold(asked: u32) -> u32 {
         static ZOOMED: AtomicBool = AtomicBool::new(false);
-        let Some((deg, scale)) = config() else { return asked };
+        let Some((_, scale)) = config() else { return asked };
         let fov = larp_gpu::dlssfg::view_fov_degrees();
-        let zoomed = fov.is_some_and(|f| f < deg) && !super::menu_open();
+        let zoomed = zoomed();
         if ZOOMED.swap(zoomed, Ordering::Relaxed) != zoomed {
             tracing::info!(zoomed, fov = fov.unwrap_or(0.0), "object detail distance: zoom (LARP_ZOOM_LOD)");
         }
@@ -1083,14 +1099,21 @@ mod dyn_lod {
             let from = if asked == 0 { c.max } else { f32::from_bits(asked) };
             Gov { scale: from.clamp(c.min, c.max), last: None, start: None, frames: 0, changes: 0, times: Vec::new() }
         });
+        // The frames of a zoom say nothing of the scale outside it, which waits as it was.
+        Some(step(g, &c, now, super::menu_open() || super::zoom_lod::zoomed()))
+    }
+
+    /// One frame at `now`: the scale's bits. `held`: a menu or a zoom keeps the scale as it is,
+    /// and a new window starts after it.
+    fn step(g: &mut Gov, c: &Config, now: Instant, held: bool) -> u32 {
         let since = g.last.map(|last| now.duration_since(last));
-        let gap = since.is_none_or(|d| d > GAP) || super::menu_open();
+        let gap = since.is_none_or(|d| d > GAP) || held;
         g.last = Some(now);
         if gap {
             g.start = Some(now);
             g.frames = 0;
             g.times.clear();
-            return Some(g.scale.to_bits());
+            return g.scale.to_bits();
         }
         g.frames += 1;
         if let Some(d) = since {
@@ -1099,7 +1122,7 @@ mod dyn_lod {
         let start = *g.start.get_or_insert(now);
         let elapsed = now.duration_since(start);
         if elapsed < WINDOW {
-            return Some(g.scale.to_bits());
+            return g.scale.to_bits();
         }
         let mean_fps = g.frames as f32 / elapsed.as_secs_f32();
         g.times.sort_by(f32::total_cmp);
@@ -1125,7 +1148,29 @@ mod dyn_lod {
             g.scale = next;
             g.changes += 1;
         }
-        Some(g.scale.to_bits())
+        g.scale.to_bits()
+    }
+
+    #[test]
+    fn a_zoom_leaves_the_scale_as_it_was() {
+        let c = Config { low: 25.0, high: 29.0, min: FLOOR, max: 1.0, soft: FLOOR, deep: 25.0 };
+        let mut g = Gov { scale: 0.8, last: None, start: None, frames: 0, changes: 0, times: Vec::new() };
+        let mut now = Instant::now();
+        let mut run = |g: &mut Gov, ms: u64, seconds: u64, held: bool| {
+            for _ in 0..seconds * 1000 / ms {
+                now += Duration::from_millis(ms);
+                step(g, &c, now, held);
+            }
+            g.scale
+        };
+        // Slow or fast, a zoom changes nothing, nor do its frames count after it.
+        assert_eq!(run(&mut g, 100, 10, true), 0.8);
+        assert_eq!(run(&mut g, 10, 10, true), 0.8);
+        assert_eq!(run(&mut g, 50, 1, false), 0.8);
+        // Then the frame rate decides again, never under the floor.
+        assert!(run(&mut g, 50, 3, false) < 0.8);
+        assert_eq!(run(&mut g, 50, 60, false), FLOOR);
+        assert_eq!(run(&mut g, 20, 60, false), 1.0);
     }
 }
 
@@ -1567,7 +1612,7 @@ pub unsafe fn asking(manager: usize) {
             ask_render_scale(o);
         }
         if o.def.target.in_block()
-            && let Some(v) = pick.map(|i| o.def.choices[i].value).or(o.title)
+            && let Some(v) = pick.map(|i| o.def.choices[i].value).or_else(|| o.def.layer_choice().map(|c| c.value)).or(o.title)
         {
             // SAFETY: our copy, BLOCK_SIZE bytes.
             unsafe { put(block, o.def.target, v) };
@@ -1734,6 +1779,18 @@ mod tests {
         for (i, c) in taa.choices.iter().enumerate() {
             assert_eq!(apply(Some(i)), (Some(c.value), Some(TITLE)), "taa {}", c.text);
         }
+    }
+
+    #[test]
+    fn grass_left_at_default_is_the_layers_and_a_chosen_value_stays() {
+        let def = SETTINGS.iter().find(|s| s.key == "grass_lod").expect("setting exists");
+        let opt = |pick: Pick| Opt { def, wanted: pick, running: pick, queued: None, title: Some(0.8), env: None };
+        assert_eq!(opt(parse(def, "default").unwrap()).written(), Some(0.25));
+        for (i, c) in def.choices.iter().enumerate() {
+            assert_eq!(opt(parse(def, c.text).unwrap()).written(), Some(c.value), "{i}");
+        }
+        assert!(parse(def, "0.8").flatten().is_some() && parse(def, "1").flatten().is_some(), "the title's own values");
+        assert_eq!(SETTINGS.iter().filter(|s| s.layer_choice().is_some()).count(), 1);
     }
 
     /// `upscaler_mode` read from a variable of its own, so no other test

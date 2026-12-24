@@ -12,6 +12,7 @@
     "controls.about.keyboard_driving": "Quando è attivo, W/S controllano acceleratore e freno in auto, barche e moto. Richiede il riavvio del gioco.",
     "controls.keyboard_driving.label": "Guida con la tastiera",
     "controls.saved.keyboard_driving": "Guida con la tastiera -> {0} (salvato in {1}; riavvio necessario).",
+    "discord.playing": "In gioco",
     "look.color.black": "Nero",
     "look.color.brown": "Marrone",
     "look.color.forest": "Verde foresta",

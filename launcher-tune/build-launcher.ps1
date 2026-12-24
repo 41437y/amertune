@@ -21,7 +21,7 @@ $cscArgs = @(
     "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll",
     "/r:System.IO.Compression.dll", "/r:System.IO.Compression.FileSystem.dll"
 )
-if (Test-Path -LiteralPath $ico) { $cscArgs += "/win32icon:$ico" }
+if (Test-Path -LiteralPath $ico) { $cscArgs += "/win32icon:$ico"; $cscArgs += "/resource:$ico,amertune.ico" }
 # Listes de pipelines fournies avec AMER : une premiere installation a deja de quoi compiler.
 $seedDir = Join-Path (Split-Path -Parent $dir) "launcher"
 foreach ($seed in @(@("pipeline-seed-drawn.txt.gz", "amer_seed_drawn.txt.gz"), @("pipeline-seed-quad.txt.gz", "amer_seed_quad.txt.gz"))) {
@@ -29,6 +29,7 @@ foreach ($seed in @(@("pipeline-seed-drawn.txt.gz", "amer_seed_drawn.txt.gz"), @
     if (Test-Path -LiteralPath $seedFile) { $cscArgs += "/resource:$seedFile,$($seed[1])" }
 }
 $cscArgs += $src
+$cscArgs += (Join-Path $dir "Theme.cs")
 
 & $csc @cscArgs
 if ($LASTEXITCODE -ne 0) { throw "La compilation a echoue." }

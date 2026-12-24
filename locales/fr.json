@@ -15,6 +15,7 @@
     "controls.about.keyboard_driving": "Activée, W/S contrôlent l'accélérateur et le frein des voitures, bateaux et motos. Redémarrage du jeu requis.",
     "controls.keyboard_driving.label": "Conduite au clavier",
     "controls.saved.keyboard_driving": "Conduite au clavier -> {0} (enregistré dans {1} ; redémarrage requis).",
+    "discord.playing": "En jeu",
     "look.color.black": "Noir",
     "look.color.brown": "Marron",
     "look.color.forest": "Vert forêt",

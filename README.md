@@ -36,6 +36,8 @@ amertune is built for modest PCs: more frames per second, fewer stutters and the
 - **Vignettage et flou de profondeur retirés** (PengVIn).
 
 **Amertune Launcher**
+- **Un conseiller en performances** : il essaie jusqu'à 5 réglages et trouve la plus belle image possible à 60 images par seconde fluides. Un clic applique le réglage conseillé.
+- **Un test de performance** : la même minute de jeu, rejouée à l'identique, pour comparer Series S et Series X sur son PC.
 - **Un raccourci de jeu sur mesure** : chaque élément de Windows qui prend des ressources (navigateurs, autres launchers, Xbox Game Bar, OneDrive, Windows Update…) peut être coupé pendant la partie, au choix, puis tout revient à la fermeture du jeu. De quoi libérer de la mémoire et du processeur sur les configurations modestes.
 - Installation et compilation des shaders en quelques clics, mises à jour proposées automatiquement, et bouton **VÉRIFIER MON PC** pour contrôler la configuration.
 - Les fichiers DLSS, FSR, Streamline et MFG Unlocker sont téléchargés au premier lancement : aucun n'est fourni dans l'archive.
@@ -67,6 +69,17 @@ La même qu'AMER : Windows 10 ou 11 64 bits, une carte RTX 20 ou plus récente o
 | Verrou 8 Go | Budget de mémoire adapté aux cartes de 8 Go. |
 
 Le launcher se ferme dès que la fenêtre du jeu apparaît. Si le jeu s'arrête avant, il reste ouvert et affiche la fin du journal (`logs\play.log`).
+
+### Benchmark
+
+Le bouton **BENCHMARK** propose deux tests, à lancer une fois les shaders compilés :
+
+| Test | Rôle | Durée |
+|---|---|---|
+| Test de performance | Mesure les versions Series S et Series X avec les réglages du launcher. | Environ 7 minutes |
+| Conseiller en performances | Cherche le meilleur réglage pour 60 images par seconde fluides, frame generation comprise, en Series S, avec DLSS sur NVIDIA et FSR sur les autres cartes. | 20 minutes au plus |
+
+Le jeu se lance, joue une séquence enregistrée et se ferme tout seul : ne toucher ni à la manette ni au clavier. Le benchmark a sa propre partie, les sauvegardes du joueur ne sont pas utilisées. Un passage perturbé (jeu figé, shader en attente, autre fenêtre devant) est refait. Le résultat peut être copié pour être partagé. Moins de 5 % d'écart entre deux mesures ne permet pas de conclure.
 
 ### Raccourci de lancement
 
@@ -150,6 +163,8 @@ GNU GPL v3 ou ultérieure, comme AMER et larp. Le code source est ce dépôt. Le
 - **Vignette and depth of field removed** (PengVIn).
 
 **Amertune Launcher**
+- **A performance advisor**: it tries up to 5 settings and finds the best picture that still gives a smooth 60 frames per second. One click applies the recommended settings.
+- **A performance test**: the same minute of play, replayed identically, to compare Series S and Series X on one's own PC.
 - **A tailored game shortcut**: every part of Windows that takes resources (browsers, other launchers, Xbox Game Bar, OneDrive, Windows Update…) can be turned off for the session, one by one, and everything comes back when the game closes. It frees memory and CPU on modest PCs.
 - Setup and shader compilation in a few clicks, automatic update prompts, and a **CHECK MY PC** button to check the setup.
 - DLSS, FSR, Streamline and MFG Unlocker files are downloaded on first launch: none ships in the archive.
@@ -181,6 +196,17 @@ Same as AMER: Windows 10 or 11 64-bit, an RTX 20-series or newer or an RX 6000 o
 | 8 GB lock | Memory budget suited to 8 GB cards. |
 
 The launcher closes as soon as the game window appears. If the game stops before that, it stays open and shows the end of the log (`logs\play.log`).
+
+### Benchmark
+
+The **BENCHMARK** button offers two tests, to run once the shaders are compiled:
+
+| Test | What it does | Time |
+|---|---|---|
+| Performance test | Measures the Series S and Series X versions with the launcher's settings. | About 7 minutes |
+| Performance advisor | Looks for the best settings for a smooth 60 frames per second, frame generation included, in Series S, with DLSS on NVIDIA and FSR on other cards. | 20 minutes at most |
+
+The game starts, plays a recorded sequence and closes by itself: leave the controller and the keyboard alone. The benchmark has its own save, the player's saves are not used. A disturbed run (game frozen, shader not ready, another window in front) is done again. The result can be copied to share it. A gap under 5% between two measurements allows no conclusion.
 
 ### Launch shortcut
 

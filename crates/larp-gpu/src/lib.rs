@@ -105,6 +105,7 @@ pub mod list;
 #[cfg(feature = "diagnostics")]
 mod loopreport;
 pub mod object;
+pub mod bench;
 pub mod overlay;
 mod output_mode;
 /// The profile of a profile-guided build, written as the process ends.

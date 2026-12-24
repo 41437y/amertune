@@ -543,6 +543,7 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64) {
     let [card_copies, owned, taken_wc, uploaded] = crate::shadow::card_held();
     let [pieces, own_pieces, resting, large] = crate::pieces::held();
     let [buffer_heaps, tile_heaps, slab_heaps, rt_tile_heaps] = crate::heaps::card_census();
+    let [made, made_us, made_longest_us, released, spares_released] = crate::heaps::card_turnover();
     tracing::info!(
         buffer_heaps = buffer_heaps[0],
         buffer_heaps_free_mb = mb(buffer_heaps[1]),
@@ -555,6 +556,12 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64) {
         slab_heaps_free_mb = mb(slab_heaps[1]),
         chunks_moved = crate::sparse::moved()[0],
         chunks_moved_mb = mb(crate::sparse::moved()[1]),
+        made,
+        made_ms = made_us / 1000,
+        made_longest_ms = made_longest_us / 1000,
+        released,
+        spares_released,
+        compaction_pauses = crate::mips::compact_pauses(),
         "card memory heaps of placed buffers"
     );
     tracing::info!(

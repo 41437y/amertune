@@ -28,7 +28,7 @@ const EVERY: Duration = Duration::from_millis(500);
 /// A frame this long or longer (a load, a pause, the menu) starts the count anew.
 const GAP_MS: f32 = 500.0;
 /// After the counter shows or the count starts anew, frames are not counted for this long.
-const WARM_MS: f64 = 2000.0;
+const WARM: Duration = Duration::from_secs(2);
 
 /// The rate's colours: violet above 60, green from 51, yellow from 46, orange from 41, red under.
 const OVER: [u8; 3] = [178, 120, 255];
@@ -42,14 +42,50 @@ const GLOW: [u8; 3] = [190, 255, 214];
 /// The highest rate the counter shows.
 const SHOWN_MAX: f64 = 60.0;
 
-struct Recorder {
-    start: Instant,
+/// The times of the frames shown, as the counter counts them: the counter's record, and the
+/// one the window's title is written from (`crate::host`'s meter), which is always kept.
+#[derive(Default)]
+pub(crate) struct Pace {
     last_frame: Option<Instant>,
     /// The last samples (ms each), the newest at the back.
     samples: VecDeque<f32>,
-    /// Frames are counted from then on (ms since `start`).
-    counted_from: f64,
-    last_paint: f64,
+    /// Frames are counted from then on.
+    counted_from: Option<Instant>,
+}
+
+impl Pace {
+    /// One of the title's frames at `at`, for which `times` frames are shown.
+    pub(crate) fn frame(&mut self, at: Instant, times: u32) {
+        let from = *self.counted_from.get_or_insert(at + WARM);
+        let Some(last) = self.last_frame.replace(at) else { return };
+        let ms = at.saturating_duration_since(last).as_secs_f32() * 1000.0;
+        if ms >= GAP_MS {
+            self.samples.clear();
+            self.counted_from = Some(at + WARM);
+        } else if ms > 0.0 && at >= from {
+            self.samples.push_back(ms / times.max(1) as f32);
+            if self.samples.len() > LOW_WINDOW {
+                self.samples.pop_front();
+            }
+        }
+    }
+
+    /// The mean of the last [`MEAN_OF`] samples (ms), once any counts.
+    fn mean(&self) -> Option<f64> {
+        let n = self.samples.len().min(MEAN_OF);
+        (n > 0).then(|| self.samples.iter().rev().take(n).map(|&ms| f64::from(ms)).sum::<f64>() / n as f64)
+    }
+
+    /// The rate the counter shows (60 at most) and whether it says "Smooth"; none while no
+    /// frame counts yet (a load, a pause, the seconds after).
+    pub(crate) fn shown(&self) -> Option<(f64, bool)> {
+        self.mean().map(|ms| (shown_rate(1000.0 / ms), is_smooth(&self.samples)))
+    }
+}
+
+struct Recorder {
+    pace: Pace,
+    last_paint: Option<Instant>,
     to_paint: Sender<Shot>,
 }
 
@@ -76,32 +112,16 @@ pub(in crate::overlay) fn frame() {
         return;
     }
     let r = held.get_or_insert_with(|| Recorder {
-        start: Instant::now(),
-        last_frame: None,
-        samples: VecDeque::with_capacity(LOW_WINDOW + 1),
-        counted_from: WARM_MS,
-        last_paint: -1e9,
+        pace: Pace::default(),
+        last_paint: None,
         to_paint: painter(),
     });
     let at = Instant::now();
-    let now = at.duration_since(r.start).as_secs_f64() * 1000.0;
-    let (times, _, _, _) = super::super::perf::generation();
-    if let Some(last) = r.last_frame.replace(at) {
-        let ms = at.duration_since(last).as_secs_f32() * 1000.0;
-        if ms >= GAP_MS {
-            r.samples.clear();
-            r.counted_from = now + WARM_MS;
-        } else if ms > 0.0 && now >= r.counted_from {
-            r.samples.push_back(ms / times.max(1) as f32);
-            if r.samples.len() > LOW_WINDOW {
-                r.samples.pop_front();
-            }
-        }
-    }
-    if now - r.last_paint < EVERY.as_secs_f64() * 1000.0 {
+    r.pace.frame(at, super::super::perf::generation().0);
+    if r.last_paint.is_some_and(|last| at.duration_since(last) < EVERY) {
         return;
     }
-    r.last_paint = now;
+    r.last_paint = Some(at);
     let shot = r.shot();
     let _ = r.to_paint.send(shot);
 }
@@ -117,17 +137,15 @@ pub(super) fn shown(on: bool) {
 impl Recorder {
     fn shot(&self) -> Shot {
         let (_, height) = super::output();
-        let n = self.samples.len().min(MEAN_OF);
-        if n == 0 {
+        let Some(mean) = self.pace.mean() else {
             return Shot { fps: 0.0, frame_ms: 0.0, low1_fps: 0.0, counted: false, smooth: false, height };
-        }
-        let mean = self.samples.iter().rev().take(n).map(|&ms| f64::from(ms)).sum::<f64>() / n as f64;
+        };
         Shot {
             fps: 1000.0 / mean,
             frame_ms: mean,
-            low1_fps: 1000.0 / worst_mean(&self.samples),
+            low1_fps: 1000.0 / worst_mean(&self.pace.samples),
             counted: true,
-            smooth: is_smooth(&self.samples),
+            smooth: is_smooth(&self.pace.samples),
             height,
         }
     }
@@ -314,6 +332,41 @@ mod tests {
         assert!(!is_smooth(&of(&[16.7])));
         assert!(is_smooth(&of(&[16.7, 16.9, 16.6, 17.0, 16.8])));
         assert!(!is_smooth(&of(&[16.7, 33.4, 16.7, 33.4, 16.7])));
+    }
+
+    /// `frames` frames of `ms` each from `at` on; the time after them.
+    fn play(pace: &mut Pace, mut at: Instant, frames: u32, ms: u64, times: u32) -> Instant {
+        for _ in 0..frames {
+            at += Duration::from_millis(ms);
+            pace.frame(at, times);
+        }
+        at
+    }
+
+    #[test]
+    fn the_pace_counts_the_generated_frames_and_starts_anew_after_a_gap() {
+        let mut pace = Pace::default();
+        // The first two seconds are not counted.
+        let at = play(&mut pace, Instant::now(), 40, 50, 3);
+        assert_eq!(pace.shown(), None);
+        // 20 real frames a second, two generated for each: 60 shown, evenly.
+        let at = play(&mut pace, at, 60, 50, 3);
+        assert_eq!(pace.shown(), Some((60.0, true)));
+        // Without them, 20.
+        let at = play(&mut pace, at, 60, 50, 1);
+        assert_eq!(pace.shown(), Some((20.0, true)));
+        // Uneven frames are not smooth.
+        let mut at = at;
+        for _ in 0..30 {
+            at = play(&mut pace, at, 1, 20, 1);
+            at = play(&mut pace, at, 1, 30, 1);
+        }
+        assert_eq!(pace.shown(), Some((40.0, false)));
+        // A load: nothing until two seconds after it.
+        let at = play(&mut pace, at, 1, 800, 1);
+        assert_eq!(pace.shown(), None);
+        play(&mut pace, at, 120, 20, 1);
+        assert_eq!(pace.shown(), Some((50.0, true)));
     }
 
     #[test]

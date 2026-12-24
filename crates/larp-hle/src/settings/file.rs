@@ -189,8 +189,8 @@ pub(super) fn default_text() -> String {
         "; The compatibility layer's settings for this title: the title's graphics settings, which the
 ; console build has no menu for, and the layer's own options.
 ;
-; `default` leaves the title's own value (the layer's, for one of the layer's options): with every key at
-; default this file changes nothing. The menu over the game (F10) shows the same options and writes
+; `default` leaves the title's own value (the layer's, for one of the layer's options or where the option's
+; comment gives the layer's default). The menu over the game (F10) shows the same options and writes
 ; each change here at once, keeping these comments. An environment variable that sets the same thing
 ; (each option's comment names it) wins over this file. Unknown keys and values not listed are
 ; reported in the log and ignored.
@@ -210,6 +210,9 @@ pub(super) fn default_text() -> String {
             out.push('\n');
             out.push_str(&format!("; {}. {}\n", s.label, s.about));
             let mut tail = format!("Values: {}. {}", values(s), when(s.when));
+            if let Some(c) = s.layer_choice() {
+                tail.push_str(&format!(" The layer's default is {}.", c.text));
+            }
             if let Some(var) = s.env {
                 tail.push_str(&format!(" {var} wins over it."));
             }

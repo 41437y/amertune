@@ -392,6 +392,13 @@ extern "C" void larp_d3d12ma_sparse(Heaps* heaps, UINT64 most, UINT64* sparse, U
     // textures vs `[2]` 4 KiB small textures): a texture can only relocate
     // inside its own pool, so free space in pool[0] cannot absorb pool[2].
     UINT64 elsewhere[3] = {0, 0, 0};
+    // The most free bytes in one of those heaps: slivers in many of them can
+    // take no texture, however much they add up to. An upper bound, as they
+    // need not be in one piece. (From AMER 6.0.2, github.com/MorizBrasco/amer,
+    // GPL-3.0-or-later. Its other test, the pool's largest unused range, is left
+    // out: it counts the sparse heaps' own room too, and walks every piece.)
+    UINT64 roomiest[3] = {0, 0, 0};
+    static const UINT64 LEAST_ROOM[3] = {256ull << 10, 0, 16ull << 10};
     {
         std::lock_guard<std::mutex> g(heaps->lock);
         for (const auto& [heap, held] : heaps->taken) {
@@ -400,8 +407,11 @@ extern "C" void larp_d3d12ma_sparse(Heaps* heaps, UINT64 most, UINT64* sparse, U
             const UINT64 taken = held.taken;
             if (taken * 1000 <= heaps->block * most)
                 found.push_back(Candidate{taken, heap, held.pool});
-            else
-                elsewhere[held.pool] += heaps->block - (std::min)(taken, heaps->block);
+            else {
+                const UINT64 room = heaps->block - (std::min)(taken, heaps->block);
+                elsewhere[held.pool] += room;
+                roomiest[held.pool] = (std::max)(roomiest[held.pool], room);
+            }
         }
     }
     std::sort(found.begin(), found.end(), [](const Candidate& a, const Candidate& b) {
@@ -410,7 +420,7 @@ extern "C" void larp_d3d12ma_sparse(Heaps* heaps, UINT64 most, UINT64* sparse, U
     UINT64 usable_free = 0;
     bool pool_counted[3] = {false, false, false};
     for (const auto& c : found) {
-        if (elsewhere[c.pool] == 0) continue;
+        if (elsewhere[c.pool] == 0 || roomiest[c.pool] < LEAST_ROOM[c.pool]) continue;
         if (!pool_counted[c.pool]) {
             pool_counted[c.pool] = true;
             usable_free += elsewhere[c.pool];

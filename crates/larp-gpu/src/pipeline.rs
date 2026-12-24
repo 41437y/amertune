@@ -1009,6 +1009,11 @@ pub(crate) fn making() -> u64 {
     make::waiting()
 }
 
+/// Whether the start-up loading of pipelines is over and none is being made.
+pub(crate) fn settled() -> bool {
+    make::start_up_over() && make::waiting() == 0
+}
+
 /// Host pipelines, for the performance panel: made (compiled by the
 /// driver) and loaded from the library since the start; being made now (our
 /// translation and the driver's compile), and queued and not made yet.
@@ -1388,6 +1393,7 @@ pub fn stacks_at_stall(dump: fn()) {
 }
 
 pub use make::configure_graphics_pipeline_residency;
+pub(crate) use make::long_waits;
 
 /// Keeps compiled host pipelines, and the list of the pipelines the title
 /// creates, in `dir` (a folder of the cache) across runs.

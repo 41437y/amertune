@@ -15,6 +15,7 @@
     "controls.about.keyboard_driving": "启用后，W/S 控制汽车、船只和摩托车的油门与刹车。需要重启游戏。",
     "controls.keyboard_driving.label": "键盘驾驶",
     "controls.saved.keyboard_driving": "键盘驾驶 -> {0}（已保存到 {1}；需要重启）。",
+    "discord.playing": "游戏中",
     "look.color.black": "黑色",
     "look.color.brown": "棕色",
     "look.color.forest": "森林绿",

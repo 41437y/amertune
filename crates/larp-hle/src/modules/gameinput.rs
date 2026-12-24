@@ -25,6 +25,7 @@ use super::xgameruntime::{HRESULT, S_OK};
 use crate::{HleExport, HleModule};
 
 pub mod mouse;
+mod bench;
 mod fp_aim;
 mod fp_cycle;
 mod haptics;
@@ -1172,7 +1173,7 @@ fn host() -> Box<dyn Source> {
     }
 }
 
-static HUB: LazyLock<&'static Hub> = LazyLock::new(|| Hub::start(script::wrap(host())));
+static HUB: LazyLock<&'static Hub> = LazyLock::new(|| Hub::start(bench::wrap(script::wrap(host()))));
 
 type This = *const Object;
 type Out = *mut *const c_void;

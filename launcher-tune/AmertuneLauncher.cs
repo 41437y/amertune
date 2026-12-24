@@ -1,6 +1,6 @@
 // ============================================================================
-// AmertuneLauncher.cs - lanceur léger d'amertune (fork d'AMER), par 41437.
-// WinForms .NET Framework 4.8, un seul fichier, compilé par le csc.exe livré
+// AmertuneLauncher.cs - lanceur léger d'amertune, par 41437 et Claude (son apparence : Theme.cs).
+// WinForms .NET Framework 4.8, compilé par le csc.exe livré
 // avec Windows (voir build-launcher.ps1).
 //
 //  - choix du dossier du jeu (game-dir.txt) ;
@@ -14,6 +14,7 @@
 //    plan d'alimentation, intro, lancement direct) ;
 //  - variables en plus dans amertune-env.ini (NOM=valeur, une par ligne) ;
 //  - compilation des shaders sans afficher le jeu (LARP_PRELOAD, comme AMER) ;
+//  - benchmark : la même séquence rejouée plusieurs fois, dans son propre dossier ;
 //  - se ferme dès que la fenêtre du jeu apparaît.
 //
 // Licence : GNU GPL v3 ou ultérieure, comme AMER.
@@ -276,6 +277,8 @@ namespace Amertune
         // Raccourci de lancement
         public string CutApps = "gamebar,xboxapp,widgets,phonelink,onedrive,edge,winupdate,search,telemetry";
         public bool TrimDiscord = true, PowerPlan = true, Bypass = true;
+
+        public Config Copy() { return (Config)MemberwiseClone(); }
 
         public static Config Load(string path)
         {
@@ -578,13 +581,13 @@ namespace Amertune
     // ------------------------------------------------------------------------
     // Fenêtre principale
     // ------------------------------------------------------------------------
-    sealed class LauncherForm : Form
+    sealed class LauncherForm : NeonForm
     {
         // Application Discord Amertune (portail développeur de Discord) : vide = pas de statut.
         private static readonly string DiscordAppId = "1584971771889717454";
         private readonly string _root;
         private readonly string _cfgPath;
-        private readonly Config _cfg;
+        private Config _cfg;
         private bool _loading = true;
 
         private TextBox _txtGame;
@@ -593,14 +596,15 @@ namespace Amertune
         private Label _lblGameState, _lblCpu, _lblExe, _lblGpu, _lblSharp, _lblStatus;
         private ComboBox _cbCpu, _cbUpscaler, _cbScale, _cbFrameGen;
         private RadioButton _rbSeriesS, _rbSeriesX;
-        private TrackBar _tbSharp;
+        private NeonSlider _tbSharp;
         private CheckBox _chk6, _chk8, _chkIntro, _chkDlc;
         private ComboBox _cbRes;
         private static readonly string[] Resolutions = { "native", "3840x2160", "2560x1440", "1920x1080", "1600x900", "1366x768", "1280x720" };
         private Button _btnPlay, _btnShortcut;
         private CheckBox _chkLauncherOnly;
         private bool _ready;
-        private ProgressBar _progress;
+        private NeonBar _progress;
+        private Grid _page;
 
         // Compilation des shaders (LARP_PRELOAD) : le jeu tourne caché, sans qu'on y joue.
         private Button _btnShaders;
@@ -614,6 +618,10 @@ namespace Amertune
         // Le jeu a écrit « preload done » : la compilation est allée au bout, même si sa
         // fermeture renvoie ensuite un autre code (Streamline peut la faire finir en -1).
         private volatile bool _preloadDone;
+
+        // Benchmark : le jeu rejoue la séquence tout seul et se ferme après chaque passage.
+        private Button _btnBench;
+        private Benchmark _bench;
 
         private static readonly string[] Scales = { "1.00", "0.77", "0.667", "0.58", "0.50", "0.333" };
 
@@ -635,7 +643,7 @@ namespace Amertune
             Updater.CleanupOld();
             MusicFolder.Ensure(_root);
             Shown += (s, e) => { ResetAmdCacheOnce(); ShowRequirements(true); CheckForUpdate(); };
-            FormClosing += (s, e) => { _playAfterPreload = false; StopPreload(); };
+            FormClosing += (s, e) => { _playAfterPreload = false; StopPreload(); if (_bench != null) _bench.Stop(); };
         }
 
         /// Ce que le PC a et ce qui lui manque pour jouer. `onlyIfBlocking` : au démarrage,
@@ -659,11 +667,11 @@ namespace Amertune
             MessageBoxIcon icon = worst == Requirements.Ok ? MessageBoxIcon.Information : worst == Requirements.Warn ? MessageBoxIcon.Warning : MessageBoxIcon.Error;
             if (fix == null)
             {
-                MessageBox.Show(this, sb.ToString(), L.T("Amertune - vérification du PC", "Amertune - PC check"), MessageBoxButtons.OK, icon);
+                NeonMessage.Show(this, sb.ToString(), L.T("Amertune - vérification du PC", "Amertune - PC check"), MessageBoxButtons.OK, icon);
                 return;
             }
             sb.AppendLine().AppendLine().Append(fix.Fix != null ? L.T("Le corriger maintenant ?", "Fix it now?") : L.T("Ouvrir de quoi le corriger ?", "Open what fixes it?"));
-            if (MessageBox.Show(this, sb.ToString(), L.T("Amertune - vérification du PC", "Amertune - PC check"), MessageBoxButtons.YesNo, icon) != DialogResult.Yes) return;
+            if (NeonMessage.Show(this, sb.ToString(), L.T("Amertune - vérification du PC", "Amertune - PC check"), MessageBoxButtons.YesNo, icon) != DialogResult.Yes) return;
             try
             {
                 if (fix.Fix != null) { fix.Fix(); ShowRequirements(false); }
@@ -672,9 +680,9 @@ namespace Amertune
             catch (System.ComponentModel.Win32Exception ex)
             {
                 // 1223 : la demande de droits administrateur a été refusée.
-                if (ex.NativeErrorCode != 1223) MessageBox.Show(this, L.T("Ouverture impossible :\n", "Could not open it:\n") + ex.Message, "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (ex.NativeErrorCode != 1223) NeonMessage.Show(this, L.T("Ouverture impossible :\n", "Could not open it:\n") + ex.Message, "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
-            catch (Exception ex) { MessageBox.Show(this, L.T("Ouverture impossible :\n", "Could not open it:\n") + ex.Message, "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+            catch (Exception ex) { NeonMessage.Show(this, L.T("Ouverture impossible :\n", "Could not open it:\n") + ex.Message, "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Error); }
         }
 
         /// Le dossier d'AMER : celui du lanceur, ou son parent s'il est rangé dans un sous-dossier.
@@ -689,85 +697,107 @@ namespace Amertune
 
         // ---------------- Interface ----------------
 
+        private const int Column = 465, Inside = Column - 28;
+
         private void BuildUi()
         {
             Text = "Amertune";
             FormBorderStyle = FormBorderStyle.FixedSingle;
-            MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            AutoScaleMode = AutoScaleMode.Dpi;
-            Font = new Font("Segoe UI", 9f);
+            Scene = true;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
-            TableLayoutPanel main = new TableLayoutPanel
-            {
-                Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(12), AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink
-            };
-            Controls.Add(main);
+            _page = new Grid(1) { AutoSize = false, Dock = DockStyle.Fill, Padding = Theme.Pad(26, 10, 26, 22) };
+            _page.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            _page.RowCount = 4;
+            _page.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            _page.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            _page.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            _page.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            Controls.Add(_page);
 
             // En-tête
-            Label title = new Label { Text = "Amertune", Font = new Font("Segoe UI", 16f, FontStyle.Bold), AutoSize = true };
-            Label by = new Label { Text = L.T("fork d'AMER, par 41437", "AMER fork, by 41437"), ForeColor = SystemColors.GrayText, AutoSize = true, Margin = new Padding(3, 0, 3, 8) };
-            main.Controls.Add(title);
-            main.Controls.Add(by);
-            Button check = new Button
-            {
-                Text = L.T("VÉRIFIER MON PC", "CHECK MY PC"), Font = new Font("Segoe UI", 10f, FontStyle.Bold),
-                Height = 34, Anchor = AnchorStyles.Left | AnchorStyles.Right, BackColor = Color.FromArgb(207, 226, 255),
-                FlatStyle = FlatStyle.Flat, Margin = new Padding(3, 0, 3, 10)
-            };
-            check.FlatAppearance.BorderColor = Color.FromArgb(66, 133, 244);
+            Grid head = new Grid(3) { Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = Theme.Pad(-12, 0, 0, 8) };
+            head.Wide(0);
+            head.Controls.Add(new Banner(L.T("par 41437 et Claude", "by 41437 and Claude")), 0, 0);
+            Button check = new NeonButton(L.T("VÉRIFIER MON PC", "CHECK MY PC"), Look.Outline) { Anchor = AnchorStyles.None };
             check.Click += (s, e) => ShowRequirements(false);
-            main.Controls.Add(check);
-            _btnUpdate = new Button { AutoSize = true, Visible = false, Anchor = AnchorStyles.Left | AnchorStyles.Right, BackColor = Color.FromArgb(255, 236, 179), Margin = new Padding(3, 0, 3, 8) };
+            _btnBench = new NeonButton(BenchText, Look.Outline) { Anchor = AnchorStyles.None, Margin = Theme.Pad(8, 3, 0, 3) };
+            _btnBench.Click += (s, e) => { if (_bench != null) _bench.Stop(); else StartBenchmark(); };
+            head.Controls.Add(check, 1, 0);
+            if (Benchmark.Available(_root)) head.Controls.Add(_btnBench, 2, 0);
+            _page.Controls.Add(head, 0, 0);
+            _btnUpdate = new NeonButton("", Look.Sun) { Visible = false, Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = Theme.Pad(0, 0, 0, 12) };
             _btnUpdate.Click += (s, e) => RunUpdate();
-            main.Controls.Add(_btnUpdate);
+            _page.Controls.Add(_btnUpdate, 0, 1);
+
+            Grid columns = new Grid(2) { Dock = DockStyle.Fill };
+            Grid left = new Grid(1) { MinimumSize = new Size(Theme.S(Column), 0), Margin = Theme.Pad(0, 0, 18, 0) };
+            Grid right = new Grid(1) { MinimumSize = new Size(Theme.S(Column), 0) };
+            columns.Controls.Add(left, 0, 0);
+            columns.Controls.Add(right, 1, 0);
+            _page.Controls.Add(columns, 0, 2);
 
             // Jeu
-            GroupBox gGame = Group(L.T("Jeu", "Game"));
-            TableLayoutPanel tGame = Grid(2);
-            _txtGame = new TextBox { ReadOnly = true, Width = 360, Anchor = AnchorStyles.Left | AnchorStyles.Right };
-            Button btnBrowse = new Button { Text = L.T("Parcourir…", "Browse…"), AutoSize = true };
+            Card tGame = new Card(L.T("Jeu", "Game"), 2);
+            tGame.Wide(0);
+            _txtGame = new TextBox { ReadOnly = true, BorderStyle = BorderStyle.None, BackColor = Theme.Rgb(0x1F0D33), ForeColor = Theme.Dim, Font = Theme.Body(13.5), Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = Theme.Pad(0, 3, 10, 3) };
+            Button btnBrowse = new NeonButton(L.T("Parcourir…", "Browse…"), Look.Small) { Margin = Theme.Pad(0, 0, 0, 0) };
             btnBrowse.Click += (s, e) => BrowseGame();
-            _lblGameState = new Label { AutoSize = true };
-            tGame.Controls.Add(_txtGame, 0, 0);
-            tGame.Controls.Add(btnBrowse, 1, 0);
-            tGame.Controls.Add(_lblGameState, 0, 1);
-            tGame.SetColumnSpan(_lblGameState, 2);
-            gGame.Controls.Add(tGame);
-            main.Controls.Add(gGame);
+            _lblGameState = Theme.Text("");
+            _lblGameState.MaximumSize = new Size(Theme.S(Inside), 0);
+            tGame.Controls.Add(_txtGame, 0, 1);
+            tGame.Controls.Add(btnBrowse, 1, 1);
+            tGame.Add(_lblGameState, 0, 2, 2);
+            left.Controls.Add(tGame);
 
             // Processeur
-            GroupBox gCpu = Group(L.T("Processeur", "Processor"));
-            TableLayoutPanel tCpu = Grid(2);
-            _lblCpu = new Label { AutoSize = true };
-            _cbCpu = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 360 };
+            Card tCpu = new Card(L.T("Processeur", "Processor"), 2);
+            tCpu.Wide(1);
+            _lblCpu = Theme.Text("");
+            _cbCpu = new NeonCombo(300) { Anchor = AnchorStyles.Right };
             _cbCpu.Items.Add(L.T("Automatique", "Automatic"));
             foreach (CpuFamily f in Cpu.Families) _cbCpu.Items.Add(f);
             _cbCpu.SelectedIndexChanged += (s, e) => Changed();
-            _lblExe = new Label { AutoSize = true };
-            tCpu.Controls.Add(_lblCpu, 0, 0); tCpu.SetColumnSpan(_lblCpu, 2);
-            tCpu.Controls.Add(_cbCpu, 0, 1); tCpu.SetColumnSpan(_cbCpu, 2);
-            tCpu.Controls.Add(_lblExe, 0, 2); tCpu.SetColumnSpan(_lblExe, 2);
-            gCpu.Controls.Add(tCpu);
-            main.Controls.Add(gCpu);
+            _lblExe = Theme.Small("", Inside);
+            tCpu.Add(_lblCpu, 0, 1, 2);
+            tCpu.Controls.Add(Caption(L.T("Version de l'exe", "Exe version")), 0, 2);
+            tCpu.Controls.Add(_cbCpu, 1, 2);
+            tCpu.Add(_lblExe, 0, 3, 2);
+            left.Controls.Add(tCpu);
+
+            // Mémoire vidéo et shaders
+            Card tVram = new Card(L.T("Mémoire vidéo et shaders", "Video memory and shaders"), 2);
+            tVram.Wide(0);
+            _lblGpu = Theme.Text("");
+            _chk6 = new NeonCheck(L.T("Verrou 6 Go : Tier A, interface en demi-résolution", "6 GB lock: Tier A, half-resolution UI"));
+            _chk8 = new NeonCheck(L.T("Verrou 8 Go : budget de 6400 Mo, pas de textures gardées", "8 GB lock: 6400 MB budget, no kept textures"));
+            _chk6.CheckedChanged += (s, e) => { if (_chk6.Checked) _chk8.Checked = false; Changed(); };
+            _chk8.CheckedChanged += (s, e) => { if (_chk8.Checked) _chk6.Checked = false; Changed(); };
+            _lblShaders = Theme.Text("");
+            _lblShaders.MaximumSize = new Size(Theme.S(Inside - 175), 0);
+            _lblShaders.Anchor = AnchorStyles.Left;
+            _btnShaders = new NeonButton(L.T("Compiler les shaders", "Compile shaders"), Look.Small) { Anchor = AnchorStyles.Right, Margin = Theme.Pad(0, 6, 0, 0) };
+            _btnShaders.Click += (s, e) => { if (_preload != null) { _playAfterPreload = false; _preloadStopped = true; StopPreload(); } else CompileShaders(false); };
+            tVram.Add(_lblGpu, 0, 1, 2);
+            tVram.Add(_chk6, 0, 2, 2);
+            tVram.Add(_chk8, 0, 3, 2);
+            tVram.Controls.Add(_lblShaders, 0, 4);
+            tVram.Controls.Add(_btnShaders, 1, 4);
+            left.Controls.Add(tVram);
 
             // Image
-            GroupBox gPic = Group(L.T("Réglages rapides", "Quick settings"));
-            TableLayoutPanel tPic = Grid(2);
-            FlowLayoutPanel consoleRow = new FlowLayoutPanel { AutoSize = true, Margin = Padding.Empty };
-            _rbSeriesS = new RadioButton { Text = "Series S", AutoSize = true };
-            _rbSeriesX = new RadioButton { Text = "Series X", AutoSize = true };
+            Card tPic = new Card(L.T("Réglages rapides", "Quick settings"), 2);
+            tPic.Wide(0);
+            Row consoleRow = new Row { Anchor = AnchorStyles.Left };
+            _rbSeriesS = new NeonRadio("Series S");
+            _rbSeriesX = new NeonRadio("Series X");
             _rbSeriesS.CheckedChanged += (s, e) => Changed();
             consoleRow.Controls.Add(_rbSeriesS);
             consoleRow.Controls.Add(_rbSeriesX);
             Row(tPic, L.T("Version", "Version"), consoleRow);
 
-            Rectangle scrB = Screen.PrimaryScreen.Bounds;
-            _cbRes = Combo(Resolutions.Select(r => r == "native"
-                ? string.Format(CultureInfo.InvariantCulture, L.T("Native de l'écran ({0}x{1})", "Screen native ({0}x{1})"), scrB.Width, scrB.Height)
-                : r).ToArray());
+            _cbRes = Combo(Resolutions.Select(r => r == "native" ? NativeText() : r).ToArray());
             Row(tPic, L.T("Résolution", "Resolution"), _cbRes);
 
             _cbUpscaler = Combo(new[] { "DLSS", "FSR", L.T("Aucun", "None") });
@@ -784,9 +814,10 @@ namespace Amertune
             });
             Row(tPic, L.T("Qualité", "Quality"), _cbScale);
 
-            FlowLayoutPanel sharpRow = new FlowLayoutPanel { AutoSize = true, Margin = Padding.Empty };
-            _tbSharp = new TrackBar { Minimum = 0, Maximum = 10, TickFrequency = 1, Width = 200, AutoSize = false, Height = 30 };
-            _lblSharp = new Label { AutoSize = true, Margin = new Padding(3, 6, 3, 0) };
+            Row sharpRow = new Row { Anchor = AnchorStyles.Left };
+            _tbSharp = new NeonSlider(160) { AccessibleName = L.T("Netteté", "Sharpening") };
+            _lblSharp = Theme.Text("");
+            _lblSharp.Margin = Theme.Pad(6, 5, 0, 0);
             _tbSharp.ValueChanged += (s, e) => { _lblSharp.Text = SharpText(); Changed(); };
             sharpRow.Controls.Add(_tbSharp);
             sharpRow.Controls.Add(_lblSharp);
@@ -794,93 +825,80 @@ namespace Amertune
 
             _cbFrameGen = Combo(new[] { L.T("Désactivée", "Off"), "x2", "x3", "x4" });
             Row(tPic, L.T("Génération d'images", "Frame generation"), _cbFrameGen);
-            _chkIntro = new CheckBox { Text = L.T("Passer l'intro", "Skip the intro"), AutoSize = true };
+            _chkIntro = new NeonCheck(L.T("Passer l'intro", "Skip the intro")) { Margin = Theme.Pad(0, 10, 0, 2) };
             _chkIntro.CheckedChanged += (s, e) => Changed();
-            Row(tPic, L.T("Intro", "Intro"), _chkIntro);
-            _chkDlc = new CheckBox { Text = L.T("Je possède toutes les extensions (DLC) du jeu", "I own all the game's add-ons (DLC)"), AutoSize = true };
+            _chkDlc = new NeonCheck(L.T("Je possède toutes les extensions (DLC) du jeu", "I own all the game's add-ons (DLC)"));
             _chkDlc.CheckedChanged += (s, e) => Changed();
-            Row(tPic, L.T("Extensions", "Add-ons"), _chkDlc);
-            gPic.Controls.Add(tPic);
-            main.Controls.Add(gPic);
-
-            // Mémoire vidéo
-            GroupBox gVram = Group(L.T("Mémoire vidéo", "Video memory"));
-            TableLayoutPanel tVram = Grid(1);
-            _lblGpu = new Label { AutoSize = true };
-            _chk6 = new CheckBox { Text = L.T("Verrou 6 Go : Tier A, interface en demi-résolution", "6 GB lock: Tier A, half-resolution UI"), AutoSize = true };
-            _chk8 = new CheckBox { Text = L.T("Verrou 8 Go : budget de 6400 Mo, pas de textures gardées", "8 GB lock: 6400 MB budget, no kept textures"), AutoSize = true };
-            _chk6.CheckedChanged += (s, e) => { if (_chk6.Checked) _chk8.Checked = false; Changed(); };
-            _chk8.CheckedChanged += (s, e) => { if (_chk8.Checked) _chk6.Checked = false; Changed(); };
-            tVram.Controls.Add(_lblGpu);
-            tVram.Controls.Add(_chk6);
-            tVram.Controls.Add(_chk8);
-            gVram.Controls.Add(tVram);
-            main.Controls.Add(gVram);
-
-            // Shaders
-            GroupBox gShaders = Group(L.T("Shaders", "Shaders"));
-            TableLayoutPanel tShaders = Grid(1);
-            _lblShaders = new Label { AutoSize = true, MaximumSize = new Size(450, 0) };
-            _btnShaders = new Button { Text = L.T("Compiler les shaders", "Compile shaders"), AutoSize = true, Anchor = AnchorStyles.Left | AnchorStyles.Right };
-            _btnShaders.Click += (s, e) => { if (_preload != null) { _playAfterPreload = false; _preloadStopped = true; StopPreload(); } else CompileShaders(false); };
-            tShaders.Controls.Add(_lblShaders);
-            tShaders.Controls.Add(_btnShaders);
-            gShaders.Controls.Add(tShaders);
-            main.Controls.Add(gShaders);
+            tPic.Add(_chkIntro, 0, 7, 2);
+            tPic.Add(_chkDlc, 0, 8, 2);
+            right.Controls.Add(tPic);
 
             // Bas
-            _progress = new ProgressBar { Width = 460, Height = 8, Visible = false, Anchor = AnchorStyles.Left | AnchorStyles.Right };
-            _lblStatus = new Label { AutoSize = true, MaximumSize = new Size(470, 0), Margin = new Padding(3, 6, 3, 6) };
+            Grid foot = new Grid(2) { Anchor = AnchorStyles.Left | AnchorStyles.Right };
+            foot.Wide(1);
+            Grid state = new Grid(1) { MinimumSize = new Size(Theme.S(300), 0), Anchor = AnchorStyles.Left, Margin = Theme.Pad(0, 0, 18, 0) };
+            _progress = new NeonBar(300) { Visible = false, Margin = Theme.Pad(0, 2, 0, 6) };
+            _lblStatus = Theme.Small("", 300);
             // Le raccourci est la façon normale de jouer ; Jouer n'apparaît que si on le coche.
-            _btnShortcut = new Button
-            {
-                Text = L.T("CRÉER UN RACCOURCI DE LANCEMENT", "CREATE A LAUNCH SHORTCUT"), Font = new Font("Segoe UI", 12f, FontStyle.Bold),
-                Height = 44, Anchor = AnchorStyles.Left | AnchorStyles.Right
-            };
+            _btnShortcut = new NeonButton(L.T("CRÉER UN RACCOURCI DE LANCEMENT", "CREATE A LAUNCH SHORTCUT"), Look.BigSun) { Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = Padding.Empty };
             _btnShortcut.Click += (s, e) => OpenShortcutMaker();
-            _chkLauncherOnly = new CheckBox
-            {
-                Text = L.T("Je ne veux pas créer de raccourci, je passe par le lanceur à chaque fois", "I don't want a shortcut, I'll go through the launcher every time"),
-                AutoSize = true, Margin = new Padding(3, 6, 3, 3)
-            };
+            _chkLauncherOnly = new NeonCheck(L.T("Je passe par le lanceur à chaque fois", "I go through the launcher every time"));
             _chkLauncherOnly.CheckedChanged += (s, e) => Changed();
-            _btnPlay = new Button { Text = L.T("Jouer", "Play"), AutoSize = true, Anchor = AnchorStyles.Left, Visible = false };
+            _btnPlay = new NeonButton(L.T("Jouer", "Play"), Look.Outline) { Visible = false, Margin = Theme.Pad(0, 4, 0, 0), MinimumSize = new Size(Theme.S(110), 0) };
             _btnPlay.Click += (s, e) => Play();
-            main.Controls.Add(_progress);
-            main.Controls.Add(_lblStatus);
-            main.Controls.Add(_btnShortcut);
-            main.Controls.Add(_chkLauncherOnly);
-            main.Controls.Add(_btnPlay);
+            state.Controls.Add(_lblStatus);
+            state.Controls.Add(_progress);
+            state.Controls.Add(_chkLauncherOnly);
+            state.Controls.Add(_btnPlay);
+            foot.Controls.Add(state, 0, 0);
+            foot.Controls.Add(_btnShortcut, 1, 0);
+            _page.Controls.Add(foot, 0, 3);
             AcceptButton = _btnShortcut;
 
-            AutoSize = true;
-            AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            ClientSize = new Size(Theme.S(1000), Theme.S(680));
+            EventHandler fit = (s, e) => Fit();
+            foreach (Control c in new Control[] { head, _btnUpdate, left, right, foot }) c.SizeChanged += fit;
+            _btnUpdate.VisibleChanged += fit;
         }
 
-        private static GroupBox Group(string text)
+        /// La fenêtre grandit quand un message plus long que d'habitude ne tient plus.
+        private void Fit()
         {
-            return new GroupBox { Text = text, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(8), Margin = new Padding(3, 3, 3, 8), Anchor = AnchorStyles.Left | AnchorStyles.Right, MinimumSize = new Size(480, 0) };
+            int need = _page.GetPreferredSize(new Size(ClientSize.Width, 0)).Height;
+            int height = Math.Max(Theme.S(680), need);
+            if (height == ClientSize.Height) return;
+            ClientSize = new Size(ClientSize.Width, height);
+            Rectangle room = Screen.FromControl(this).WorkingArea;
+            if (Visible && Bottom > room.Bottom && Top > room.Top) Top = Math.Max(room.Top, room.Bottom - Height);
         }
 
-        private static TableLayoutPanel Grid(int cols)
+        private static Label Caption(string text)
         {
-            return new TableLayoutPanel { ColumnCount = cols, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Fill };
+            Label l = Theme.Text(text);
+            l.Anchor = AnchorStyles.Left;
+            l.Margin = Theme.Pad(0, 6, 12, 6);
+            return l;
+        }
+
+        private static string NativeText()
+        {
+            Rectangle b = Screen.PrimaryScreen.Bounds;
+            return string.Format(CultureInfo.InvariantCulture, L.T("Native de l'écran ({0}x{1})", "Screen native ({0}x{1})"), b.Width, b.Height);
         }
 
         private ComboBox Combo(string[] items)
         {
-            ComboBox cb = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 230 };
+            ComboBox cb = new NeonCombo(232);
             cb.Items.AddRange(items);
             cb.SelectedIndexChanged += (s, e) => Changed();
             return cb;
         }
 
-        private static void Row(TableLayoutPanel t, string label, Control c)
+        private static void Row(Grid t, string label, Control c)
         {
-            int r = t.RowCount;
-            t.RowCount = r + 1;
-            t.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(3, 7, 12, 3) }, 0, r);
-            t.Controls.Add(c, 1, r);
+            int r = t.RowCount = Math.Max(1, t.RowCount) + 1;
+            t.Controls.Add(Caption(label), 0, r - 1);
+            t.Controls.Add(c, 1, r - 1);
         }
 
         private string SharpText()
@@ -956,7 +974,7 @@ namespace Amertune
             _lblGameState.Text = game.Length == 0
                 ? L.T("Choisis le dossier qui contient game_scarlett_master.exe.", "Pick the folder that holds game_scarlett_master.exe.")
                 : (ok ? L.T("✔ Jeu trouvé.", "✔ Game found.") : L.T("✘ game_scarlett_master.exe introuvable dans ce dossier.", "✘ game_scarlett_master.exe is not in this folder."));
-            _lblGameState.ForeColor = ok ? Color.SeaGreen : Color.Firebrick;
+            _lblGameState.ForeColor = ok ? Theme.Good : Theme.Bad;
 
             string fam = ChosenFamily();
             CpuFamily f = Cpu.Find(fam);
@@ -971,15 +989,16 @@ namespace Amertune
                 _lblExe.Text = head + "bin\\" + Path.GetFileName(exe);
             if (!Cpu.Supports(fam))
                 _lblExe.Text += L.T("\n⚠ Ce processeur ne semble pas compatible avec cette famille.", "\n⚠ This processor does not look compatible with this family.");
-            _lblExe.ForeColor = !File.Exists(exe) || !Cpu.Supports(fam) ? Color.Firebrick : SystemColors.ControlText;
+            _lblExe.ForeColor = !File.Exists(exe) || !Cpu.Supports(fam) ? Theme.Bad : Theme.Dim;
 
             _cbScale.Enabled = _cfg.Upscaler != "off";
             _tbSharp.Enabled = _cfg.Upscaler != "off";
-            bool running = _preload != null;
+            bool running = _preload != null || _bench != null;
             _ready = ok && File.Exists(exe);
             _btnPlay.Enabled = _ready && !running;
             _btnPlay.Visible = _cfg.LauncherOnly;
             AcceptButton = _cfg.LauncherOnly ? _btnPlay : _btnShortcut;
+            if (_bench == null) _btnBench.Enabled = _ready && !running;
             if (!running)
             {
                 _btnShaders.Enabled = ok && File.Exists(exe);
@@ -993,7 +1012,7 @@ namespace Amertune
                     : (cov < 0
                         ? L.T("⚠ Shaders pas encore compilés : compile-les avant de jouer pour éviter les saccades. Le jeu reste caché pendant ce temps.", "⚠ Shaders not compiled yet: compile them before playing to avoid stutters. The game stays hidden meanwhile.")
                         : string.Format(CultureInfo.InvariantCulture, L.T("⚠ Shaders compilés à {0} % : compile le reste avant de jouer pour éviter les saccades. Le jeu reste caché pendant ce temps.", "⚠ Shaders {0}% compiled: compile the rest before playing to avoid stutters. The game stays hidden meanwhile."), cov));
-                _lblShaders.ForeColor = warm ? Color.SeaGreen : Color.DarkOrange;
+                _lblShaders.ForeColor = warm ? Theme.Good : Theme.Warn;
             }
         }
 
@@ -1017,11 +1036,8 @@ namespace Amertune
 
         private void BrowseGame()
         {
-            using (FolderBrowserDialog d = new FolderBrowserDialog())
+            using (FolderDialog d = new FolderDialog(L.T("Dossier du jeu (celui qui contient game_scarlett_master.exe)", "Game folder (the one holding game_scarlett_master.exe)"), _txtGame.Text))
             {
-                d.Description = L.T("Dossier du jeu (celui qui contient game_scarlett_master.exe)", "Game folder (the one holding game_scarlett_master.exe)");
-                d.ShowNewFolderButton = false;
-                if (Directory.Exists(_txtGame.Text)) d.SelectedPath = _txtGame.Text;
                 if (d.ShowDialog(this) != DialogResult.OK) return;
                 string dir = d.SelectedPath.TrimEnd(new[] { '\\' });
                 // Accepte aussi le dossier parent qui contient "Game".
@@ -1043,7 +1059,7 @@ namespace Amertune
             if (_preload != null) return;
             if (!HasWarmCache())
             {
-                DialogResult r = MessageBox.Show(this,
+                DialogResult r = NeonMessage.Show(this,
                     (PackChanged()
                         ? L.T("Les shaders ont changé avec la mise à jour : ils doivent être recompilés.\n\n", "The shaders changed with the update: they must be compiled again.\n\n")
                         : L.T("Les shaders ne sont pas encore compilés.\n\n", "The shaders are not compiled yet.\n\n")) +
@@ -1056,6 +1072,14 @@ namespace Amertune
             Prepare(Launch);
         }
 
+        /// Ce qui génère les images avec les réglages actuels.
+        private string Generator()
+        {
+            if (_cfg.FrameGen == "off") return "off";
+            if (Gpu.IsNvidia) return "dlss";
+            return _cfg.FrameGen == "2x" ? "fsr" : "mvfg";
+        }
+
         /// Vérifie le processeur, télécharge ce qui manque, puis appelle next(exe, jeu, générateur).
         private void Prepare(Action<string, string, string> next)
         {
@@ -1066,7 +1090,7 @@ namespace Amertune
 
             if (!Cpu.Supports(fam))
             {
-                DialogResult r = MessageBox.Show(this,
+                DialogResult r = NeonMessage.Show(this,
                     L.T("Ce processeur ne semble pas avoir les instructions de la famille choisie : le jeu risque de planter au démarrage.\n\nLancer quand même ?",
                         "This processor does not seem to have the chosen family's instructions: the game may crash at start.\n\nLaunch anyway?"),
                     "Amertune", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
@@ -1074,13 +1098,7 @@ namespace Amertune
             }
 
             // Ce dont la configuration a besoin.
-            bool fg = _cfg.FrameGen != "off";
-            string generator = "off";
-            if (fg)
-            {
-                if (Gpu.IsNvidia) generator = "dlss";
-                else generator = _cfg.FrameGen == "2x" ? "fsr" : "mvfg";
-            }
+            string generator = Generator();
             bool needDlss = _cfg.Upscaler == "dlss";
             bool needStreamline = generator == "dlss";
             bool needMfg = generator == "dlss" && !Gpu.IsAdaOrNewer;
@@ -1088,7 +1106,7 @@ namespace Amertune
 
             if (needDlss && !Gpu.IsNvidia)
             {
-                MessageBox.Show(this, L.T("DLSS demande une carte NVIDIA : choisis FSR.", "DLSS needs an NVIDIA card: pick FSR."), "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                NeonMessage.Show(this, L.T("DLSS demande une carte NVIDIA : choisis FSR.", "DLSS needs an NVIDIA card: pick FSR."), "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
@@ -1109,7 +1127,7 @@ namespace Amertune
                     BeginInvoke((Action)(() =>
                     {
                         SetBusy(false, "");
-                        MessageBox.Show(this, L.T("Téléchargement impossible :\n", "Download failed:\n") + ex.Message, "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        NeonMessage.Show(this, L.T("Téléchargement impossible :\n", "Download failed:\n") + ex.Message, "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     }));
                 }
             });
@@ -1145,7 +1163,7 @@ namespace Amertune
             if (_latest == null) return;
             if (Process.GetProcesses().Any(p => { try { return p.ProcessName.StartsWith("larp", StringComparison.OrdinalIgnoreCase); } catch { return false; } }))
             {
-                MessageBox.Show(this, L.T("Ferme le jeu avant de mettre à jour.", "Close the game before updating."), "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                NeonMessage.Show(this, L.T("Ferme le jeu avant de mettre à jour.", "Close the game before updating."), "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             _btnUpdate.Enabled = false;
@@ -1162,7 +1180,7 @@ namespace Amertune
                     })));
                     BeginInvoke((Action)(() =>
                     {
-                        MessageBox.Show(this, string.Format(L.T("Mise à jour {0} installée. Le lanceur va redémarrer.", "Update {0} installed. The launcher will restart."), r.Tag), "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        NeonMessage.Show(this, string.Format(L.T("Mise à jour {0} installée. Le lanceur va redémarrer.", "Update {0} installed. The launcher will restart."), r.Tag), "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Information);
                         try { Process.Start(Path.Combine(_root, "AmertuneLauncher.exe")); } catch { }
                         Close();
                     }));
@@ -1173,7 +1191,7 @@ namespace Amertune
                     {
                         SetBusy(false, "");
                         _btnUpdate.Enabled = true;
-                        MessageBox.Show(this, L.T("Mise à jour impossible :\n", "Update failed:\n") + ex.Message, "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        NeonMessage.Show(this, L.T("Mise à jour impossible :\n", "Update failed:\n") + ex.Message, "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     }));
                 }
             });
@@ -1185,7 +1203,7 @@ namespace Amertune
         {
             if (!_ready)
             {
-                MessageBox.Show(this, L.T("Choisis d'abord le dossier du jeu.", "Pick the game folder first."), "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                NeonMessage.Show(this, L.T("Choisis d'abord le dossier du jeu.", "Pick the game folder first."), "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             using (ShortcutDialog d = new ShortcutDialog(_cfg))
@@ -1203,13 +1221,13 @@ namespace Amertune
                     List<string> args = null;
                     if (_cfg.Bypass) BuildCommand(exe, game, generator, out env, out args);
                     string lnk = ShortcutMaker.Write(_root, _cfg, exe, env, args);
-                    MessageBox.Show(this, L.T("Raccourci créé sur le Bureau :\n", "Shortcut created on the desktop:\n") + lnk +
+                    NeonMessage.Show(this, L.T("Raccourci créé sur le Bureau :\n", "Shortcut created on the desktop:\n") + lnk +
                         L.T("\n\nSi tu changes de réglages ici, recrée-le pour qu'il les prenne.", "\n\nIf you change settings here, create it again so it picks them up."),
                         "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show(this, L.T("Création impossible :\n", "Could not create it:\n") + ex.Message, "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    NeonMessage.Show(this, L.T("Création impossible :\n", "Could not create it:\n") + ex.Message, "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             });
         }
@@ -1219,6 +1237,7 @@ namespace Amertune
             _btnPlay.Enabled = !busy && _ready;
             _btnShortcut.Enabled = !busy;
             if (_preload == null) _btnShaders.Enabled = !busy && _ready;
+            _btnBench.Enabled = !busy && _ready;
             _progress.Visible = busy;
             _progress.Value = 0;
             _lblStatus.Text = text;
@@ -1410,7 +1429,7 @@ namespace Amertune
             catch (Exception ex)
             {
                 SetBusy(false, "");
-                MessageBox.Show(this, L.T("Lancement impossible :\n", "Launch failed:\n") + ex.Message, "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                NeonMessage.Show(this, L.T("Lancement impossible :\n", "Launch failed:\n") + ex.Message, "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
 
@@ -1452,7 +1471,7 @@ namespace Amertune
                     timer.Stop();
                     _progress.Style = ProgressBarStyle.Blocks;
                     SetBusy(false, "");
-                    MessageBox.Show(this,
+                    NeonMessage.Show(this,
                         L.T("Le jeu s'est arrêté avant d'afficher sa fenêtre. Fin du journal :\n\n", "The game stopped before showing its window. End of the log:\n\n") + LogTail(log),
                         "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     return;
@@ -1461,6 +1480,119 @@ namespace Amertune
                 if ((DateTime.Now - start).TotalMinutes > 10 && alive) { timer.Stop(); Close(); }
             };
             timer.Start();
+        }
+
+        // ---------------- Benchmark ----------------
+
+        private static string BenchText { get { return "BENCHMARK"; } }
+
+        private void StartBenchmark()
+        {
+            if (_preload != null || _bench != null) return;
+            if (Benchmark.GameRunning())
+            {
+                NeonMessage.Show(this, L.T("Ferme le jeu avant de lancer le benchmark.", "Close the game before starting the benchmark."), "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            if (!HasWarmCache())
+            {
+                NeonMessage.Show(this, L.T("Compile d'abord les shaders, sinon la mesure serait faussée.", "Compile the shaders first, otherwise the figures would be wrong."), "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            BenchmarkPlan plan;
+            using (BenchmarkSetup d = new BenchmarkSetup(Resolutions, _cfg.Resolution, NativeText()))
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                plan = d.Plan;
+            }
+            SetBusy(true, L.T("Vérification de la carte graphique…", "Checking the graphics card…"));
+            Thread t = new Thread(() =>
+            {
+                List<string> busy = GpuUse.Others();
+                try
+                {
+                    BeginInvoke((Action)(() =>
+                    {
+                        SetBusy(false, "");
+                        if (busy.Count > 0 && NeonMessage.Show(this,
+                            string.Format(L.T("Déjà en train d'utiliser la carte graphique : {0}.\n\nFerme-le avant de mesurer, sinon le résultat sera trop bas.\n\nContinuer quand même ?",
+                                "Already using the graphics card: {0}.\n\nClose it before measuring, or the result will be too low.\n\nContinue anyway?"), string.Join(", ", busy.ToArray())),
+                            "Amertune", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                        RunBenchmark(plan);
+                    }));
+                }
+                catch (InvalidOperationException) { }   // le lanceur a été fermé entre-temps
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private void RunBenchmark(BenchmarkPlan plan)
+        {
+            // (Prepare lit les réglages avant de rendre la main : les fichiers de toutes les étapes.)
+            With(plan.Needs, () => Prepare((exe, game, generator) =>
+            {
+                Benchmark b = new Benchmark(_root, exe, plan, step =>
+                {
+                    Dictionary<string, string> env = null;
+                    List<string> args = null;
+                    With(step, () => BuildCommand(exe, game, Generator(), out env, out args));
+                    // Le passage de l'intro change le menu : le benchmark part toujours du même.
+                    int skip = args.IndexOf("--");
+                    if (skip >= 0) args.RemoveRange(skip, args.Count - skip);
+                    return new KeyValuePair<Dictionary<string, string>, List<string>>(env, args);
+                });
+                b.Progress += text => { _lblStatus.Text = text; };
+                b.Ended += error => BenchmarkEnded(b, error);
+                _bench = b;
+                SetBusy(true, "");
+                _progress.Style = ProgressBarStyle.Marquee;
+                _btnUpdate.Enabled = false;
+                _btnBench.Text = L.T("ARRÊTER", "STOP");
+                _btnBench.Enabled = true;
+                b.Start();
+            }));
+        }
+
+        /// Fait `then` avec les réglages d'une étape, sans toucher à ceux du joueur.
+        private void With(BenchmarkStep step, Action then)
+        {
+            Config mine = _cfg;
+            try
+            {
+                if (step != null) { _cfg = mine.Copy(); step.Into(_cfg); }
+                then();
+            }
+            finally { _cfg = mine; }
+        }
+
+        private void BenchmarkEnded(Benchmark b, string error)
+        {
+            _bench = null;
+            if (IsDisposed || Disposing) return;
+            _progress.Style = ProgressBarStyle.Blocks;
+            SetBusy(false, "");
+            _btnUpdate.Enabled = true;
+            _btnBench.Text = BenchText;
+            RefreshState();
+            if (error != null)
+                NeonMessage.Show(this, error, "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            if (b.Kept.Count == 0) return;
+            using (BenchmarkDialog d = new BenchmarkDialog(b))
+                if (d.ShowDialog(this) == DialogResult.Yes) Apply(b);
+        }
+
+        /// Met le réglage conseillé dans le lanceur, avec la résolution où il a été mesuré.
+        private void Apply(Benchmark b)
+        {
+            b.Advice.Step.Into(_cfg);
+            _cfg.Resolution = b.Plan.Choice;
+            _cfg.Save(_cfgPath);
+            _loading = true;
+            LoadIntoUi();
+            _loading = false;
+            RefreshState();
+            _lblStatus.Text = L.T("Réglages appliqués : ", "Settings applied: ") + b.Advice.Step.Name;
         }
 
         // ---------------- Compilation des shaders ----------------
@@ -1781,17 +1913,18 @@ namespace Amertune
             catch (Exception ex)
             {
                 ClosePreloadLog();
-                MessageBox.Show(this, L.T("Lancement impossible :\n", "Launch failed:\n") + ex.Message, "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                NeonMessage.Show(this, L.T("Lancement impossible :\n", "Launch failed:\n") + ex.Message, "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
 
             _btnPlay.Enabled = false;
             _btnShortcut.Enabled = false;
+            _btnBench.Enabled = false;
             _btnShaders.Enabled = true;
             _btnShaders.Text = L.T("Arrêter la compilation", "Stop compiling");
             _progress.Visible = true;
             _progress.Style = ProgressBarStyle.Marquee;
-            _lblShaders.ForeColor = SystemColors.ControlText;
+            _lblShaders.ForeColor = Theme.Ink;
             _lblShaders.Text = L.T("Préparation…", "Preparing…");
             _lblStatus.Text = L.T("Compilation des shaders en arrière-plan : le jeu reste caché et se fermera tout seul.", "Compiling shaders in the background: the game stays hidden and closes by itself.");
 
@@ -1860,7 +1993,7 @@ namespace Amertune
             else if (_preloadStopped)
                 _lblStatus.Text = L.T("Compilation arrêtée.", "Compiling stopped.");
             else
-                MessageBox.Show(this,
+                NeonMessage.Show(this,
                     string.Format(L.T("La compilation s'est arrêtée (code {0}). Fin du journal :\n\n", "Compiling stopped (code {0}). End of the log:\n\n"), code) + LogTail(log),
                     "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Error);
             _playAfterPreload = false;
@@ -1946,6 +2079,665 @@ namespace Amertune
 
 
     // ------------------------------------------------------------------------
+    // Benchmark : le jeu charge la partie de benchmark\partie et rejoue
+    // benchmark\sequence.txt (LARP_BENCH=play). Tout se passe dans benchmark\data,
+    // refait avant chaque passage : les parties du joueur (data) ne sont jamais lues.
+    // ------------------------------------------------------------------------
+    static class GpuUse
+    {
+        /// En dessous, c'est l'affichage normal d'un programme ouvert (la carte au repos
+        /// tourne au ralenti, ce qui gonfle ses pourcentages).
+        private const double FromPercent = 15;
+
+        /// Les programmes qui occupent la partie 3D de la carte, le plus gourmand d'abord.
+        /// Mêmes compteurs que le Gestionnaire des tâches ; vide s'ils sont illisibles.
+        public static List<string> Others()
+        {
+            List<string> names = new List<string>();
+            try
+            {
+                PerformanceCounterCategory engines = new PerformanceCounterCategory("GPU Engine");
+                InstanceDataCollection first = engines.ReadCategory()["Utilization Percentage"];
+                Thread.Sleep(1500);
+                InstanceDataCollection second = engines.ReadCategory()["Utilization Percentage"];
+                Dictionary<int, double> use = new Dictionary<int, double>();
+                foreach (InstanceData now in second.Values)
+                {
+                    Match m = Regex.Match(now.InstanceName, @"^pid_(\d+)_.*engtype_3D$", RegexOptions.IgnoreCase);
+                    if (!m.Success || !first.Contains(now.InstanceName)) continue;
+                    int pid = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+                    double sum;
+                    use.TryGetValue(pid, out sum);
+                    use[pid] = sum + CounterSample.Calculate(first[now.InstanceName].Sample, now.Sample);
+                }
+                foreach (var kv in use.OrderByDescending(x => x.Value))
+                {
+                    if (kv.Value < FromPercent) break;
+                    try
+                    {
+                        using (Process p = Process.GetProcessById(kv.Key), self = Process.GetCurrentProcess())
+                        {
+                            string n = p.ProcessName;
+                            // dwm : l'affichage de Windows, toujours là.
+                            if (p.Id == self.Id || n.Equals("dwm", StringComparison.OrdinalIgnoreCase) || names.Contains(n)) continue;
+                            names.Add(n);
+                        }
+                    }
+                    catch (ArgumentException) { }
+                }
+            }
+            catch { }
+            return names;
+        }
+    }
+
+    /// Un passage du benchmark : ce qu'il mesure, et ce qu'il change aux réglages du lanceur.
+    sealed class BenchmarkStep
+    {
+        /// Une valeur absente laisse celle du lanceur.
+        public string Name, Key, Console, Upscaler, Scale, FrameGen;
+
+        public void Into(Config c)
+        {
+            if (Console != null) c.Console = Console;
+            if (Upscaler != null) c.Upscaler = Upscaler;
+            if (Scale != null) c.Scale = Scale;
+            if (FrameGen != null) c.FrameGen = FrameGen;
+        }
+    }
+
+    /// Ce que le joueur a choisi de mesurer.
+    sealed class BenchmarkPlan
+    {
+        public string Title, Resolution;
+        /// La résolution telle que le lanceur la garde ("native" comprise).
+        public string Choice;
+        /// Le nombre de passages, au plus.
+        public int Most;
+        /// Une étape qui demande tous les fichiers à télécharger ; null : ceux des réglages du lanceur.
+        public BenchmarkStep Needs;
+        /// L'étape qui suit ces passages ; null quand c'est fini.
+        public Func<List<BenchmarkRun>, BenchmarkStep> Next;
+        /// Le passage dont les réglages sont conseillés ; null : ce test ne conseille rien.
+        public Func<List<BenchmarkRun>, BenchmarkRun> Advice;
+
+        /// Un passage par version de la console, le reste comme dans le lanceur.
+        public static BenchmarkPlan Performance()
+        {
+            BenchmarkStep[] steps =
+            {
+                new BenchmarkStep { Name = "Series S", Key = "series-s", Console = "series-s" },
+                new BenchmarkStep { Name = "Series X", Key = "series-x", Console = "series-x" }
+            };
+            return new BenchmarkPlan
+            {
+                Title = L.T("Test de performance", "Performance test"), Most = steps.Length,
+                Next = kept => kept.Count < steps.Length ? steps[kept.Count] : null
+            };
+        }
+
+        /// Le but : 60 images affichées par seconde, frame gen comprise (à 5 % près, l'écart
+        /// normal entre deux mesures), et « Smooth » comme le dit le compteur F12 : en moyenne
+        /// moins de 1 ms entre la durée d'une image affichée et celle d'avant.
+        public const double Goal = 60, Near = 0.95 * Goal, SmoothMs = 1;
+        /// Les images réelles qu'il faut à la frame gen x2 pour y arriver.
+        public const double Half = Goal / 2;
+        /// Et à la x3, qui montre 60 images avec 20 réelles.
+        public const double Third = Goal / 3;
+        /// Le natif est gardé s'il ne coûte pas plus que ça, en %.
+        public const double MostLost = 20;
+
+        /// En Series S, avec DLSS sur NVIDIA et FSR ailleurs. Part d'ultra qualité sans frame gen, puis :
+        /// - moins de 20 images réelles : performance sans frame gen, gardé s'il en donne 20,
+        ///   sinon ultra performance sans frame gen ; puis frame gen x2 et x3 ;
+        /// - moins de 30 : qualité, frame gen x2 puis x3, et performance x3 si le but n'est pas atteint ;
+        /// - sinon : natif s'il tient (ultra qualité sinon), frame gen x2 puis x3.
+        /// S'arrête dès que le but est atteint : à qualité égale, x2 vaut mieux que x3.
+        /// Conseille la plus belle image parmi les réglages qui atteignent le but, sinon le plus proche.
+        public static BenchmarkPlan Advisor(string upscaler)
+        {
+            return new BenchmarkPlan
+            {
+                Title = L.T("Conseiller en performances", "Performance advisor"), Most = 5,
+                Needs = Preset(upscaler, "0.77", "3x"),
+                Next = kept => { BenchmarkRun best; return Walk(upscaler, kept, out best); },
+                Advice = kept => { BenchmarkRun best; return Walk(upscaler, kept, out best) == null ? best : null; }
+            };
+        }
+
+        /// L'étape qui suit, ou null et le passage conseillé.
+        private static BenchmarkStep Walk(string upscaler, List<BenchmarkRun> kept, out BenchmarkRun best)
+        {
+            best = null;
+            if (kept.Count == 0) return Preset(upscaler, "0.77", "off");
+            BenchmarkRun plain = kept[0];
+            int i = 1;
+            string scale = "0.667";
+            if (plain.Fps < Third)
+            {
+                if (kept.Count == 1) return Preset(upscaler, "0.50", "off");
+                scale = "0.50";
+                i = 2;
+                if (kept[1].Fps < Third)
+                {
+                    if (kept.Count == 2) return Preset(upscaler, "0.333", "off");
+                    scale = "0.333";
+                    i = 3;
+                }
+            }
+            else if (plain.Fps >= Half)
+            {
+                if (kept.Count == 1) return Preset(upscaler, "1.00", "off");
+                if (kept[1].ReachesGoal || 100 * (plain.Fps - kept[1].Fps) / plain.Fps <= MostLost) plain = kept[1];
+                scale = plain.Step.Scale;
+                i = 2;
+            }
+            if (!kept.Any(r => r.ReachesGoal && Image(r.Step.Scale) >= Image(scale)) && kept.Count < i + 2)
+                return Preset(upscaler, scale, kept.Count == i ? "2x" : "3x");
+            // Une première passe tout près de 20 peut tomber ici ou dans la branche d'en dessous.
+            if (scale == "0.667" && kept.Count == i + 2 && !kept.Any(r => r.ReachesGoal)) return Preset(upscaler, "0.50", "3x");
+            best = kept.Where(r => r.ReachesGoal).OrderByDescending(r => Image(r.Step.Scale)).ThenBy(r => r.ShownEach).FirstOrDefault()
+                ?? kept.OrderByDescending(r => Math.Min(r.Shown, Near)).ThenBy(r => r.Jitter).First();
+            return null;
+        }
+
+        private static double Image(string scale) { return double.Parse(scale, CultureInfo.InvariantCulture); }
+
+        private static BenchmarkStep Preset(string upscaler, string scale, string fg)
+        {
+            string quality = scale == "1.00" ? L.T("natif", "native") : scale == "0.77" ? L.T("ultra qualité", "ultra quality") : scale == "0.333" ? L.T("ultra performance", "ultra performance") : scale == "0.50" ? L.T("performance", "performance") : L.T("qualité", "quality");
+            return new BenchmarkStep
+            {
+                Name = upscaler.ToUpperInvariant() + " " + quality + ", " + (fg == "off" ? L.T("sans frame gen", "no frame gen") : "frame gen x" + fg.TrimEnd('x')),
+                Key = upscaler + "-" + scale + "-" + fg, Console = "series-s", Upscaler = upscaler, Scale = scale, FrameGen = fg
+            };
+        }
+    }
+
+    sealed class BenchmarkRun
+    {
+        public BenchmarkStep Step;
+        public double Fps, Low, Worst;
+        /// Fréquence moyenne et température la plus haute de la carte ; 0 si son pilote ne les donne pas.
+        public double Clock, Hottest;
+        public int Compiled, Waits, ShownEach;
+        public bool Interrupted;
+
+        /// Les images affichées par seconde, frame gen comprise.
+        public double Shown { get { return Fps * ShownEach; } }
+        /// L'écart moyen entre la durée d'une image affichée et celle d'avant, en ms ; 0 si l'exe ne le donne pas.
+        public double Jitter;
+        public bool Smooth { get { return Jitter < BenchmarkPlan.SmoothMs; } }
+        public bool ReachesGoal { get { return Shown >= BenchmarkPlan.Near && Smooth; } }
+
+        public string Card { get { return Clock > 0 ? string.Format(CultureInfo.CurrentCulture, "{0:0} MHz, {1:0} °C", Clock, Hottest) : "-"; } }
+
+        /// Un passage où le jeu s'est figé, a compilé, a attendu ses shaders ou a été interrompu ne dit rien des réglages.
+        public bool Disturbed { get { return Interrupted || Compiled > 0 || Waits > 0 || Worst >= Benchmark.FreezeMs; } }
+
+        /// La dernière ligne de resultats.csv, d'après les noms de sa première ligne ; null s'il n'y en a pas.
+        public static BenchmarkRun Read(string csv, int already)
+        {
+            if (!File.Exists(csv)) return null;
+            string[] lines = File.ReadAllLines(csv, Encoding.UTF8).Where(l => l.Trim().Length > 0).ToArray();
+            if (lines.Length < 2 + already) return null;
+            string[] head = lines[0].Split(';'), v = lines[lines.Length - 1].Split(';');
+            if (v.Length != head.Length) return null;
+            Func<string, string> of = name => { int i = Array.IndexOf(head, name); return i < 0 ? "" : v[i]; };
+            BenchmarkRun r = new BenchmarkRun();
+            int compiled, waits, shown;
+            if (!Number(of("images_s"), out r.Fps) || !Number(of("bas_1pct"), out r.Low) || !Number(of("pire_ms"), out r.Worst) || r.Fps <= 0) return null;
+            if (int.TryParse(of("pipelines_compiles"), out compiled)) r.Compiled = compiled;
+            if (int.TryParse(of("attentes_shaders"), out waits)) r.Waits = waits;
+            r.ShownEach = int.TryParse(of("affichees_par_image"), out shown) ? shown : 1;
+            if (!Number(of("horloge_mhz"), out r.Clock) || !Number(of("temperature_max"), out r.Hottest)) r.Clock = r.Hottest = 0;
+            if (!Number(of("irregularite_ms"), out r.Jitter)) r.Jitter = 0;
+            r.Interrupted = of("interrompu") == "oui";
+            return r;
+        }
+
+        private static bool Number(string text, out double value)
+        {
+            return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+        }
+    }
+
+    sealed class Benchmark
+    {
+        public const int Retries = 2;
+        public const double FreezeMs = 500;
+        /// Un passage dure 3 à 4 minutes : au-delà de celle-ci, le jeu est bloqué. Large, pour un disque lent.
+        public const int MostMinutes = 15;
+
+        /// Ce que le launcher affiche ; la fin, avec un message si tout n'a pas été fait.
+        public event Action<string> Progress;
+        public event Action<string> Ended;
+        /// Les passages retenus, un par étape du plan et dans l'ordre, et ceux refaits.
+        public readonly List<BenchmarkRun> Kept = new List<BenchmarkRun>();
+        public int Redone;
+
+        [DllImport("user32.dll")]
+        private static extern bool AllowSetForegroundWindow(int pid);
+
+        public readonly BenchmarkPlan Plan;
+        private readonly string _root, _dir, _data, _results, _exe;
+        private readonly Func<BenchmarkStep, KeyValuePair<Dictionary<string, string>, List<string>>> _build;
+        private Dictionary<string, string> _env;
+        private List<string> _args;
+        private BenchmarkStep _step;
+        private Process _shell;
+        private System.Windows.Forms.Timer _timer;
+        private int _lines;
+        private bool _stopped, _over, _late;
+        private readonly Stopwatch _since = new Stopwatch();
+
+        /// `build` donne les variables et les arguments de lancement d'une étape.
+        public Benchmark(string root, string exe, BenchmarkPlan plan, Func<BenchmarkStep, KeyValuePair<Dictionary<string, string>, List<string>>> build)
+        {
+            Plan = plan;
+            _root = root;
+            _dir = Path.Combine(root, "benchmark");
+            _data = Path.Combine(_dir, "data");
+            _results = Path.Combine(_dir, @"resultats\" + DateTime.Now.ToString("yyyy-MM-dd_HHmmss", CultureInfo.InvariantCulture));
+            _exe = exe;
+            _build = build;
+        }
+
+        /// Les réglages de l'étape, et ce que tous les passages ont en commun.
+        private void Set(BenchmarkStep step)
+        {
+            var built = _build(step);
+            _step = step;
+            _env = new Dictionary<string, string>(built.Key, StringComparer.OrdinalIgnoreCase);
+            _args = new List<string>(built.Value);
+            // (amertune-env.ini passe après les réglages : il ne doit pas changer ce qui est mesuré.)
+            _args[_args.IndexOf("--console") + 1] = step.Console;
+            _env["LARP_RESOLUTION"] = Plan.Resolution;
+            if (step.Upscaler != null) _env["LARP_UPSCALER"] = step.Upscaler;
+            if (step.Scale != null) _env["LARP_UPSCALER_SCALE"] = step.Scale;
+            if (step.FrameGen != null) _env["LARP_FRAME_GENERATION"] = step.FrameGen;
+            _env["LARP_BENCH"] = "play";
+            _env["LARP_BENCH_SEQUENCE"] = Path.Combine(_dir, "sequence.txt");
+            _env["LARP_BENCH_RESULTS"] = _results;
+            _env["LARP_BENCH_LABEL"] = step.Key;
+            _env["LARP_DATA_DIR"] = _data;
+            _env["LARP_PROFILES"] = "0";
+            _env["LARP_RADIO"] = "0";
+            _env["LARP_DISCORD"] = "0";
+            _env["LARP_CONTROLS"] = "pad";
+            // Le détail dynamique ramène toujours vers les mêmes images par seconde : il cacherait les écarts.
+            _env.Remove("LARP_DYN_LOD");
+        }
+
+        public static bool Available(string root)
+        {
+            return Directory.Exists(Path.Combine(root, @"benchmark\partie")) && File.Exists(Path.Combine(root, @"benchmark\sequence.txt"));
+        }
+
+        public static bool GameRunning()
+        {
+            foreach (Process p in Process.GetProcesses())
+            {
+                try
+                {
+                    string n = p.ProcessName;
+                    if (n.Equals("larp", StringComparison.OrdinalIgnoreCase) || n.StartsWith("larp-", StringComparison.OrdinalIgnoreCase)) return true;
+                }
+                catch { }
+                finally { p.Dispose(); }
+            }
+            return false;
+        }
+
+        public void Start()
+        {
+            _timer = new System.Windows.Forms.Timer { Interval = 500 };
+            _timer.Tick += (s, e) => Tick();
+            try { Set(Plan.Next(Kept)); Launch(); }
+            catch (Exception ex) { End(L.T("Benchmark impossible :\n", "The benchmark could not run:\n") + ex.Message); }
+        }
+
+        /// Arrêt demandé : ferme le jeu lancé ici, et lui seul.
+        public void Stop()
+        {
+            _stopped = true;
+            Kill();
+        }
+
+        private void Kill()
+        {
+            Process p = _shell;
+            if (p == null) return;
+            try
+            {
+                if (p.HasExited) return;
+                using (Process k = Process.Start(new ProcessStartInfo("taskkill", "/T /F /PID " + p.Id.ToString(CultureInfo.InvariantCulture)) { CreateNoWindow = true, UseShellExecute = false }))
+                    if (k != null) k.WaitForExit(5000);
+            }
+            catch { }
+        }
+
+        private void Launch()
+        {
+            Directory.CreateDirectory(_results);
+            Directory.CreateDirectory(Path.Combine(_root, "logs"));
+            Fresh();
+            int n = Kept.Count + 1, redo = Redone;
+            string log = Path.Combine(_root, @"logs\benchmark-" + (Kept.Count + Redone + 1).ToString(CultureInfo.InvariantCulture) + ".log");
+            ProcessStartInfo psi = new ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                Arguments = string.Format("/c \"\"{0}\" {1} > \"{2}\" 2>&1\"", _exe, string.Join(" ", _args), log),
+                WorkingDirectory = _root, UseShellExecute = false, CreateNoWindow = true
+            };
+            foreach (string k in psi.EnvironmentVariables.Keys.Cast<string>().ToArray())
+                if (k.StartsWith("LARP_", StringComparison.OrdinalIgnoreCase) || k.Equals("MIMALLOC_PURGE_DELAY", StringComparison.OrdinalIgnoreCase)) psi.EnvironmentVariables.Remove(k);
+            foreach (var kv in _env) psi.EnvironmentVariables[kv.Key] = kv.Value;
+            // Le jeu se met devant lui-même : Windows ne le permet que si le lanceur l'autorise.
+            try { AllowSetForegroundWindow(-1); } catch { }
+            _shell = Process.Start(psi);
+            _late = false;
+            _since.Restart();
+            if (Progress != null)
+                Progress(string.Format((Plan.Advice != null ? L.T("Passage {0} ({1} au plus) : {3}{2}. Ne touche à rien, le jeu se ferme tout seul.", "Run {0} ({1} at most): {3}{2}. Leave everything alone, the game closes by itself.") : L.T("Passage {0} sur {1} : {3}{2}. Ne touche à rien, le jeu se ferme tout seul.", "Run {0} of {1}: {3}{2}. Leave everything alone, the game closes by itself.")), n, Plan.Most,
+                    redo > 0 ? string.Format(redo > 1 ? L.T(" ({0} refaits)", " ({0} done again)") : L.T(" ({0} refait)", " ({0} done again)"), redo) : "", _step.Name));
+            _timer.Start();
+        }
+
+        private void Tick()
+        {
+            if (_over) return;
+            bool running = false;
+            try { running = !_shell.HasExited; } catch { }
+            if (running)
+            {
+                if (!_late && _since.Elapsed.TotalMinutes >= MostMinutes) { _late = true; Kill(); }
+                // (Si le jeu ne se laisse pas fermer, le lanceur ne reste pas bloqué avec lui.)
+                else if (_late && _since.Elapsed.TotalMinutes >= MostMinutes + 1) End(_stopped ? null : TooLong());
+                return;
+            }
+            _timer.Stop();
+            try { _shell.Dispose(); } catch { }
+            _shell = null;
+            if (_stopped) { End(null); return; }
+            try
+            {
+                BenchmarkRun r = BenchmarkRun.Read(Path.Combine(_results, "resultats.csv"), _lines);
+                if (r == null)
+                {
+                    End(_late ? TooLong() : L.T("Le jeu s'est fermé avant la fin du passage : benchmark arrêté.", "The game closed before the end of the run: benchmark stopped."));
+                    return;
+                }
+                _lines++;
+                r.Step = _step;
+                if (!r.Disturbed)
+                {
+                    Kept.Add(r);
+                    BenchmarkStep next = Plan.Next(Kept);
+                    if (next == null) { End(null); return; }
+                    Set(next);
+                }
+                else
+                {
+                    if (Redone >= Retries)
+                    {
+                        End(Kept.Count > 0
+                            ? L.T("Trop de passages perturbés : le résultat est incomplet.", "Too many disturbed runs: the result is not complete.")
+                            : L.T("Tous les passages ont été perturbés (jeu figé, shaders pas encore prêts ou autre fenêtre devant) : relance le benchmark.", "Every run was disturbed (game frozen, shaders not ready yet or another window in front): run the benchmark again."));
+                        return;
+                    }
+                    Redone++;
+                }
+                Launch();
+            }
+            catch (Exception ex) { End(L.T("Benchmark arrêté :\n", "Benchmark stopped:\n") + ex.Message); }
+        }
+
+        private static string TooLong()
+        {
+            return string.Format(L.T("Le passage n'était pas terminé après {0} minutes : benchmark arrêté.\nLance le jeu une fois normalement pour vérifier qu'il arrive en partie, puis recommence sans toucher aux autres fenêtres.",
+                "The run was not over after {0} minutes: benchmark stopped.\nStart the game normally once to check that it gets in game, then try again and leave the other windows alone."), MostMinutes);
+        }
+
+        private void End(string error)
+        {
+            if (_over) return;
+            _over = true;
+            _timer.Stop();
+            _timer.Dispose();
+            if (Kept.Count > 0) try { File.WriteAllText(Path.Combine(_results, "resume.txt"), Summary(), new UTF8Encoding(true)); } catch { }
+            if (Ended != null) Ended(error);
+        }
+
+        /// benchmark\data refait d'après benchmark\partie : chaque passage part de la même partie.
+        private void Fresh()
+        {
+            for (int i = 0; ; i++)
+            {
+                try { if (Directory.Exists(_data)) Directory.Delete(_data, true); break; }
+                // (Un antivirus peut encore tenir un fichier juste après la fermeture du jeu.)
+                catch (IOException) { if (i >= 10) throw; Thread.Sleep(300); }
+                catch (UnauthorizedAccessException) { if (i >= 10) throw; Thread.Sleep(300); }
+            }
+            Copy(Path.Combine(_dir, "partie"), _data);
+        }
+
+        private static void Copy(string from, string to)
+        {
+            Directory.CreateDirectory(to);
+            foreach (string f in Directory.GetFiles(from))
+            {
+                string dst = Path.Combine(to, Path.GetFileName(f));
+                File.Copy(f, dst, true);
+                File.SetAttributes(dst, FileAttributes.Normal);
+            }
+            foreach (string d in Directory.GetDirectories(from)) Copy(d, Path.Combine(to, Path.GetFileName(d)));
+        }
+
+        // ---------------- Résultat ----------------
+
+        public bool IsAdvisor { get { return Plan.Advice != null; } }
+
+        /// Le passage conseillé, une fois le test allé au bout ; sinon null.
+        public BenchmarkRun Advice { get { return Plan.Advice != null ? Plan.Advice(Kept) : null; } }
+
+        /// Ce que le dernier passage perd ou gagne sur le premier, en % ; null s'il en manque.
+        public string Gap()
+        {
+            if (Kept.Count < 2 || Plan.Advice != null) return null;
+            BenchmarkRun a = Kept[0], b = Kept[Kept.Count - 1];
+            double gap = 100 * (b.Fps - a.Fps) / a.Fps;
+            if (Math.Abs(gap) < 5)
+                return string.Format(L.T("{0} et {1} : pas de différence nette (moins de 5 %).", "{0} and {1}: no clear difference (under 5%)."), a.Step.Name, b.Step.Name);
+            return string.Format(CultureInfo.CurrentCulture, gap < 0
+                ? L.T("{0} donne {2:0} % d'images en moins que {1}.", "{0} gives {2:0}% fewer frames than {1}.")
+                : L.T("{0} donne {2:0} % d'images en plus que {1}.", "{0} gives {2:0}% more frames than {1}."), b.Step.Name, a.Step.Name, Math.Abs(gap));
+        }
+
+        private string Env(string name, string otherwise)
+        {
+            string v;
+            return _env.TryGetValue(name, out v) ? v : otherwise;
+        }
+
+        public string Settings()
+        {
+            string upscaler = Env("LARP_UPSCALER", "off"), fg = Env("LARP_FRAME_GENERATION", "off");
+            List<string> parts = new List<string> { Env("LARP_RESOLUTION", "?") };
+            // Le conseiller change le reste d'un passage à l'autre.
+            if (Plan.Advice != null) parts.Insert(0, "Series S");
+            else
+            {
+                parts.Add(upscaler == "off" ? L.T("sans mise à l'échelle", "no upscaler") : upscaler.ToUpperInvariant() + " " + Env("LARP_UPSCALER_SCALE", "?"));
+                parts.Add(fg == "off" ? L.T("sans frame gen", "no frame gen") : "frame gen x" + fg.TrimEnd('x'));
+            }
+            if (Env("LARP_TIER_A_TUNE", "") == "1") parts.Add(L.T("verrou 6 Go", "6 GB lock"));
+            else if (_args.Contains("--card-budget")) parts.Add(L.T("verrou 8 Go", "8 GB lock"));
+            return string.Join(", ", parts.ToArray());
+        }
+
+        public string Pc()
+        {
+            return string.Format(CultureInfo.CurrentCulture, "{0} ({1:0.#} {2}), {3}", Gpu.Name, Gpu.VramGb, L.T("Go", "GB"), Cpu.Name.Trim());
+        }
+
+        /// Le texte à coller dans Discord.
+        public string Summary()
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("Amertune " + Updater.InstalledVersion(_root) + " - " + Plan.Title.ToLowerInvariant());
+            foreach (BenchmarkRun r in Kept)
+            {
+                sb.Append(string.Format(CultureInfo.CurrentCulture, L.T("{0} : {1:0.0} images réelles par seconde (1 % le plus lent : {2:0.0})", "{0}: {1:0.0} real frames per second (1% low: {2:0.0})"), r.Step.Name, r.Fps, r.Low));
+                sb.AppendLine(r.Clock > 0 ? ", " + r.Card : "");
+            }
+            BenchmarkRun advice = Advice;
+            if (advice != null) sb.AppendLine(string.Format(CultureInfo.CurrentCulture, L.T("Réglage conseillé : {0} ({1:0} images affichées par seconde)", "Recommended: {0} ({1:0} shown frames per second)"), advice.Step.Name, advice.Shown));
+            sb.AppendLine(Pc());
+            sb.Append(Settings());
+            return sb.ToString();
+        }
+    }
+
+    /// Ce que le benchmark va mesurer : la résolution, puis un des deux tests.
+    sealed class BenchmarkSetup : NeonForm
+    {
+        public BenchmarkPlan Plan;
+        private const int Wide = 480;
+
+        public BenchmarkSetup(string[] resolutions, string current, string native)
+        {
+            AsDialog("Benchmark");
+            Grid t = new Grid(1) { Padding = Theme.Pad(20, 18, 20, 16) };
+            Controls.Add(t);
+            Card card = new Card(L.T("Résolution du test", "Test resolution"), 1);
+            ComboBox res = new NeonCombo(Wide - 28);
+            res.Items.AddRange(resolutions.Select(x => x == "native" ? native : x).ToArray());
+            res.SelectedIndex = Math.Max(0, Array.IndexOf(resolutions, current));
+            card.Controls.Add(res, 0, 1);
+            t.Controls.Add(card);
+
+            Button test = Big(t, L.T("TEST DE PERFORMANCE", "PERFORMANCE TEST"), L.T("2 passes", "2 runs"));
+            Note(t, L.T("Mesure les versions Series S et Series X, environ 7 minutes.", "Measures the Series S and Series X versions, about 7 minutes."));
+            Button advice = Big(t, L.T("CONSEILLER EN PERFORMANCES", "PERFORMANCE ADVISOR"), L.T("5 passes max", "5 runs at most"));
+            string upscaler = Gpu.IsNvidia ? "dlss" : "fsr";
+            Note(t, string.Format(L.T("Cherche la plus belle image pour 60 images par seconde fluides avec {0} et la frame gen, en Series S. 20 minutes au plus.",
+                "Finds the best picture for a smooth 60 frames per second with {0} and frame gen, in Series S. 20 minutes at most."), upscaler.ToUpperInvariant()));
+
+            Label rest = Note(t, L.T("Les autres réglages sont ceux du lanceur. Le jeu se lance et se ferme tout seul : ne touche ni à la manette ni au clavier. Tes sauvegardes ne sont pas utilisées.",
+                "The other settings are the launcher's. The game starts and closes by itself: leave the pad and the keyboard alone. Your saves are not used."));
+            rest.Margin = Theme.Pad(0, 4, 0, 12);
+
+            Button cancel = new NeonButton(L.T("Annuler", "Cancel"), Look.Outline) { DialogResult = DialogResult.Cancel, Anchor = AnchorStyles.Right, Margin = Padding.Empty };
+            t.Controls.Add(cancel);
+            CancelButton = cancel;
+            Action<BenchmarkPlan> choose = plan =>
+            {
+                Rectangle b = Screen.PrimaryScreen.Bounds;
+                plan.Choice = plan.Resolution = resolutions[res.SelectedIndex];
+                if (plan.Choice == "native") plan.Resolution = b.Width.ToString(CultureInfo.InvariantCulture) + "x" + b.Height.ToString(CultureInfo.InvariantCulture);
+                Plan = plan;
+                DialogResult = DialogResult.OK;
+            };
+            test.Click += (s, e) => choose(BenchmarkPlan.Performance());
+            advice.Click += (s, e) => choose(BenchmarkPlan.Advisor(upscaler));
+        }
+
+        /// Un grand bouton : le nom du test à gauche, son nombre de passes à droite.
+        private static Button Big(Grid t, string name, string runs)
+        {
+            Button b = new NeonButton(name, Look.Sun) { Side = runs, AutoSize = false, Size = new Size(Theme.S(Wide), Theme.S(52)), AccessibleName = name + ", " + runs, Margin = Theme.Pad(0, 2, 0, 4) };
+            t.Controls.Add(b);
+            return b;
+        }
+
+        private static Label Note(Grid t, string text)
+        {
+            Label l = Theme.Small(text, Wide);
+            l.Margin = Theme.Pad(0, 0, 0, 14);
+            t.Controls.Add(l);
+            return l;
+        }
+    }
+
+    /// Le résultat du benchmark, et de quoi le copier.
+    sealed class BenchmarkDialog : NeonForm
+    {
+        public BenchmarkDialog(Benchmark b)
+        {
+            AsDialog(L.T("Résultat du benchmark", "Benchmark result"));
+            const int wide = 560;
+            Grid t = new Grid(1) { Padding = Theme.Pad(20, 14, 20, 16) };
+            Controls.Add(t);
+            t.Controls.Add(new GlowText(b.Plan.Title, 24) { Margin = Theme.Pad(-8, 0, 0, 4) });
+
+            BenchmarkRun advice = b.Advice;
+            bool advisor = b.IsAdvisor;
+            Card card = new Card(!advisor ? L.T("Images réelles par seconde", "Real frames per second") : advice != null ? L.T("Réglage conseillé pour ton PC", "Recommended for your PC") : L.T("Test incomplet : pas de réglage conseillé.", "Test not complete: no recommendation."), 1) { MinimumSize = new Size(Theme.S(wide), 0) };
+            if (advice != null) card.Controls.Add(new GlowText(advice.Step.Name, 22) { Margin = Theme.Pad(-8, 0, 0, 10) });
+            Row big = new Row { Margin = Theme.Pad(0, 0, 0, 10) };
+            foreach (BenchmarkRun r in advisor ? new List<BenchmarkRun>() : b.Kept)
+            {
+                Grid one = new Grid(1) { Margin = Theme.Pad(0, 0, 44, 0) };
+                one.Controls.Add(Theme.Text(r.Step.Name));
+                one.Controls.Add(new GlowText(r.Fps.ToString("0.0", CultureInfo.CurrentCulture), 44) { Margin = Theme.Pad(-8, 0, 0, 0) });
+                big.Controls.Add(one);
+            }
+            if (!advisor) card.Controls.Add(big);
+
+            ResultTable runs = new ResultTable(4);
+            if (advisor)
+            {
+                runs.Line(true, L.T("Réglage", "Settings"), L.T("Images réelles/s", "Real frames/s"), L.T("Images affichées/s", "Shown frames/s"), L.T("Fluide", "Smooth"));
+                foreach (BenchmarkRun r in b.Kept)
+                {
+                    if (r == advice) runs.Chosen = runs.RowCount;
+                    runs.Line(false, (r == advice ? "▸ " : "") + r.Step.Name, r.Fps.ToString("0.0", CultureInfo.CurrentCulture), r.Shown.ToString("0", CultureInfo.CurrentCulture), r.Smooth ? L.T("oui", "yes") : L.T("non", "no"));
+                }
+            }
+            else runs.Line(true, L.T("Version", "Version"), L.T("1 % le plus lent", "1% low"), L.T("Pire image", "Worst frame"), L.T("Carte graphique", "Graphics card"));
+            foreach (BenchmarkRun r in advisor ? new List<BenchmarkRun>() : b.Kept)
+                runs.Line(false, r.Step.Name, r.Low.ToString("0.0", CultureInfo.CurrentCulture), r.Worst.ToString("0", CultureInfo.CurrentCulture) + " ms", r.Card);
+            runs.Wide(0);
+            card.Controls.Add(runs);
+            t.Controls.Add(card);
+
+            string note = b.Gap() ?? "";
+            if (advice != null)
+                note = advice.ReachesGoal
+                    ? L.T("Ce réglage arrive à 60 images affichées par seconde, fluides, avec la plus belle image possible.", "These settings reach a smooth 60 shown frames per second, with the best picture possible.")
+                    : L.T("Aucun réglage testé n'arrive à 60 images affichées par seconde fluides : c'est celui qui s'en approche le plus.", "No tested settings reach a smooth 60 shown frames per second: these come closest.");
+            if (!advisor)
+                note += (note.Length > 0 ? "\n" : "") + L.T("Pour comparer d'autres réglages, mesure-les l'un juste après l'autre. Moins de 5 % d'écart : pas de conclusion.",
+                    "To compare other settings, measure one right after the other. A gap under 5%: no conclusion.");
+            if (b.Redone > 0) note += (note.Length > 0 ? "\n" : "") + string.Format(L.T("Passages refaits car perturbés : {0}.", "Disturbed runs done again: {0}."), b.Redone);
+            if (note.Length > 0)
+            {
+                Label said = Theme.Text(note);
+                said.MaximumSize = new Size(Theme.S(wide), 0);
+                said.Margin = Theme.Pad(0, 0, 0, 8);
+                t.Controls.Add(said);
+            }
+            t.Controls.Add(Theme.Small(b.Pc() + "\n" + b.Settings(), wide));
+
+            Row buttons = new Row { FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill, Margin = Theme.Pad(0, 12, 0, 0) };
+            Button close = new NeonButton(L.T("Fermer", "Close"), Look.Outline) { DialogResult = DialogResult.OK };
+            Button copy = new NeonButton(L.T("Copier", "Copy"), Look.Outline);
+            copy.Click += (s, e) =>
+            {
+                try { Clipboard.SetText(b.Summary()); copy.Text = L.T("Copié", "Copied"); }
+                catch (ExternalException) { copy.Text = L.T("Réessaie", "Try again"); }
+            };
+            buttons.Controls.Add(close);
+            buttons.Controls.Add(copy);
+            if (advice != null) buttons.Controls.Add(new NeonButton(L.T("Appliquer ces réglages", "Apply these settings"), Look.Sun) { DialogResult = DialogResult.Yes });
+            t.Controls.Add(buttons);
+            AcceptButton = copy;
+            CancelButton = close;
+        }
+    }
+
+    // ------------------------------------------------------------------------
     // Mises à jour depuis les releases GitHub du dépôt.
     // La version installée est dans version.txt (écrit par tools\make-release.ps1).
     // ------------------------------------------------------------------------
@@ -1960,7 +2752,7 @@ namespace Amertune
 
         // Fichiers et dossiers de l'utilisateur, jamais touchés par une mise à jour.
         private static readonly string[] Keep = { "amertune-launcher.ini", "amertune-env.ini", "game-dir.txt", "amertune-jouer.cmd", "amertune-menage.ps1" };
-        private static readonly string[] KeepDirs = { "data/", "cache/", "logs/", "mods/", "Ma musique/", "My music/" };
+        private static readonly string[] KeepDirs = { "data/", "cache/", "logs/", "mods/", "benchmark/data/", "benchmark/resultats/", "Ma musique/", "My music/" };
 
         public static string InstalledVersion(string root)
         {
@@ -2179,7 +2971,189 @@ namespace Amertune
         }
     }
 
-    sealed class ShortcutDialog : Form
+    /// Un message au style du lanceur, avec les choix et les réponses d'un MessageBox.
+    sealed class NeonMessage : NeonForm
+    {
+        private readonly string _text;
+
+        public static DialogResult Show(IWin32Window owner, string text, string title, MessageBoxButtons buttons, MessageBoxIcon icon)
+        {
+            return Show(owner, text, title, buttons, icon, MessageBoxDefaultButton.Button1);
+        }
+
+        public static DialogResult Show(IWin32Window owner, string text, string title, MessageBoxButtons buttons, MessageBoxIcon icon, MessageBoxDefaultButton first)
+        {
+            using (NeonMessage m = new NeonMessage(text, title, buttons, icon, first == MessageBoxDefaultButton.Button2 ? 1 : 0))
+            {
+                (icon == MessageBoxIcon.Information ? System.Media.SystemSounds.Asterisk : icon == MessageBoxIcon.Warning ? System.Media.SystemSounds.Exclamation : System.Media.SystemSounds.Hand).Play();
+                DialogResult r = m.ShowDialog(owner);
+                // Fermer la fenêtre d'une question sans « Annuler » vaut non.
+                return r == DialogResult.Cancel && buttons == MessageBoxButtons.YesNo ? DialogResult.No : r;
+            }
+        }
+
+        public NeonMessage(string text, string title, MessageBoxButtons buttons, MessageBoxIcon icon, int first)
+        {
+            AsDialog(title);
+            _text = text;
+            KeyPreview = true;
+            Grid page = new Grid(1) { Padding = Theme.Pad(20, 18, 20, 16) };
+            Controls.Add(page);
+            Card card = new Card(null, 2) { MinimumSize = new Size(Theme.S(340), 0) };
+            card.Controls.Add(new Badge(icon) { Margin = Theme.Pad(0, 2, 16, 0) }, 0, 0);
+            Grid lines = new Grid(1) { Anchor = AnchorStyles.Left };
+            foreach (string line in text.Replace("\r", "").TrimEnd('\n').Split('\n'))
+            {
+                Label l = Theme.Text(line.Length == 0 ? " " : line);
+                l.MaximumSize = new Size(Theme.S(480), 0);
+                l.ForeColor = line.StartsWith("✔") ? Theme.Good : line.StartsWith("⚠") ? Theme.Warn : line.StartsWith("✖") ? Theme.Bad : Theme.Ink;
+                lines.Controls.Add(l);
+            }
+            card.Controls.Add(lines, 1, 0);
+            page.Controls.Add(card);
+
+            Row row = new Row { FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill, Margin = Theme.Pad(0, 2, 0, 0) };
+            List<KeyValuePair<string, DialogResult>> choices = new List<KeyValuePair<string, DialogResult>>();
+            if (buttons == MessageBoxButtons.OK) choices.Add(new KeyValuePair<string, DialogResult>("OK", DialogResult.OK));
+            else
+            {
+                choices.Add(new KeyValuePair<string, DialogResult>(L.T("Oui", "Yes"), DialogResult.Yes));
+                choices.Add(new KeyValuePair<string, DialogResult>(L.T("Non", "No"), DialogResult.No));
+                if (buttons == MessageBoxButtons.YesNoCancel) choices.Add(new KeyValuePair<string, DialogResult>(L.T("Annuler", "Cancel"), DialogResult.Cancel));
+            }
+            Button last = null;
+            for (int i = choices.Count - 1; i >= 0; i--)
+            {
+                Button b = new NeonButton(choices[i].Key, i == first ? Look.Sun : Look.Outline) { DialogResult = choices[i].Value, MinimumSize = new Size(Theme.S(92), 0), TabIndex = i };
+                row.Controls.Add(b);
+                if (i == first) { AcceptButton = b; Load += (s, e) => ActiveControl = b; }
+                if (last == null) last = b;
+            }
+            CancelButton = last;
+            page.Controls.Add(row);
+        }
+
+        /// Ctrl+C copie le texte, comme dans un message de Windows.
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (!e.Control || e.KeyCode != Keys.C) return;
+            try { Clipboard.SetText(Text + "\r\n\r\n" + _text.Replace("\r", "").Replace("\n", "\r\n")); }
+            catch (ExternalException) { }
+        }
+    }
+
+    /// Le choix d'un dossier : les disques et leurs dossiers, ou un chemin tapé.
+    sealed class FolderDialog : NeonForm
+    {
+        private readonly TreeView _tree;
+        private readonly TextBox _path;
+
+        /// Le dossier choisi.
+        public string SelectedPath { get { return _path.Text.Trim().Trim('"'); } }
+
+        public FolderDialog(string what, string current)
+        {
+            AsDialog(L.T("Choisir un dossier", "Pick a folder"));
+            Grid page = new Grid(1) { Padding = Theme.Pad(20, 18, 20, 16) };
+            Controls.Add(page);
+            Card card = new Card(null, 1);
+            Label said = Theme.Text(what);
+            said.MaximumSize = new Size(Theme.S(480), 0);
+            card.Controls.Add(said);
+            _tree = new FolderTree(480, 340);
+            card.Controls.Add(_tree);
+            _path = new TextBox { Width = Theme.S(480), BorderStyle = BorderStyle.FixedSingle, BackColor = Theme.Field, ForeColor = Theme.Ink, Font = Theme.Body(13.5), Margin = Theme.Pad(0, 2, 0, 2), AccessibleName = L.T("Chemin du dossier", "Folder path") };
+            card.Controls.Add(_path);
+            page.Controls.Add(card);
+
+            Row row = new Row { FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill, Margin = Theme.Pad(0, 2, 0, 0) };
+            Button cancel = new NeonButton(L.T("Annuler", "Cancel"), Look.Outline) { DialogResult = DialogResult.Cancel };
+            Button ok = new NeonButton("OK", Look.Sun) { MinimumSize = new Size(Theme.S(92), 0), DialogResult = DialogResult.OK };
+            row.Controls.Add(cancel);
+            row.Controls.Add(ok);
+            page.Controls.Add(row);
+            AcceptButton = ok;
+            CancelButton = cancel;
+            _path.TextChanged += (s, e) => ok.Enabled = Exists(SelectedPath);
+
+            Place(L.T("Bureau", "Desktop"), Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
+            Place(L.T("Documents", "Documents"), Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
+            Place(L.T("Téléchargements", "Downloads"), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"));
+            foreach (DriveInfo d in DriveInfo.GetDrives()) Disk(d);
+            _tree.BeforeExpand += (s, e) => Fill(e.Node);
+            // (L'arbre choisit de lui-même une ligne en recevant le focus : seul un geste compte.)
+            _tree.AfterSelect += (s, e) => { if (e.Action != TreeViewAction.Unknown) _path.Text = (string)e.Node.Tag; };
+            _path.Text = current;
+            ok.Enabled = Exists(SelectedPath);
+            Shown += (s, e) => { Follow(current); _tree.Focus(); };
+        }
+
+        private static bool Exists(string path)
+        {
+            try { return path.Length > 0 && Path.IsPathRooted(path) && Directory.Exists(path); }
+            catch (ArgumentException) { return false; }
+        }
+
+        private void Place(string name, string path)
+        {
+            if (Exists(path)) _tree.Nodes.Add(Node(name, path, 0));
+        }
+
+        private void Disk(DriveInfo d)
+        {
+            string letter = d.Name.TrimEnd('\\'), label = "";
+            // Un disque réseau absent bloquerait la fenêtre : il garde sa lettre, sans son nom.
+            try { if (d.DriveType != DriveType.Network) { if (!d.IsReady) return; label = d.VolumeLabel; } }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            _tree.Nodes.Add(Node(label.Length == 0 ? letter : label + " (" + letter + ")", d.Name, 1));
+        }
+
+        private static TreeNode Node(string name, string path, int image)
+        {
+            TreeNode n = new TreeNode(name, image, image) { Tag = path };
+            n.Nodes.Add("");
+            return n;
+        }
+
+        /// Les sous-dossiers d'un dossier, lus quand on l'ouvre.
+        private void Fill(TreeNode n)
+        {
+            if (n.Nodes.Count != 1 || n.Nodes[0].Tag != null) return;
+            _tree.BeginUpdate();
+            n.Nodes.Clear();
+            try
+            {
+                foreach (DirectoryInfo d in new DirectoryInfo((string)n.Tag).GetDirectories().OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase))
+                    if ((d.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0) n.Nodes.Add(Node(d.Name, d.FullName, 0));
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            _tree.EndUpdate();
+        }
+
+        /// Ouvre l'arbre jusqu'à `path`.
+        private void Follow(string path)
+        {
+            if (!Exists(path)) return;
+            string full = Path.GetFullPath(path).TrimEnd('\\') + "\\";
+            TreeNode at = _tree.Nodes.Cast<TreeNode>().FirstOrDefault(n => n.ImageIndex == 1 && full.StartsWith((string)n.Tag, StringComparison.OrdinalIgnoreCase));
+            TreeNode found = at;
+            while (at != null)
+            {
+                found = at;
+                if (((string)at.Tag).TrimEnd('\\').Length + 1 >= full.Length) break;
+                Fill(at);
+                at = at.Nodes.Cast<TreeNode>().FirstOrDefault(n => full.StartsWith(((string)n.Tag).TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase));
+            }
+            if (found == null) return;
+            _tree.SelectedNode = found;
+            found.EnsureVisible();
+        }
+    }
+
+    sealed class ShortcutDialog : NeonForm
     {
         private readonly Config _cfg;
         private readonly CheckedListBox _list;
@@ -2188,32 +3162,24 @@ namespace Amertune
         public ShortcutDialog(Config cfg)
         {
             _cfg = cfg;
-            Text = L.T("Raccourci de lancement", "Launch shortcut");
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = MinimizeBox = false;
-            StartPosition = FormStartPosition.CenterParent;
-            AutoScaleMode = AutoScaleMode.Dpi;
-            Font = new Font("Segoe UI", 9f);
-            AutoSize = true;
-            AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            AsDialog(L.T("Raccourci de lancement", "Launch shortcut"));
+            Grid page = new Grid(1) { Padding = Theme.Pad(20, 18, 20, 16) };
+            Controls.Add(page);
+            Card t = new Card(null, 1);
+            page.Controls.Add(t);
 
-            TableLayoutPanel t = new TableLayoutPanel { ColumnCount = 1, AutoSize = true, Padding = new Padding(12), Dock = DockStyle.Fill };
-            Controls.Add(t);
-
-            t.Controls.Add(new Label
-            {
-                Text = L.T("Le raccourci posé sur le Bureau lance un fichier .cmd fait d'après ces choix. Applis à fermer pendant la partie :",
-                           "The desktop shortcut runs a .cmd file made from these choices. Apps to close while playing:"),
-                AutoSize = true, MaximumSize = new Size(460, 0)
-            });
-            _list = new CheckedListBox { CheckOnClick = true, Width = 460, Height = 300, IntegralHeight = false };
+            Label what = Theme.Text(L.T("Le raccourci posé sur le Bureau lance un fichier .cmd fait d'après ces choix. Applis à fermer pendant la partie :",
+                                        "The desktop shortcut runs a .cmd file made from these choices. Apps to close while playing:"));
+            what.MaximumSize = new Size(Theme.S(480), 0);
+            t.Controls.Add(what);
+            _list = new NeonList(480, 276);
             HashSet<string> chosen = new HashSet<string>(cfg.CutApps.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).Select(x => x.Trim()));
             foreach (AppGroup g in AppGroups.All) _list.Items.Add(g, chosen.Contains(g.Id));
             t.Controls.Add(_list);
 
-            FlowLayoutPanel quick = new FlowLayoutPanel { AutoSize = true };
-            Button all = new Button { Text = L.T("Tout cocher", "Check all"), AutoSize = true };
-            Button none = new Button { Text = L.T("Tout décocher", "Uncheck all"), AutoSize = true };
+            Row quick = new Row { Margin = Theme.Pad(-4, 0, 0, 8) };
+            Button all = new NeonButton(L.T("Tout cocher", "Check all"), Look.Small);
+            Button none = new NeonButton(L.T("Tout décocher", "Uncheck all"), Look.Small);
             all.Click += (s, e) => { for (int i = 0; i < _list.Items.Count; i++) _list.SetItemChecked(i, true); };
             none.Click += (s, e) => { for (int i = 0; i < _list.Items.Count; i++) _list.SetItemChecked(i, false); };
             quick.Controls.Add(all);
@@ -2225,19 +3191,15 @@ namespace Amertune
             _intro = Check(t, L.T("Passer l'intro", "Skip the intro"), cfg.SkipIntro);
             _bypass = Check(t, L.T("Lancer le jeu directement, sans ouvrir le lanceur", "Start the game directly, without opening the launcher"), cfg.Bypass);
 
-            t.Controls.Add(new Label
-            {
-                Text = L.T("Fermer des services demande les droits administrateur : Windows le demandera au lancement. Tout est rétabli à la fermeture du jeu, sauf le plan d'alimentation.",
-                           "Closing services needs administrator rights: Windows asks at launch. Everything comes back when the game closes, except the power plan."),
-                AutoSize = true, MaximumSize = new Size(460, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(3, 8, 3, 8)
-            });
+            page.Controls.Add(Theme.Small(L.T("Fermer des services demande les droits administrateur : Windows le demandera au lancement. Tout est rétabli à la fermeture du jeu, sauf le plan d'alimentation.",
+                                              "Closing services needs administrator rights: Windows asks at launch. Everything comes back when the game closes, except the power plan."), 508));
 
-            FlowLayoutPanel buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill };
-            Button ok = new Button { Text = L.T("Créer le raccourci", "Create the shortcut"), AutoSize = true, DialogResult = DialogResult.OK };
-            Button cancel = new Button { Text = L.T("Annuler", "Cancel"), AutoSize = true, DialogResult = DialogResult.Cancel };
+            Row buttons = new Row { FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill, Margin = Theme.Pad(0, 12, 0, 0) };
+            Button ok = new NeonButton(L.T("Créer le raccourci", "Create the shortcut"), Look.Sun) { DialogResult = DialogResult.OK };
+            Button cancel = new NeonButton(L.T("Annuler", "Cancel"), Look.Outline) { DialogResult = DialogResult.Cancel };
             buttons.Controls.Add(ok);
             buttons.Controls.Add(cancel);
-            t.Controls.Add(buttons);
+            page.Controls.Add(buttons);
             AcceptButton = ok;
             CancelButton = cancel;
             ok.Click += (s, e) => Store();
@@ -2245,7 +3207,7 @@ namespace Amertune
 
         private static CheckBox Check(TableLayoutPanel t, string text, bool on)
         {
-            CheckBox c = new CheckBox { Text = text, Checked = on, AutoSize = true, MaximumSize = new Size(460, 0) };
+            CheckBox c = new NeonCheck(text) { Checked = on, MaximumSize = new Size(Theme.S(480), 0) };
             t.Controls.Add(c);
             return c;
         }

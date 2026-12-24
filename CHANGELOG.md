@@ -4,6 +4,18 @@
 
 # Français
 
+## 1.4.2
+
+- **Trouver le meilleur réglage pour son PC.** Le bouton BENCHMARK du launcher ouvre un conseiller en performances : il essaie jusqu'à 5 réglages et garde la plus belle image possible à 60 images par seconde fluides, frame generation comprise. Un clic applique le réglage conseillé. 20 minutes au plus.
+- **Comparer Series S et Series X sur son PC.** Le test de performance rejoue la même minute de jeu dans les deux versions et donne les images réelles par seconde, le 1 % le plus lent, la fréquence et la température de la carte. Environ 7 minutes, résultat à copier pour le partager.
+- **Les sauvegardes ne sont pas utilisées** : le benchmark a sa propre partie, et le jeu se lance et se ferme tout seul.
+- **Un launcher redessiné** aux couleurs du logo, sur deux colonnes : tous les réglages tiennent dans une seule fenêtre moins haute, y compris sur les petits écrans.
+- **La fluidité dans le titre de la fenêtre du jeu** : « Amertune - GTA VI » et les images affichées par seconde, frame gen comprise, avec « Smooth » quand le rythme est régulier, sans ouvrir le compteur F12.
+- **Mémoire vidéo mieux libérée** quand la carte est presque pleine, avec moins de déplacements de textures inutiles (d'après AMER 6.0.2).
+- **Un cas de plantage évité** : le jeu continue quand un script cherche un élément dont le modèle est absent (d'après VODKA 0.9.1).
+
+Mise à jour : décompresser par-dessus l'installation existante, les sauvegardes sont conservées. Dans un nouveau dossier, copier l'ancien dossier `data` pour les retrouver. Pas de recompilation des shaders depuis la 1.3.0.
+
 ## 1.4.1
 
 - **Sa propre musique à la radio du jeu.** Une station « Ma musique » s'ajoute à la roue des radios, sans en remplacer aucune. Elle joue les morceaux du joueur dans un ordre aléatoire, avec leur titre et leur artiste sous la roue, et suit le volume radio du jeu. Aucun fichier du jeu n'est modifié.
@@ -86,6 +98,18 @@ Mise à jour : décompresser par-dessus l'installation existante, les sauvegarde
 
 
 # English
+
+## 1.4.2
+
+- **Find the best settings for one's own PC.** The launcher's BENCHMARK button opens a performance advisor: it tries up to 5 settings and keeps the best picture that still gives a smooth 60 frames per second, frame generation included. One click applies the recommended settings. 20 minutes at most.
+- **Compare Series S and Series X on one's own PC.** The performance test replays the same minute of play in both versions and gives the real frames per second, the 1% low, and the card's clock and temperature. About 7 minutes, with a result to copy and share.
+- **Saves are not used**: the benchmark has its own, and the game starts and closes by itself.
+- **A redrawn launcher** in the logo's colours, in two columns: every setting fits in one shorter window, small screens included.
+- **Smoothness in the game window's title**: "Amertune - GTA VI" and the shown frames per second, frame generation included, with "Smooth" when the pace is even, without opening the F12 counter.
+- **Video memory released sooner** when the card is nearly full, with fewer needless texture moves (from AMER 6.0.2).
+- **One crash case avoided**: the game goes on when a script searches for something whose model is missing (from VODKA 0.9.1).
+
+Updating: extract over the existing install, saves are kept. In a new folder, copy the old `data` folder to get them back. No shader recompile needed from 1.3.0.
 
 ## 1.4.1
 

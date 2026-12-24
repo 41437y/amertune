@@ -10,6 +10,7 @@ mod screen;
 mod small;
 pub(super) mod toast;
 
+pub(crate) use screen::Pace;
 pub(super) use screen::frame as screen_frame;
 
 use std::collections::VecDeque;

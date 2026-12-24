@@ -126,7 +126,7 @@ pub(crate) fn activity_json(info: Option<&SaveInfo>, started: u64) -> String {
     let state = match (mission, info.and_then(|i| i.completion)) {
         (Some(m), Some(c)) => format!("{m} ({c:.1} %)"),
         (Some(m), None) => m.to_owned(),
-        (None, _) => "En jeu".to_owned(),
+        (None, _) => larp_core::i18n::text("discord.playing").to_owned(),
     };
     format!(
         r#"{{"details":"{}","state":"{}","timestamps":{{"start":{started}}},"assets":{{"large_image":"amertune","large_text":"amertune"}},"instance":false}}"#,
@@ -257,6 +257,9 @@ mod tests {
         let a = activity_json(Some(&info), 42);
         assert!(a.contains(r#""state":"A \"quoted\" one (3.2 %)""#) || a.contains(r#"(3.3 %)"#), "{a}");
         assert!(a.contains(r#""start":42"#));
-        assert!(activity_json(None, 1).contains("En jeu"));
+        // In the player's language: the text, not its key.
+        let playing = activity_json(None, 1);
+        assert!(playing.contains(r#""state":""#) && !playing.contains(r#""state":"""#), "{playing}");
+        assert!(!playing.contains("discord.playing"), "{playing}");
     }
 }

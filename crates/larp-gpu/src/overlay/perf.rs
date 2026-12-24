@@ -193,7 +193,7 @@ fn session(t: u32) -> u32 {
 /// Frame generation now: frames shown for each of the title's (0: off), its name, whether it is
 /// AMD's (one added to each), and whether Streamline presents the generated frames (our presents
 /// then count only the title's).
-pub(super) fn generation() -> (u32, &'static str, bool, bool) {
+pub(crate) fn generation() -> (u32, &'static str, bool, bool) {
     if crate::xefg::presents() {
         let n = crate::xefg::status().map_or(0, |(_, shown)| shown);
         return if n > 1 { (n, "XeSS", false, true) } else { (0, "", false, true) };
@@ -241,7 +241,7 @@ pub(crate) use sampler::frame;
 
 /// Frame times (ms) for the 1% low, 0.1% low, and longest frame. Both F9
 /// panels use the mean duration of the slowest fraction of title frames.
-pub(super) fn frame_lows(times: impl ExactSizeIterator<Item = f32>) -> Option<[f32; 3]> {
+pub(crate) fn frame_lows(times: impl ExactSizeIterator<Item = f32>) -> Option<[f32; 3]> {
     let count = times.len();
     if count < 100 {
         return None;

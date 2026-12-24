@@ -946,8 +946,7 @@ fn wait_for(p: &Arc<Pending>, frame: u64) {
     if long_in_play(waited, holding_input()) {
         // Said for the first 16 and then at each power of two: which pipeline
         // a frame of the world stood for, and whether this thread made it.
-        static SAID: AtomicU64 = AtomicU64::new(0);
-        let nth = SAID.fetch_add(1, Ordering::Relaxed) + 1;
+        let nth = LONG_WAITS.fetch_add(1, Ordering::Relaxed) + 1;
         if nth <= 16 || nth.is_power_of_two() {
             let (from_blob, compiled) = super::blobs::in_play_counts();
             tracing::info!(
@@ -988,6 +987,14 @@ fn wait_for(p: &Arc<Pending>, frame: u64) {
 /// A wait for a pipeline long enough to be seen as a hitch (lowered from
 /// 250 ms to 50 ms so silent 100-240 ms first-visit PSO stalls are never hidden).
 const LONG_WAIT: Duration = Duration::from_millis(50);
+
+/// The waits [`long_in_play`] so far.
+static LONG_WAITS: AtomicU64 = AtomicU64::new(0);
+
+/// How many waits for a pipeline were long enough, in play, to be seen as a hitch.
+pub(crate) fn long_waits() -> u64 {
+    LONG_WAITS.load(Ordering::Relaxed)
+}
 
 /// Whether a wait of `waited` is said in the log ([`wait_for`]): a long one
 /// once the title has its input (while it is held at its menu every draw
@@ -1627,6 +1634,11 @@ static HOLD: AtomicBool = AtomicBool::new(false);
 /// are made beside the title.
 pub fn holding_input() -> bool {
     HOLD.load(Ordering::Relaxed)
+}
+
+/// Whether the pipelines of earlier runs are all queued and made: the start-up loading is over.
+pub(crate) fn start_up_over() -> bool {
+    LISTED_QUEUED.load(Ordering::Relaxed) && !HOLD.load(Ordering::Relaxed)
 }
 
 const HOLD_EMPTY: Duration = Duration::from_secs(3);

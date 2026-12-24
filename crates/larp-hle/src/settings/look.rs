@@ -881,7 +881,7 @@ fn help_of(s: &State, item: Option<&Item>) -> (String, String, Vec<(String, bool
         Some(&Item::Opt(o)) => {
             let opt = &s.opts[o];
             // The default named for whose it is: the game's or the layer's.
-            let layer = opt.def.target.layer_default().is_some();
+            let layer = opt.def.layer_default().is_some();
             let short = larp_core::i18n::text(if layer { "menu.value.default" } else { "menu.value.title" });
             let shown = opt.display_text(None);
             let whose = t(if layer { "look.default.layer_name" } else { "look.default.title_name" });
@@ -917,7 +917,7 @@ fn help_of(s: &State, item: Option<&Item>) -> (String, String, Vec<(String, bool
             }
             if opt.env.is_none() {
                 // What the first value, the default, is.
-                let key = if opt.def.target.layer_default().is_some() { "look.default.layer" } else { "look.default.title" };
+                let key = if opt.def.layer_default().is_some() { "look.default.layer" } else { "look.default.title" };
                 notes.push(format!("	{}", t(key)));
             }
             if s.manager.is_none() && opt.def.target.in_block() {

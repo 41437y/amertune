@@ -6,7 +6,7 @@
 //! in the timing run every submission is waited for, so CPU and GPU never
 //! overlap there.
 
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Devices::Display::{
@@ -16906,7 +16906,7 @@ impl Headline {
     }
 }
 
-/// The frame rate, shown in the window's caption every second and logged
+/// The frame rate, shown in the window's title every second ([`title_text`]) and logged
 /// every few seconds.
 struct Meter {
     since: std::time::Instant,
@@ -16924,10 +16924,16 @@ struct Meter {
     /// ([`Meter::intervals_line`]).
     presented: Option<std::time::Instant>,
     intervals: Vec<u32>,
-    /// The caption the window had, once read.
-    caption: Option<Vec<u16>>,
+    /// The frames shown while the title's window is in front, as F12's counter counts them,
+    /// for the window's title.
+    pace: crate::overlay::Pace,
+    /// Whether the window is in front and the frames shown for each of the title's, as logged.
+    front_and_shown: Option<(bool, u32)>,
     plots: Plots,
 }
+
+/// A frame this long (in microseconds) is a hitch at any setting.
+const LONG_FRAME_US: u32 = 100_000;
 
 impl Meter {
     fn new() -> Self {
@@ -16941,7 +16947,8 @@ impl Meter {
             logged: now,
             presented: None,
             intervals: Vec::new(),
-            caption: None,
+            pace: Default::default(),
+            front_and_shown: None,
             plots: Plots::new(),
         }
     }
@@ -16987,13 +16994,25 @@ impl Meter {
     /// Counts a frame at `now`, also allowing the meter's interval boundaries
     /// to be tested without depending on how long the test machine takes.
     fn frame_at(&mut self, hwnd: HWND, now: std::time::Instant) {
+        let shown = crate::overlay::perf::generation().0;
         if let Some(before) = self.presented.replace(now) {
-            self.intervals.push((now - before).as_micros().min(u128::from(u32::MAX)) as u32);
+            let us = (now - before).as_micros().min(u128::from(u32::MAX)) as u32;
+            self.intervals.push(us);
+            crate::bench::frame(us, shown);
+            if us >= LONG_FRAME_US {
+                tracing::info!("a long frame: {} ms", us / 1000);
+            }
         }
         #[cfg(feature = "diagnostics")]
         tracing::trace!(target: "larp_gpu::frame", token = crate::frame::current(), "present: counted");
         #[cfg(feature = "diagnostics")]
         crate::copystat::presented();
+        // Behind another window DLSS-G shows only the title's own frames: the window's title is
+        // read there (Alt+Tab), and is to say what the player had in play.
+        let front = crate::bench::in_front();
+        if front {
+            self.pace.frame(now, shown);
+        }
         self.frames += 1;
         self.line_frames += 1;
         self.plots.frame();
@@ -17113,6 +17132,7 @@ impl Meter {
             busy,
         );
         crate::overlay::perf::second(busy, copy_mb);
+        crate::bench::second(busy);
         crate::hostmem::second();
         crate::placedrt::second();
         crate::keptagain::second();
@@ -17330,18 +17350,16 @@ impl Meter {
                 }
             }
         }
-        if self.caption.is_none() {
-            // The window's own text, read without a message.
-            let mut buffer = vec![0u16; 512];
-            // SAFETY: a window handle and a buffer of that length.
-            let n = unsafe { InternalGetWindowText(hwnd, &mut buffer) };
-            buffer.truncate(n.max(0) as usize);
-            self.caption = Some(buffer);
+        if self.front_and_shown.replace((front, shown)) != Some((front, shown)) {
+            tracing::info!(front, shown, "the title's window, and the frames shown for each of its own");
         }
-        let Some(caption) = &self.caption else { return };
-        let text = format!(" | AMER {} {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame", build_name());
-        let mut text: Vec<u16> = caption.iter().copied().chain(text.encode_utf16()).collect();
-        text.push(0);
+        // The window given a title: another's is written at once, then only what is in front.
+        static TITLED: AtomicUsize = AtomicUsize::new(0);
+        let first = TITLED.swap(hwnd.0 as usize, Ordering::Relaxed) != hwnd.0 as usize;
+        if !front && !first {
+            return;
+        }
+        let text: Vec<u16> = title_text(self.pace.shown()).encode_utf16().chain([0]).collect();
         // Setting the text waits for the window's thread (a title thread,
         // which may not pump for a while), so a thread of ours does it and
         // presenting never waits; it takes the newest text when free.
@@ -17367,7 +17385,15 @@ impl Meter {
     }
 }
 
-/// The release this executable was built as, for the window's caption and the log: what
+/// The window's title: "Amertune - GTA VI - Smooth 60 fps", the rate and "Smooth" as F12's
+/// counter says them, and neither while no frame counts yet (a load). The name is ours: the
+/// title's own window is named "Americas".
+fn title_text(shown: Option<(f64, bool)>) -> String {
+    let rate = shown.map(|(fps, smooth)| format!(" - {}{fps:.0} fps", if smooth { "Smooth " } else { "" }));
+    format!("Amertune - GTA VI{}", rate.unwrap_or_default())
+}
+
+/// The release this executable was built as, for the log: what
 /// `LARP_BUILD` said when it was compiled (a release build sets it, as `v1.2.4-amd`), or
 /// "dev" for any other build.
 pub fn build_name() -> &'static str {
@@ -17380,6 +17406,27 @@ pub fn build_name() -> &'static str {
 #[cfg(test)]
 mod headline_tests {
     use super::*;
+
+    #[test]
+    fn the_windows_title_says_the_counters_rate() {
+        assert_eq!(title_text(Some((60.0, true))), "Amertune - GTA VI - Smooth 60 fps");
+        assert_eq!(title_text(Some((45.0, false))), "Amertune - GTA VI - 45 fps");
+        assert_eq!(title_text(None), "Amertune - GTA VI");
+    }
+
+    #[test]
+    fn the_windows_title_counts_the_generated_frames() {
+        // 24 real frames a second: alone, with one and with two generated for each (60 at most).
+        for (times, says) in [(1, "Smooth 24 fps"), (2, "Smooth 48 fps"), (3, "Smooth 60 fps")] {
+            let mut pace = crate::overlay::Pace::default();
+            let mut at = std::time::Instant::now();
+            for _ in 0..180 {
+                at += std::time::Duration::from_micros(41_667);
+                pace.frame(at, times);
+            }
+            assert_eq!(title_text(pace.shown()), format!("Amertune - GTA VI - {says}"));
+        }
+    }
 
     #[test]
     fn the_build_name_is_never_empty() {
@@ -19859,6 +19906,11 @@ fn title_window() -> Option<HWND> {
 
 /// The window the swap chain shows the picture in; 0 before there is one.
 static SHOWN_IN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The window the title is shown in, 0 with none.
+pub(crate) fn shown_window() -> usize {
+    SHOWN_IN.load(Ordering::Acquire)
+}
 
 /// Client-area dimensions (`[width, height]`) of the window the swap chain presents into.
 pub(crate) fn shown_client_size() -> Option<[u32; 2]> {
