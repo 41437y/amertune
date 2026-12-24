@@ -16,7 +16,7 @@ AMER is built on top of the work of upstream developers and community contributo
 
 ## amertune
 
-amertune is a fork of AMER by **41437** ([41437y/amertune](https://github.com/41437y/amertune)), GNU GPL v3.0 or later. It adds first-person aiming, fields of view and camera cycling, the F12 counter, per-CPU builds and Amertune Launcher (`launcher-tune/`), and ports:
+amertune is a project of its own, born from [AMER](https://github.com/MorizBrasco/amer), by **41437** and **Claude** ([41437y/amertune](https://github.com/41437y/amertune)), GNU GPL v3.0 or later. It adds first-person aiming, fields of view and camera cycling, the F12 counter, per-CPU builds and Amertune Launcher (`launcher-tune/`), and ports:
 
 - **[nogueiraaaabb/aura](https://github.com/nogueiraaaabb/aura)** (GNU GPL v3.0 or later) — dynamic object detail distance (`LARP_DYN_LOD`), console instruction patching for CPUs without SSE4a / MONITORX / CLZERO (`crates/larp-loader/src/console_insn.rs`), and frame thread priority.
 - **[rdtg/native-settings](https://git.gtahub.st/rdtg/native-settings)** 0.2.1 (GNU GPL v3.0), after LARP and [fxceless/bbc-mods](https://github.com/fxceless/bbc-mods) — the F10 menu's tabs in the game's own Settings screen: its widgets and hooks (`crates/larp-hle/src/native_settings/`).

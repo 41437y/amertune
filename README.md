@@ -2,8 +2,8 @@
 
 # amertune
 
-Fork d'[AMER](https://github.com/MorizBrasco/amer) pensé pour les configurations modestes : plus d'images par seconde, moins de saccades, et le confort d'une vraie édition PC, sans toucher à la qualité d'image.<br/>
-An [AMER](https://github.com/MorizBrasco/amer) fork built for modest PCs: more frames per second, fewer stutters and the comfort of a real PC edition, without lowering image quality.
+amertune est pensé pour les configurations modestes : plus d'images par seconde, moins de saccades, et le confort d'une vraie édition PC, sans toucher à la qualité d'image.<br/>
+amertune is built for modest PCs: more frames per second, fewer stutters and the comfort of a real PC edition, without lowering image quality.
 
 [Français](#français) | [English](#english) | [Historique / Changelog](CHANGELOG.md) | [Crédits / Credits](CREDITS.md) | [GPL-3.0](LICENSE)
 
@@ -32,7 +32,7 @@ An [AMER](https://github.com/MorizBrasco/amer) fork built for modest PCs: more f
 - **Compteur F12** : images réelles et affichées, avec « Smooth » quand le rythme est régulier.
 
 **Image**
-- **Corrections reprises des autres forks** : plus de carrés noirs dans l'ombre du soleil, d'anneaux dans l'ombre des phares, de reflets arc-en-ciel sur les vitres, de fenêtres lointaines qui clignotent la nuit (GimzzyLarp, lmb, AMER 6.0, VODKA).
+- **Corrections reprises d'autres projets** : plus de carrés noirs dans l'ombre du soleil, d'anneaux dans l'ombre des phares, de reflets arc-en-ciel sur les vitres, de fenêtres lointaines qui clignotent la nuit (GimzzyLarp, lmb, AMER 6.0, VODKA).
 - **Vignettage et flou de profondeur retirés** (PengVIn).
 
 **Amertune Launcher**
@@ -146,7 +146,7 @@ GNU GPL v3 ou ultérieure, comme AMER et larp. Le code source est ce dépôt. Le
 - **F12 counter**: real and shown frames, with "Smooth" when the pace is even.
 
 **Image**
-- **Fixes taken from other forks**: no more black squares in sun shadows, rings in headlight shadows, rainbow car windows, or distant windows flickering at night (GimzzyLarp, lmb, AMER 6.0, VODKA).
+- **Fixes taken from other projects**: no more black squares in sun shadows, rings in headlight shadows, rainbow car windows, or distant windows flickering at night (GimzzyLarp, lmb, AMER 6.0, VODKA).
 - **Vignette and depth of field removed** (PengVIn).
 
 **Amertune Launcher**
