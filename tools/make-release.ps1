@@ -8,7 +8,8 @@
       - racine : AmertuneLauncher.exe, version.txt, controls.example.ini, et README.md /
                  CREDITS.md / LICENSE du depot ;
       - bin    : les 5 larp-<famille>.exe, larp.exe (copie de la version x86-64-v3),
-                 SDL3.dll, les DLL Visual C++, D3D12\, shader-replace\ ;
+                 SDL3.dll, les DLL Visual C++, D3D12\, shader-replace\,
+                shader-variants\ (amd\ et standard\, mis en place par le lanceur) ;
       - benchmark : partie\ (la sauvegarde du benchmark) et sequence.txt, rien d'autre.
     S'arrete si un exe contient un chemin de ce PC, ou si un fichier interdit s'est glisse.
     Jamais : DLSS, Streamline, FSR, MFG Unlocker (telecharges par le lanceur),
@@ -65,10 +66,24 @@ Set-Content -LiteralPath (Join-Path $stage "version.txt") -Value $Version -Encod
 foreach ($f in $families) { Copy-One (Join-Path $bin "larp-$f.exe") (Join-Path $stage "bin\larp-$f.exe") }
 Copy-One (Join-Path $bin "larp-x86-64-v3.exe") (Join-Path $stage "bin\larp.exe")
 foreach ($f in @("SDL3.dll", "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll")) { Copy-One (Join-Path $bin $f) (Join-Path $stage "bin\$f") }
-foreach ($d in @("D3D12", "shader-replace")) {
+foreach ($d in @("D3D12", "shader-replace", "shader-variants")) {
     $src = Join-Path $bin $d
     if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination (Join-Path $stage "bin") -Recurse -Force }
 }
+
+# Le zip part avec les shaders standard en place, et les variantes completes : chaque
+# source de shaders\replace-amd, pour les deux tailles de tas, dans amd\ et dans standard\.
+$live = Join-Path $stage "bin\shader-replace"; $variants = Join-Path $stage "bin\shader-variants"; $count = 0
+foreach ($s in Get-ChildItem -LiteralPath (Join-Path $repo "shaders\replace-amd") -Filter "*.hlsl" -File) {
+    foreach ($d in @("", "heap-2097152\")) {
+        $f = "$d$($s.BaseName).dxil"; $count++
+        foreach ($v in @("amd", "standard")) { if (-not (Test-Path -LiteralPath "$variants\$v\$f")) { throw "Shader manquant : shader-variants\$v\$f" } }
+        $h = (Get-FileHash -LiteralPath "$live\$f").Hash
+        if ($h -ne (Get-FileHash -LiteralPath "$variants\standard\$f").Hash) { throw "shader-replace\$f n'est pas le shader standard" }
+        if ($h -eq (Get-FileHash -LiteralPath "$variants\amd\$f").Hash) { throw "shader-variants\amd\$f est le shader standard" }
+    }
+}
+foreach ($v in @("amd", "standard")) { if (@(Get-ChildItem -LiteralPath "$variants\$v" -Recurse -File).Count -ne $count) { throw "Fichier en trop dans shader-variants\$v" } }
 
 # benchmark : ses resultats et ses copies de travail restent ici.
 New-Item -ItemType Directory -Force -Path (Join-Path $stage "benchmark") | Out-Null

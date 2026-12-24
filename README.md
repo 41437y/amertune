@@ -97,7 +97,6 @@ Tout est rétabli à la fermeture du jeu, sauf le plan d'alimentation. Le raccou
 Pour les utilisateurs avancés : chaque ligne `NOM=valeur` d'un fichier `amertune-env.ini`, à côté du launcher, est ajoutée au lancement. La liste complète est dans [docs/environment-variables.md](docs/environment-variables.md). Quelques lignes utiles :
 
 - `LARP_DENSITY=auto` : la foule et la circulation baissent doucement (jusqu'à 75 %, sans toucher aux voitures garées) quand le processeur ne suit plus.
-- `LARP_SHADER_REPLACE=0` : sans les shaders de remplacement d'AMER, à essayer sur AMD si le jeu plante au lancement dans `amdxc64.dll`.
 - `LARP_RADIO=0` : sans la station « Ma musique ». `LARP_PROFILES=0` : sans les profils de sauvegarde. `LARP_ACHIEVEMENTS=0` : sans les succès. `LARP_EXIT_GAME=0` : le « Quitter » du menu pause d'origine.
 
 ## Quelle famille de processeur ?
@@ -224,7 +223,6 @@ Everything is restored when the game closes, except the power plan. The shortcut
 For advanced users: each `NAME=value` line of an `amertune-env.ini` file next to the launcher is added at launch. The full list is in [docs/environment-variables.md](docs/environment-variables.md). A few useful lines:
 
 - `LARP_DENSITY=auto`: crowds and traffic ease off gently (down to 75%, parked cars untouched) when the CPU can't keep up.
-- `LARP_SHADER_REPLACE=0`: without AMER's replacement shaders, worth a try on AMD if the game crashes at launch in `amdxc64.dll`.
 - `LARP_RADIO=0`: without the "My music" station. `LARP_PROFILES=0`: without save profiles. `LARP_ACHIEVEMENTS=0`: without achievements. `LARP_EXIT_GAME=0`: the pause menu's original "Quit".
 
 ## Which CPU family?

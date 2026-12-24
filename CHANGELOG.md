@@ -4,6 +4,13 @@
 
 # Français
 
+## 1.4.3
+
+- **Moins de plantages sur les cartes Radeon récentes.** Certains effets de ray tracing pouvaient bloquer la carte et fermer le jeu en pleine partie (erreur `0x887A0006`). Le launcher reconnaît une carte AMD et met en place des shaders corrigés (d'après VODKA 0.8.0). Correction confirmée pour l'instant par un seul joueur, sur une RX 9060 XT : d'autres plantages restent possibles.
+- **Rien ne change sur NVIDIA et Intel** : le jeu et ses shaders sont ceux de la 1.4.2.
+
+Mise à jour : décompresser par-dessus l'installation existante, les sauvegardes sont conservées. Dans un nouveau dossier, copier l'ancien dossier `data` pour les retrouver. **Carte AMD** : ouvrir le launcher une fois après la mise à jour, même pour jouer ensuite par le raccourci du bureau, et accepter de recompiler les shaders. **NVIDIA et Intel** : pas de recompilation des shaders depuis la 1.3.0.
+
 ## 1.4.2
 
 - **Trouver le meilleur réglage pour son PC.** Le bouton BENCHMARK du launcher ouvre un conseiller en performances : il essaie jusqu'à 5 réglages et garde la plus belle image possible à 60 images par seconde fluides, frame generation comprise. Un clic applique le réglage conseillé. 20 minutes au plus.
@@ -98,6 +105,13 @@ Mise à jour : décompresser par-dessus l'installation existante, les sauvegarde
 
 
 # English
+
+## 1.4.3
+
+- **Fewer crashes on recent Radeon cards.** Some ray tracing effects could hang the card and close the game mid-session (error `0x887A0006`). The launcher recognises an AMD card and puts fixed shaders in place (from VODKA 0.8.0). Confirmed so far by a single player, on an RX 9060 XT: other crashes remain possible.
+- **Nothing changes on NVIDIA and Intel**: the game and its shaders are those of 1.4.2.
+
+Updating: extract over the existing install, saves are kept. In a new folder, copy the old `data` folder to get them back. **AMD card**: open the launcher once after updating, even to play from the desktop shortcut afterwards, and accept the shader recompile. **NVIDIA and Intel**: no shader recompile needed from 1.3.0.
 
 ## 1.4.2
 

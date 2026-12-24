@@ -255,6 +255,123 @@ namespace Amertune
             }
             catch { }
             finally { if (factory != IntPtr.Zero) Marshal.Release(factory); }
+            try { GameVendorId = PickGameVendor(CardsByPreference()); } catch { }
+            if (GameVendorId == 0) GameVendorId = VendorId;
+        }
+
+        /// Une carte telle que Windows la donne au jeu.
+        public sealed class Card
+        {
+            public uint VendorId;
+            public bool Software, D3D12;
+        }
+
+        /// Marque de la carte que le jeu prendra (create_host_device, larp-gpu) : la première
+        /// carte « hautes performances » de Windows qui accepte Direct3D 12. Ce n'est pas
+        /// toujours celle qui a le plus de mémoire. 0 : inconnue.
+        public static uint GameVendorId;
+
+        public static uint PickGameVendor(IEnumerable<Card> cards)
+        {
+            foreach (Card c in cards) if (!c.Software && c.D3D12) return c.VendorId;
+            return 0;
+        }
+
+        [DllImport("d3d12.dll")]
+        private static extern int D3D12CreateDevice(IntPtr adapter, int featureLevel, ref Guid riid, IntPtr device);
+
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        private delegate int EnumAdapterByGpuPreferenceDelegate(IntPtr factory, uint index, int preference, ref Guid riid, out IntPtr adapter);
+
+        [System.Runtime.ExceptionServices.HandleProcessCorruptedStateExceptions, System.Security.SecurityCritical]
+        private static List<Card> CardsByPreference()
+        {
+            List<Card> cards = new List<Card>();
+            Guid factory6 = new Guid("c1b6694f-ff09-44a9-b03c-77900a0a1d17"), adapter1 = new Guid("29038f61-3839-4626-91fd-086879011a05"), device = new Guid("189819f1-1db6-4b57-be54-1821339b85f7");
+            IntPtr factory = IntPtr.Zero;
+            try
+            {
+                if (CreateDXGIFactory1(ref factory6, out factory) != 0 || factory == IntPtr.Zero) return cards;
+                var byPreference = (EnumAdapterByGpuPreferenceDelegate)Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(Marshal.ReadIntPtr(factory), 29 * IntPtr.Size), typeof(EnumAdapterByGpuPreferenceDelegate));
+                for (uint i = 0; i < 16; i++)
+                {
+                    IntPtr adapter;
+                    if (byPreference(factory, i, 2, ref adapter1, out adapter) != 0 || adapter == IntPtr.Zero) break;
+                    try
+                    {
+                        var getDesc = (GetDesc1Delegate)Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(Marshal.ReadIntPtr(adapter), 10 * IntPtr.Size), typeof(GetDesc1Delegate));
+                        DXGI_ADAPTER_DESC1 d;
+                        if (getDesc(adapter, out d) != 0) continue;
+                        Card c = new Card { VendorId = d.VendorId, Software = (d.Flags & 2) != 0 };
+                        // Sans demander le périphérique : Windows dit seulement s'il pourrait le créer.
+                        if (!c.Software) c.D3D12 = D3D12CreateDevice(adapter, 0xc000, ref device, IntPtr.Zero) >= 0;
+                        cards.Add(c);
+                    }
+                    finally { Marshal.Release(adapter); }
+                }
+            }
+            catch { }
+            finally { if (factory != IntPtr.Zero) Marshal.Release(factory); }
+            return cards;
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Shaders selon la marque de la carte : bin\shader-variants\amd (corrigés pour les
+    // cartes AMD) et \standard (les mêmes fichiers du pack de base). Le jeu lit
+    // bin\shader-replace : le lanceur y met ceux de la carte.
+    // ------------------------------------------------------------------------
+    static class ShaderVariants
+    {
+        private const uint Amd = 0x1002;
+
+        /// Met en place les fichiers de la carte `vendor` ; le nombre de fichiers changés.
+        /// Sur AMD, les 12 shaders corrigés (deux tailles chacun). Ailleurs, ceux du pack de base,
+        /// seulement là où se trouve un fichier AMD ou rien : un shader posé à la main reste.
+        /// Un fichier déjà bon n'est pas touché, pas même sa date : rien n'est à recompiler.
+        public static int Apply(string root, uint vendor, Func<bool> gameRunning)
+        {
+            string live = Path.Combine(root, @"bin\shader-replace");
+            string amd = Path.Combine(root, @"bin\shader-variants\amd"), standard = Path.Combine(root, @"bin\shader-variants\standard");
+            if (vendor == 0 || !Directory.Exists(live) || !Directory.Exists(amd) || !Directory.Exists(standard)) return 0;
+            string from = vendor == Amd ? amd : standard;
+            List<string> wanted = new List<string>();
+            foreach (string f in Directory.GetFiles(from, "*.dxil", SearchOption.AllDirectories))
+            {
+                string rel = f.Substring(from.Length + 1), dst = Path.Combine(live, rel);
+                if (Same(f, dst)) continue;
+                if (vendor == Amd || !File.Exists(dst) || Same(Path.Combine(amd, rel), dst)) wanted.Add(rel);
+            }
+            if (wanted.Count == 0) return 0;
+            if (gameRunning()) throw new IOException(L.T("le jeu est en cours. Ferme-le, puis rouvre le lanceur.", "the game is running. Close it, then open the launcher again."));
+            foreach (string rel in wanted) Put(Path.Combine(from, rel), Path.Combine(live, rel));
+            return wanted.Count;
+        }
+
+        private static bool Same(string a, string b)
+        {
+            if (!File.Exists(a) || !File.Exists(b) || new FileInfo(a).Length != new FileInfo(b).Length) return false;
+            return File.ReadAllBytes(a).SequenceEqual(File.ReadAllBytes(b));
+        }
+
+        /// Copie à côté puis échange : le jeu ne voit jamais un fichier à moitié écrit.
+        private static void Put(string src, string dst)
+        {
+            string tmp = dst + ".tmp";
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(dst));
+                File.Copy(src, tmp, true);
+                File.SetAttributes(tmp, FileAttributes.Normal);
+                if (File.Exists(dst))
+                {
+                    File.SetAttributes(dst, FileAttributes.Normal);
+                    File.Replace(tmp, dst, null);
+                }
+                else File.Move(tmp, dst);
+                File.SetLastWriteTimeUtc(dst, File.GetLastWriteTimeUtc(src));
+            }
+            finally { try { if (File.Exists(tmp)) File.Delete(tmp); } catch { } }
         }
     }
 
@@ -636,14 +753,35 @@ namespace Amertune
             if (_cfg.Upscaler == "") _cfg.Upscaler = Gpu.IsNvidia ? "dlss" : "fsr";
             if (!Gpu.IsNvidia && _cfg.Upscaler == "dlss") _cfg.Upscaler = "fsr";
 
+            PlaceShaders();
             BuildUi();
             LoadIntoUi();
             _loading = false;
             RefreshState();
             Updater.CleanupOld();
             MusicFolder.Ensure(_root);
-            Shown += (s, e) => { ResetAmdCacheOnce(); ShowRequirements(true); CheckForUpdate(); };
+            Shown += (s, e) => { SayShaderProblem(); ResetAmdCacheOnce(); ShowRequirements(true); CheckForUpdate(); };
             FormClosing += (s, e) => { _playAfterPreload = false; StopPreload(); if (_bench != null) _bench.Stop(); };
+        }
+
+        // Pourquoi les shaders de la carte n'ont pas pu être mis en place (null : ils le sont).
+        private string _shaderProblem;
+
+        private void PlaceShaders()
+        {
+            _shaderProblem = null;
+            try
+            {
+                if (ShaderVariants.Apply(_root, Gpu.GameVendorId, Benchmark.GameRunning) > 0) _coverageKey = null;
+            }
+            catch (Exception ex) { _shaderProblem = ex.Message; }
+        }
+
+        private void SayShaderProblem()
+        {
+            if (_shaderProblem == null) return;
+            NeonMessage.Show(this, L.T("Les shaders prévus pour cette carte graphique n'ont pas pu être mis en place :\n", "The shaders meant for this graphics card could not be put in place:\n") + _shaderProblem,
+                "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
         /// Ce que le PC a et ce qui lui manque pour jouer. `onlyIfBlocking` : au démarrage,
@@ -1057,6 +1195,8 @@ namespace Amertune
         private void Play()
         {
             if (_preload != null) return;
+            PlaceShaders();
+            SayShaderProblem();
             if (!HasWarmCache())
             {
                 DialogResult r = NeonMessage.Show(this,
@@ -1852,6 +1992,7 @@ namespace Amertune
         private void CompileShaders(bool playAfter)
         {
             if (_preload != null) return;
+            PlaceShaders();
             Prepare((exe, game, generator) => StartPreload(exe, game, generator, playAfter));
         }
 
