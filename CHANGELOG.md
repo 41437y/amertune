@@ -13,7 +13,7 @@
 - **Benchmark : plus de premier passage raté à cause des shaders.** Si les shaders ne sont pas prêts, le launcher propose de les compiler avant. Il charge ensuite la partie une première fois sans mesurer, environ 4 minutes, car le jeu ne demande ses derniers shaders qu'en partie. Cette préparation n'est refaite qu'après une compilation, une mise à jour des shaders ou un changement de pilote.
 - **Conseiller en performances : n'importe quel réglage testé peut être choisi.** Le réglage conseillé est sélectionné au départ. Le réglage choisi s'applique tel quel, ou sert de point de départ avec « Personnaliser ».
 - **Avertissement quand amertune est sur un disque dur**, dans « VÉRIFIER MON PC » et avant de compiler les shaders : la compilation et les chargements y sont bien plus longs. Mieux vaut déplacer le dossier sur un SSD.
-- **La fenêtre s'appelle « Amertune - GTA VI » dès son ouverture.**
+- **La fenêtre du jeu porte le bon titre dès son ouverture.**
 
 Mise à jour : décompresser par-dessus l'installation existante, les sauvegardes sont conservées. Dans un nouveau dossier, copier l'ancien dossier `data` pour les retrouver. **Carte AMD** : ouvrir le launcher une fois après la mise à jour, même pour jouer ensuite par le raccourci du bureau, et accepter de recompiler les shaders. **NVIDIA et Intel** : pas de recompilation des shaders depuis la 1.3.0.
 
@@ -23,7 +23,7 @@ Mise à jour : décompresser par-dessus l'installation existante, les sauvegarde
 - **Comparer Series S et Series X sur son PC.** Le test de performance rejoue la même minute de jeu dans les deux versions et donne les images réelles par seconde, le 1 % le plus lent, la fréquence et la température de la carte. Environ 7 minutes, résultat à copier pour le partager.
 - **Les sauvegardes ne sont pas utilisées** : le benchmark a sa propre partie, et le jeu se lance et se ferme tout seul.
 - **Un launcher redessiné** aux couleurs du logo, sur deux colonnes : tous les réglages tiennent dans une seule fenêtre moins haute, y compris sur les petits écrans.
-- **La fluidité dans le titre de la fenêtre du jeu** : « Amertune - GTA VI » et les images affichées par seconde, frame gen comprise, avec « Smooth » quand le rythme est régulier, sans ouvrir le compteur F12.
+- **La fluidité dans le titre de la fenêtre du jeu** : les images affichées par seconde, frame gen comprise, avec « Smooth » quand le rythme est régulier, sans ouvrir le compteur F12.
 - **Mémoire vidéo mieux libérée** quand la carte est presque pleine, avec moins de déplacements de textures inutiles (d'après AMER 6.0.2).
 - **Un cas de plantage évité** : le jeu continue quand un script cherche un élément dont le modèle est absent (d'après VODKA 0.9.1).
 
@@ -121,7 +121,7 @@ Mise à jour : décompresser par-dessus l'installation existante, les sauvegarde
 - **Benchmark: no more failed first run because of shaders.** If the shaders are not ready, the launcher offers to compile them first. It then loads the save once without measuring, about 4 minutes, because the game only asks for its last shaders once in game. This preparation is only done again after a compile, a shader update or a driver change.
 - **Performance advisor: any tested setting can be picked.** The recommended one is selected at first. The picked setting is applied as is, or used as a starting point with "Customize".
 - **A warning when amertune is on a hard disk**, in "CHECK MY PC" and before compiling the shaders: compiling and loading take much longer there. Moving the folder to an SSD is better.
-- **The window is named "Amertune - GTA VI" as soon as it opens.**
+- **The game window has the right title as soon as it opens.**
 
 Updating: extract over the existing install, saves are kept. In a new folder, copy the old `data` folder to get them back. **AMD card**: open the launcher once after updating, even to play from the desktop shortcut afterwards, and accept the shader recompile. **NVIDIA and Intel**: no shader recompile needed from 1.3.0.
 
@@ -131,7 +131,7 @@ Updating: extract over the existing install, saves are kept. In a new folder, co
 - **Compare Series S and Series X on one's own PC.** The performance test replays the same minute of play in both versions and gives the real frames per second, the 1% low, and the card's clock and temperature. About 7 minutes, with a result to copy and share.
 - **Saves are not used**: the benchmark has its own, and the game starts and closes by itself.
 - **A redrawn launcher** in the logo's colours, in two columns: every setting fits in one shorter window, small screens included.
-- **Smoothness in the game window's title**: "Amertune - GTA VI" and the shown frames per second, frame generation included, with "Smooth" when the pace is even, without opening the F12 counter.
+- **Smoothness in the game window's title**: the shown frames per second, frame generation included, with "Smooth" when the pace is even, without opening the F12 counter.
 - **Video memory released sooner** when the card is nearly full, with fewer needless texture moves (from AMER 6.0.2).
 - **One crash case avoided**: the game goes on when a script searches for something whose model is missing (from VODKA 0.9.1).
 
