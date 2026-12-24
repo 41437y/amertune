@@ -1,96 +1,57 @@
-name: Bug / Crash Report
-description: Report a crash, device removal, audio bug, input issue, or visual glitch (requires logs and hardware info).
-title: "[Bug]: "
-labels: ["bug", "triage"]
+name: Signaler un problème / Report a problem
+description: Plantage, fps bas, bug d'image, jeu qui ne se lance pas. / Crash, low fps, picture bug, game that does not start.
+labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting! **Issues without hardware details and `play.log` / `zip-logs` cannot be diagnosed and may be closed as incomplete.**
-        Please search existing issues first and check the latest release notes before filing.
+        **Ce ticket et ses fichiers sont publics.** N'y mettez rien de personnel, ni aucun fichier du jeu.
+        **This ticket and its files are public.** Leave out anything personal, and any game file.
 
   - type: dropdown
-    id: channel
+    id: type
     attributes:
-      label: Platform & Release Channel
-      description: Which build are you running?
+      label: Quel est le problème ? / What is the problem?
       options:
-        - Windows (NVIDIA) [Stable]
-        - Windows (AMD Radeon) [Test]
-        - Linux / SteamOS / Proton
-        - Built from source
-    validations:
-      required: true
-
-  - type: input
-    id: version
-    attributes:
-      label: Larp Version & Build Commit
-      description: Found in `Larp\BUILD.txt` or the first lines of `play.log`.
-      placeholder: "e.g. v1.1.8 (FULL zip) / main 33974a0"
-    validations:
-      required: true
-
-  - type: dropdown
-    id: profile
-    attributes:
-      label: Console Profile
-      options:
-        - Xbox Series X (series-x.cmd)
-        - Xbox Series S (series-s.cmd)
-        - Custom launch command
-    validations:
-      required: true
-
-  - type: textarea
-    id: hardware
-    attributes:
-      label: Hardware, Driver & OS
-      description: Exact GPU model, exact driver version (or Mesa/Proton version on Linux), CPU, RAM, and OS build.
-      placeholder: |
-        - GPU: e.g. RTX 3070 Ti 8 GB / RX 7900 XT 20 GB
-        - Driver / Mesa / Proton: e.g. NVIDIA 581.xx / Adrenalin 26.11.2 / Mesa 26.3 + Proton Experimental
-        - CPU & RAM: e.g. Ryzen 5 5600X, 32 GB DDR4
-        - OS: e.g. Windows 11 24H2 / Arch Linux / SteamOS
+        - Le jeu plante / The game crashes
+        - Le jeu ne se lance pas / The game does not start
+        - Images par seconde basses ou saccades / Low fps or stutter
+        - Bug d'image ou de son / Picture or sound bug
+        - Launcher
+        - Autre / Other
     validations:
       required: true
 
   - type: textarea
     id: summary
     attributes:
-      label: What Happened & Steps to Reproduce
-      description: Describe clearly what broke, when it happens (startup, shader compile, world entry, after X minutes), and whether it reproduces every run.
+      label: Que s'est-il passé ? / What happened?
+      description: Ce que vous faisiez, au bout de combien de temps, et si ça se reproduit. / What you were doing, after how long, and whether it happens again.
     validations:
       required: true
 
-  - type: textarea
-    id: settings
+  - type: input
+    id: version
     attributes:
-      label: Active Settings, Env Vars & Mods
-      description: List any non-default `settings.ini` options, `LARP_*` env vars, or mods/unlocker (or write "stock / no mods").
-      placeholder: "e.g. DLSS Quality, FG 2x, no mods, nv-profile --mb 2048 applied"
+      label: Version d'amertune / amertune version
+      placeholder: "1.4.3"
+    validations:
+      required: true
+
+  - type: input
+    id: pc
+    attributes:
+      label: Carte graphique, pilote et processeur / Graphics card, driver and processor
+      placeholder: "RTX 3060 8 GB, 621.47, i5-12400F"
     validations:
       required: true
 
   - type: textarea
     id: logs
     attributes:
-      label: Logs (`bin\larp.exe zip-logs` or `play.log`)
+      label: Rapport ou journal / Report or log
       description: |
-        Drag and drop the zip created by `bin\larp.exe zip-logs` (or `logs\play.log` + `data\<title_id>\crashes.log`).
-        For GPU hangs (`0x887A0005` / `0x887A0006` / `-2005270523`), please run once with `LARP_D3D12_DRED=1` and attach that log.
-      placeholder: "Drag and drop zip-logs archive or play.log here"
+        Glissez ici le zip du rapport, ou le fichier `logs\play.log` du dossier d'amertune, avant de relancer le jeu.
+        Drop the report zip here, or the file `logs\play.log` from the amertune folder, before starting the game again.
     validations:
-      required: true
-
-  - type: checkboxes
-    id: checks
-    attributes:
-      label: Pre-Submission Checklist
-      options:
-        - label: I tested on the latest release for my channel (NVIDIA Stable / AMD Test / Linux-Proton).
-          required: true
-        - label: I searched open issues and confirmed this is not a duplicate.
-          required: true
-        - label: My report contains NO copyrighted game files, dumps, keys, or piracy/repack links.
-          required: true
+      required: false
