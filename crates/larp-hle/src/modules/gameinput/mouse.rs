@@ -2712,6 +2712,25 @@ fn map_route(wheel_only: bool, message: u32) -> MapRoute {
     MapRoute { let_go: true, to_map }
 }
 
+#[cfg(all(test, windows))]
+#[test]
+fn the_benchmark_keeps_every_key_and_button_but_alt_f4() {
+    use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+    for vk in [0x0D, 0x12, 0x20, 0x70, 0x74, 0x75, 0x77, 0x78, 0x79, 0x7A, 0x7B] {
+        for m in [wm::WM_KEYDOWN, wm::WM_KEYUP, wm::WM_SYSKEYDOWN, wm::WM_SYSKEYUP] {
+            assert!(locked_message(m, vk), "{m:#x} {vk:#x}");
+        }
+    }
+    for m in [wm::WM_CHAR, wm::WM_SYSCHAR, wm::WM_MOUSEMOVE, wm::WM_LBUTTONDOWN, wm::WM_RBUTTONUP, wm::WM_MBUTTONDOWN, wm::WM_XBUTTONDOWN, wm::WM_MOUSEWHEEL, wm::WM_MOUSEHWHEEL] {
+        assert!(locked_message(m, 0), "{m:#x}");
+    }
+    assert!(!locked_message(wm::WM_SYSKEYDOWN, 0x73) && !locked_message(wm::WM_SYSKEYUP, 0x73));
+    assert!(locked_message(wm::WM_KEYDOWN, 0x73), "F4 alone");
+    for m in [wm::WM_CLOSE, wm::WM_SYSCOMMAND, wm::WM_NCLBUTTONDOWN, wm::WM_ACTIVATE, wm::WM_MOUSEACTIVATE, wm::WM_SETFOCUS, wm::WM_DESTROY, wm::WM_SETCURSOR] {
+        assert!(!locked_message(m, 0), "{m:#x}");
+    }
+}
+
 #[cfg(windows)]
 fn should_hide_pad_cursor(message: u32, lparam: isize, foreground: bool) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging as wm;
@@ -2761,6 +2780,19 @@ fn profiles_message(hwnd: windows_sys::Win32::Foundation::HWND, message: u32, lp
     }
 }
 
+/// The messages of the player's that go no further while the benchmark plays: the keyboard's and
+/// the mouse's over the picture. Alt+F4 and the frame's own messages (its close button) stay.
+#[cfg(windows)]
+fn locked_message(message: u32, wparam: usize) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+    const VK_F4: usize = 0x73;
+    match message {
+        wm::WM_SYSKEYDOWN | wm::WM_SYSKEYUP => wparam != VK_F4,
+        wm::WM_KEYFIRST..=wm::WM_KEYLAST | wm::WM_MOUSEFIRST..=wm::WM_MOUSELAST => true,
+        _ => false,
+    }
+}
+
 #[cfg(windows)]
 pub fn handle_window_message(
     hwnd: windows_sys::Win32::Foundation::HWND,
@@ -2778,10 +2810,14 @@ pub fn handle_window_message(
     } else {
         false
     };
-    if profiles_message(hwnd, message, lparam) {
+    let locked = larp_gpu::bench::locks_input();
+    if locked && locked_message(message, wparam) {
         return true;
     }
-    if !mnk_enabled() {
+    if !locked && profiles_message(hwnd, message, lparam) {
+        return true;
+    }
+    if locked || !mnk_enabled() {
         if owns_capture(target) {
             MAP_RELEASED.store(false, Ordering::Relaxed);
             MENU_CAPTURE.store(MENU_CAP_IDLE, Ordering::Relaxed);

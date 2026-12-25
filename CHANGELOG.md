@@ -4,6 +4,16 @@
 
 # Français
 
+## 1.4.4
+
+- **Moins de blocages quand le jeu affiche un effet pour la première fois.** Certains effets pouvaient figer l'image une à deux secondes, parfois plus. Le launcher fournit maintenant une liste d'effets connus, et le jeu les prépare à son démarrage. Une installation existante en profite tout de suite, une nouvelle à partir du deuxième démarrage. D'autres blocages restent possibles.
+- **Un rapport prêt à envoyer après un plantage.** Une petite fenêtre propose de le préparer, sans nom Windows, nom du PC ni dossiers personnels. Rien n'est envoyé automatiquement, et la fenêtre peut être désactivée.
+- **Un bouton « SIGNALER UN PROBLÈME » dans le launcher**, pour tout le reste.
+- **Benchmark : les commandes sont bloquées pendant le test.** Manette, clavier et souris n'agissent plus sur le jeu, et un bandeau rappelle que ce n'est pas la partie du joueur. Alt+F4 permet d'arrêter. Les sauvegardes du joueur ne sont jamais utilisées ni modifiées.
+- **Avertissement sur les cartes de 6 Go ou moins**, au-dessus du mode Performance : la mémoire peut se remplir dans les scènes chargées. Le launcher propose de passer en Performance, ou de garder son réglage.
+
+Mise à jour : décompresser par-dessus l'installation existante, puis **ouvrir le launcher une fois**, même pour jouer ensuite par le raccourci. Le démarrage suivant est plus long, une seule fois : environ une minute de plus sur le PC d'essai (i5-12400F, SSD), davantage sur un PC plus lent. Pas de recompilation complète depuis la 1.4.3.
+
 ## 1.4.3
 
 - **Moins de plantages sur les cartes Radeon récentes.** Certains effets de ray tracing pouvaient bloquer la carte et fermer le jeu en pleine partie (erreur `0x887A0006`). Le launcher reconnaît une carte AMD et met en place des shaders corrigés (d'après VODKA 0.8.0). Un joueur sur RX 9060 XT est passé d'un plantage après 18 minutes à plusieurs heures de jeu. D'autres plantages restent possibles.
@@ -111,6 +121,16 @@ Mise à jour : décompresser par-dessus l'installation existante, les sauvegarde
 
 
 # English
+
+## 1.4.4
+
+- **Fewer freezes when the game shows an effect for the first time.** Some effects could freeze the picture for one to two seconds, sometimes longer. The launcher now comes with a list of known effects, and the game prepares them as it starts. An existing install benefits right away, a new one from the second start. Other freezes remain possible.
+- **A report ready to send after a crash.** A small window offers to prepare it, without the Windows name, the PC's name or personal folders. Nothing is sent automatically, and the window can be turned off.
+- **A "REPORT A PROBLEM" button in the launcher**, for everything else.
+- **Benchmark: controls are locked during the test.** Controller, keyboard and mouse no longer act on the game, and a banner says that this is not the player's own save. Alt+F4 stops it. The player's saves are never used or changed.
+- **A warning on cards with 6 GB or less**, above Performance mode: the memory can fill up in busy scenes. The launcher offers to switch to Performance, or to keep the current setting.
+
+Updating: extract over the existing install, then **open the launcher once**, even to play from the shortcut afterwards. The next start takes longer, once: about one more minute on the test PC (i5-12400F, SSD), more on a slower PC. No full recompile needed from 1.4.3.
 
 ## 1.4.3
 

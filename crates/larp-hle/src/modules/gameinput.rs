@@ -1089,7 +1089,7 @@ impl State {
             keys.clear();
         }
         let any_pad = pads.iter().any(Option::is_some);
-        let mapped = !blocked && maps_keys();
+        let mapped = !blocked && !larp_gpu::bench::locks_input() && maps_keys();
         if std::mem::replace(&mut self.mapped, mapped) != mapped {
             // Relative mouse packets received during the other device's turn
             // must not all become one turn of the camera on hand-off.
@@ -2068,7 +2068,7 @@ mod menu_share {
     }
 
     static PAGE: LazyLock<Option<&'static Page>> =
-        LazyLock::new(|| if super::super::trainer() { map() } else { None });
+        LazyLock::new(|| if super::super::trainer() && !larp_gpu::bench::locks_input() { map() } else { None });
     static BEAT: Mutex<(u32, Option<Instant>)> = Mutex::new((0, None));
 
     #[cfg(windows)]

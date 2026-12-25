@@ -120,6 +120,9 @@ pub fn key(held: bool) {
 /// poll its input at every moment (at the start, while it loads), and a press then was lost. (A
 /// press is held for longer than that, and the queries are system calls: not made at each present.)
 fn poll_key() {
+    if crate::bench::locks_input() {
+        return;
+    }
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     static LAST: AtomicU64 = AtomicU64::new(0);
     let now = START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64 + 1;

@@ -21074,7 +21074,7 @@ pub fn alt_enter(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lpara
     if !enter || lparam & ALT == 0 || hwnd as usize != SHOWN_IN.load(Ordering::Acquire) {
         return false;
     }
-    if message == WM_SYSKEYDOWN && lparam & REPEAT == 0 {
+    if message == WM_SYSKEYDOWN && lparam & REPEAT == 0 && !crate::bench::locks_input() {
         // On the window's own thread and synchronous: the style and place
         // are changed and `WINDOWED` updated before it returns (only the
         // menu's and the start's switches are posted, as `WM_APP_*`).

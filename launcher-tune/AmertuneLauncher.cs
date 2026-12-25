@@ -15,7 +15,8 @@
 //  - variables en plus dans amertune-env.ini (NOM=valeur, une par ligne) ;
 //  - compilation des shaders sans afficher le jeu (LARP_PRELOAD, comme AMER) ;
 //  - benchmark : la même séquence rejouée plusieurs fois, dans son propre dossier ;
-//  - se ferme dès que la fenêtre du jeu apparaît.
+//  - se ferme dès que la fenêtre du jeu apparaît ;
+//  - après un plantage, propose un rapport (Report.cs).
 //
 // Licence : GNU GPL v3 ou ultérieure, comme AMER.
 // ============================================================================
@@ -52,7 +53,7 @@ namespace Amertune
         private static extern bool SetProcessDPIAware();
 
         [STAThread]
-        static void Main()
+        static void Main(string[] args)
         {
             AppDomain.CurrentDomain.UnhandledException += (s, e) => Crash(e.ExceptionObject as Exception);
             Application.ThreadException += (s, e) => Crash(e.Exception);
@@ -60,8 +61,21 @@ namespace Amertune
             try { SetProcessDPIAware(); } catch { }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            if (args.Length > 0 && args[0] == AfterGame.Option)
+            {
+                // Une panne ici ne doit pas s'ajouter à celle du jeu : elle est notée, rien ne s'affiche.
+                try { AfterGame.Run(LauncherForm.FindRoot(), args); }
+                catch (Exception ex) { Note(ex); }
+                return;
+            }
             try { Application.Run(new LauncherForm()); }
             catch (Exception ex) { Crash(ex); }
+        }
+
+        private static void Note(Exception ex)
+        {
+            string file = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "amertune-launcher-erreur.txt");
+            try { File.WriteAllText(file, DateTime.Now.ToString("s") + Environment.NewLine + ex, Encoding.UTF8); } catch { }
         }
 
         /// Toute erreur imprévue est écrite dans amertune-launcher-erreur.txt et affichée, au lieu d'une fermeture muette.
@@ -391,6 +405,8 @@ namespace Amertune
         public string Resolution = "native";  // native ou LARGEURxHAUTEUR
         public bool OwnsDlc = false;
         public bool LauncherOnly = false;    // pas de raccourci : bouton Jouer dans le lanceur
+        public bool AskReport = true;        // proposer un rapport après un plantage
+        public string VramWarned = "";       // réglages pour lesquels l'avertissement 6 Go a été vu
         // Raccourci de lancement
         public string CutApps = "gamebar,xboxapp,widgets,phonelink,onedrive,edge,winupdate,search,telemetry";
         public bool TrimDiscord = true, PowerPlan = true, Bypass = true;
@@ -422,6 +438,8 @@ namespace Amertune
                         case "resolution": c.Resolution = v; break;
                         case "owns_dlc": c.OwnsDlc = v == "1"; break;
                         case "launcher_only": c.LauncherOnly = v == "1"; break;
+                        case "ask_report": c.AskReport = v != "0"; break;
+                        case "vram_warned": c.VramWarned = v; break;
                         case "cut_apps": c.CutApps = v; break;
                         case "trim_discord": c.TrimDiscord = v == "1"; break;
                         case "power_plan": c.PowerPlan = v == "1"; break;
@@ -450,6 +468,8 @@ namespace Amertune
                 sb.AppendLine("resolution = " + Resolution);
                 sb.AppendLine("owns_dlc = " + (OwnsDlc ? "1" : "0"));
                 sb.AppendLine("launcher_only = " + (LauncherOnly ? "1" : "0"));
+                sb.AppendLine("ask_report = " + (AskReport ? "1" : "0"));
+                sb.AppendLine("vram_warned = " + VramWarned);
                 sb.AppendLine("cut_apps = " + CutApps);
                 sb.AppendLine("trim_discord = " + (TrimDiscord ? "1" : "0"));
                 sb.AppendLine("power_plan = " + (PowerPlan ? "1" : "0"));
@@ -531,6 +551,13 @@ namespace Amertune
                 items.Add(new Item(Warn, string.Format(L.T("{0} (build {1}) : fais les mises à jour Windows (22H2 au moins).", "{0} (build {1}): run Windows Update (22H2 at least)."), name, build), "ms-settings:windowsupdate"));
             else
                 items.Add(new Item(Bad, string.Format(L.T("Windows trop ancien (build {0}) : il faut Windows 10 22H2 ou Windows 11.", "Windows too old (build {0}): Windows 10 22H2 or Windows 11 is needed."), build), "ms-settings:windowsupdate"));
+        }
+
+        /// Mémoire vive, arrondie au Go ; 0 si Windows ne la dit pas.
+        public static double RamGb()
+        {
+            MEMORYSTATUSEX m = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf(typeof(MEMORYSTATUSEX)) };
+            return GlobalMemoryStatusEx(ref m) ? Math.Round(m.ullTotalPhys / (double)GiB) : 0;
         }
 
         private static void CheckMemory(List<Item> items)
@@ -822,6 +849,10 @@ namespace Amertune
             RefreshState();
             Updater.CleanupOld();
             MusicFolder.Ensure(_root);
+            ShortcutUpgrade.Apply(_root);
+            // La liste fournie est ajoutée dès l'ouverture : elle sert aussi à qui joue ensuite par son raccourci.
+            // Le jeu prépare ce qu'elle ajoute à son démarrage suivant, au menu, avec sa barre.
+            Shown += (s, e) => ThreadPool.QueueUserWorkItem(o => AddKnownPipelines());
             Shown += (s, e) => { SayShaderProblem(); ResetAmdCacheOnce(); ShowRequirements(true); CheckForUpdate(); };
             FormClosing += (s, e) => { _playAfterPreload = _benchAfterPreload = false; StopPreload(); if (_bench != null) _bench.Stop(); };
         }
@@ -886,7 +917,7 @@ namespace Amertune
         }
 
         /// Le dossier d'AMER : celui du lanceur, ou son parent s'il est rangé dans un sous-dossier.
-        private static string FindRoot()
+        internal static string FindRoot()
         {
             string dir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd(new[] { '\\' });
             if (Directory.Exists(Path.Combine(dir, "bin"))) return dir;
@@ -917,15 +948,18 @@ namespace Amertune
             Controls.Add(_page);
 
             // En-tête
-            Grid head = new Grid(3) { Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = Theme.Pad(-12, 0, 0, 8) };
+            Grid head = new Grid(4) { Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = Theme.Pad(-12, 0, 0, 8) };
             head.Wide(0);
             head.Controls.Add(new Banner(L.T("par 41437 et Claude", "by 41437 and Claude")), 0, 0);
+            Button report = new NeonButton(L.T("SIGNALER UN PROBLÈME", "REPORT A PROBLEM"), Look.Outline) { Anchor = AnchorStyles.None, Margin = Theme.Pad(0, 3, 8, 3) };
+            report.Click += (s, e) => ReportProblem();
             Button check = new NeonButton(L.T("VÉRIFIER MON PC", "CHECK MY PC"), Look.Outline) { Anchor = AnchorStyles.None };
             check.Click += (s, e) => ShowRequirements(false);
             _btnBench = new NeonButton(BenchText, Look.Outline) { Anchor = AnchorStyles.None, Margin = Theme.Pad(8, 3, 0, 3) };
             _btnBench.Click += (s, e) => { if (_bench != null) _bench.Stop(); else StartBenchmark(); };
-            head.Controls.Add(check, 1, 0);
-            if (Benchmark.Available(_root)) head.Controls.Add(_btnBench, 2, 0);
+            head.Controls.Add(report, 1, 0);
+            head.Controls.Add(check, 2, 0);
+            if (Benchmark.Available(_root)) head.Controls.Add(_btnBench, 3, 0);
             _page.Controls.Add(head, 0, 0);
             _btnUpdate = new NeonButton("", Look.Sun) { Visible = false, Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = Theme.Pad(0, 0, 0, 12) };
             _btnUpdate.Click += (s, e) => RunUpdate();
@@ -1257,6 +1291,7 @@ namespace Amertune
         private void Play()
         {
             if (_preload != null) return;
+            if (!WarnSmallCard()) return;
             PlaceShaders();
             SayShaderProblem();
             if (!HasWarmCache())
@@ -1272,6 +1307,26 @@ namespace Amertune
                 if (r == DialogResult.Yes) { CompileShaders(true); return; }
             }
             Prepare(Launch);
+        }
+
+        /// Prévient une fois par réglage le joueur dont la carte a 6 Go ou moins. Faux : il a fermé la fenêtre, on ne continue pas.
+        private bool WarnSmallCard()
+        {
+            if (!VramWarning.Needed(_cfg, Gpu.VramBytes)) return true;
+            DialogResult r = VramWarning.Ask(this, Gpu.VramBytes);
+            if (r == DialogResult.Cancel) return false;
+            VramWarning.Seen(_cfg);
+            if (r == DialogResult.Yes)
+            {
+                VramWarning.Lighten(_cfg, Gpu.IsNvidia);
+                _loading = true;
+                _cbUpscaler.SelectedIndex = _cfg.Upscaler == "dlss" ? 0 : 1;
+                _cbScale.SelectedIndex = Array.IndexOf(Scales, _cfg.Scale);
+                _loading = false;
+            }
+            _cfg.Save(_cfgPath);
+            RefreshState();
+            return true;
         }
 
         /// Ce qui génère les images avec les réglages actuels.
@@ -1408,6 +1463,8 @@ namespace Amertune
                 NeonMessage.Show(this, L.T("Choisis d'abord le dossier du jeu.", "Pick the game folder first."), "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
+            // (Le raccourci garde les réglages de maintenant.)
+            if (!WarnSmallCard()) return;
             using (ShortcutDialog d = new ShortcutDialog(_cfg))
             {
                 if (d.ShowDialog(this) != DialogResult.OK) return;
@@ -1450,6 +1507,7 @@ namespace Amertune
             Dictionary<string, string> env;
             List<string> args;
             BuildCommand(exe, game, generator, out env, out args);
+            PipelineList.Merge(PipelineDir, Benchmark.GameRunning);
             SetBusy(true, "");
             LaunchWith(exe, env, args);
         }
@@ -1609,13 +1667,19 @@ namespace Amertune
             if (_cfg.SkipIntro) { args.Add("--"); args.Add("-skipToIIS"); }
         }
 
+        // Tenu tant qu'on attend la fenêtre du jeu : un arrêt au démarrage se dit ici, pas dans une seconde fenêtre.
+        private Mutex _starting;
+
         private void LaunchWith(string exe, Dictionary<string, string> env, List<string> args)
         {
             string log = Path.Combine(_root, @"logs\play.log");
+            PlayLogs.Rotate(_root);
+            if (_starting == null) _starting = new Mutex(false, AfterGame.Starting);
             ProcessStartInfo psi = new ProcessStartInfo
             {
                 FileName = "cmd.exe",
-                Arguments = string.Format("/c \"\"{0}\" {1} > \"{2}\" 2>&1\"", exe, string.Join(" ", args), log),
+                // Le lanceur sera fermé quand le jeu s'arrêtera : c'est cmd qui regarde comment (AfterGame).
+                Arguments = string.Format("/c \"\"{0}\" {1} > \"{2}\" 2>&1 & call start \"\" \"{3}\" {4} %^errorlevel%\"", exe, string.Join(" ", args), log, Application.ExecutablePath, AfterGame.Option),
                 WorkingDirectory = _root,
                 UseShellExecute = false,
                 CreateNoWindow = true
@@ -1630,6 +1694,7 @@ namespace Amertune
             try { shell = Process.Start(psi); }
             catch (Exception ex)
             {
+                Started();
                 SetBusy(false, "");
                 NeonMessage.Show(this, L.T("Lancement impossible :\n", "Launch failed:\n") + ex.Message, "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
@@ -1638,6 +1703,29 @@ namespace Amertune
             _progress.Style = ProgressBarStyle.Marquee;
             _lblStatus.Text = L.T("Lancement… le lanceur se fermera dès que le jeu s'affiche.", "Launching… the launcher closes as soon as the game shows up.");
             WaitForGame(shell, exe, log);
+        }
+
+        private void Started() { if (_starting != null) { _starting.Dispose(); _starting = null; } }
+
+        private void StoppedAtStart(string log)
+        {
+            RunEnd end = RunEnd.Read(_root, null);
+            if (end.How == RunEnd.Kind.Unsupported)
+            {
+                using (CrashDialog d = new CrashDialog(_root, end)) d.ShowDialog(this);
+                return;
+            }
+            if (NeonMessage.Show(this,
+                L.T("Le jeu s'est arrêté avant d'afficher sa fenêtre. Fin du journal :\n\n", "The game stopped before showing its window. End of the log:\n\n") + LogTail(log)
+                    + L.T("\n\nPréparer un rapport ?", "\n\nPrepare a report?"),
+                "Amertune", MessageBoxButtons.YesNo, MessageBoxIcon.Error) == DialogResult.Yes)
+                ReportDialog.Open(this, _root, end, "", Report.TypeNoStart);
+        }
+
+        /// Pour tout le reste : images par seconde basses, bug d'image, jeu qui ne se lance pas.
+        private void ReportProblem()
+        {
+            ReportDialog.Open(this, _root, RunEnd.Read(_root, null), "", null);
         }
 
         /// Attend la fenêtre du jeu, puis ferme le lanceur. Si le jeu s'arrête avant, on reste ouvert et on le dit.
@@ -1673,9 +1761,8 @@ namespace Amertune
                     timer.Stop();
                     _progress.Style = ProgressBarStyle.Blocks;
                     SetBusy(false, "");
-                    NeonMessage.Show(this,
-                        L.T("Le jeu s'est arrêté avant d'afficher sa fenêtre. Fin du journal :\n\n", "The game stopped before showing its window. End of the log:\n\n") + LogTail(log),
-                        "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    StoppedAtStart(log);
+                    Started();
                     return;
                 }
                 // Sécurité : au bout de 10 minutes on ferme quand même (compilation des shaders très longue).
@@ -1783,8 +1870,10 @@ namespace Amertune
             _btnUpdate.Enabled = true;
             _btnBench.Text = BenchText;
             RefreshState();
+            // (Avec un résultat, la fenêtre du résultat le rappelle.)
+            if (error == null && b.Kept.Count == 0) error = L.T("Benchmark arrêté.", "Benchmark stopped.");
             if (error != null)
-                NeonMessage.Show(this, error, "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                NeonMessage.Show(this, error + (b.Kept.Count == 0 ? "\n\n" + Benchmark.NotTheGame : ""), "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             if (b.Kept.Count == 0) return;
             ShowResult(b);
         }
@@ -2058,8 +2147,27 @@ namespace Amertune
         /// pour qu'une première installation ait déjà de quoi compiler.
         private void SeedPipelineLists()
         {
-            MergeSeed(Path.Combine(PipelineDir, "drawn-pipelines.txt"), "amer_seed_drawn.txt.gz", 8192);
-            MergeSeed(Path.Combine(PipelineDir, "quad-pipelines.txt"), "amer_seed_quad.txt.gz", 4096);
+            PipelineList.Merge(PipelineDir, Benchmark.GameRunning);
+            MergeSeeds();
+        }
+
+        /// À l'ouverture du lanceur. Les listes des pipelines dessinés ne grandissent que chez qui a déjà
+        /// compilé par le lanceur : sans cette marque, le pourcentage baisserait et il redemanderait de compiler.
+        private void AddKnownPipelines()
+        {
+            PipelineList.Merge(PipelineDir, Benchmark.GameRunning);
+            if (File.Exists(CompiledMark) && !Benchmark.GameRunning()) MergeSeeds();
+        }
+
+        private readonly object _seeds = new object();
+
+        private void MergeSeeds()
+        {
+            lock (_seeds)
+            {
+                MergeSeed(Path.Combine(PipelineDir, "drawn-pipelines.txt"), "amer_seed_drawn.txt.gz", 8192);
+                MergeSeed(Path.Combine(PipelineDir, "quad-pipelines.txt"), "amer_seed_quad.txt.gz", 4096);
+            }
         }
 
         private static void MergeSeed(string target, string resource, int max)
@@ -2649,6 +2757,16 @@ namespace Amertune
             _env.Remove("LARP_DYN_LOD");
         }
 
+        /// Un joueur a pris le test pour le jeu, et joué dans sa partie.
+        public static string NotTheGame
+        {
+            get
+            {
+                return L.T("Ce test ne lance pas ta partie. Pour jouer : le raccourci Amertune, ou « Jouer » dans le launcher.",
+                    "This test does not start your own game. To play: the Amertune shortcut, or \"Play\" in the launcher.");
+            }
+        }
+
         public static bool Available(string root)
         {
             return Directory.Exists(Path.Combine(root, @"benchmark\partie")) && File.Exists(Path.Combine(root, @"benchmark\sequence.txt"));
@@ -2721,9 +2839,9 @@ namespace Amertune
             _late = false;
             _since.Restart();
             if (Progress != null && _preparing)
-                Progress(L.T("Préparation des derniers shaders, la mesure commence ensuite. Ne touche à rien, le jeu se ferme tout seul.", "Preparing the last shaders, measuring starts right after. Leave everything alone, the game closes by itself."));
+                Progress(L.T("Préparation des derniers shaders, la mesure commence ensuite. Commandes bloquées, le jeu se ferme tout seul.", "Preparing the last shaders, measuring starts right after. Controls locked, the game closes by itself."));
             else if (Progress != null)
-                Progress(_note + string.Format((Plan.Advice != null ? L.T("Passage {0} ({1} au plus) : {3}{2}. Ne touche à rien, le jeu se ferme tout seul.", "Run {0} ({1} at most): {3}{2}. Leave everything alone, the game closes by itself.") : L.T("Passage {0} sur {1} : {3}{2}. Ne touche à rien, le jeu se ferme tout seul.", "Run {0} of {1}: {3}{2}. Leave everything alone, the game closes by itself.")), n, Plan.Most,
+                Progress(_note + string.Format((Plan.Advice != null ? L.T("Passage {0} ({1} au plus) : {3}{2}. Commandes bloquées, le jeu se ferme tout seul.", "Run {0} ({1} at most): {3}{2}. Controls locked, the game closes by itself.") : L.T("Passage {0} sur {1} : {3}{2}. Commandes bloquées, le jeu se ferme tout seul.", "Run {0} of {1}: {3}{2}. Controls locked, the game closes by itself.")), n, Plan.Most,
                     redo > 0 ? string.Format(redo > 1 ? L.T(" ({0} refaits)", " ({0} done again)") : L.T(" ({0} refait)", " ({0} done again)"), redo) : "", _step.Name));
             _timer.Start();
         }
@@ -2915,6 +3033,12 @@ namespace Amertune
             card.Controls.Add(res, 0, 1);
             t.Controls.Add(card);
 
+            Label not = Theme.Text(Benchmark.NotTheGame);
+            not.ForeColor = Theme.Warn;
+            not.MaximumSize = new Size(Theme.S(Wide), 0);
+            not.Margin = Theme.Pad(0, 0, 0, 12);
+            t.Controls.Add(not);
+
             Button test = Big(t, L.T("TEST DE PERFORMANCE", "PERFORMANCE TEST"), L.T("2 passes", "2 runs"));
             Note(t, L.T("Mesure les versions Series S et Series X, environ 7 minutes.", "Measures the Series S and Series X versions, about 7 minutes."));
             Button advice = Big(t, L.T("CONSEILLER EN PERFORMANCES", "PERFORMANCE ADVISOR"), L.T("5 passes max", "5 runs at most"));
@@ -2922,8 +3046,8 @@ namespace Amertune
             Note(t, string.Format(L.T("Cherche la plus belle image pour 60 images par seconde fluides avec {0} et la frame gen, en Series S. 20 minutes au plus.",
                 "Finds the best picture for a smooth 60 frames per second with {0} and frame gen, in Series S. 20 minutes at most."), upscaler.ToUpperInvariant()));
 
-            Label rest = Note(t, L.T("Les autres réglages sont ceux du lanceur. Le jeu se lance et se ferme tout seul : ne touche ni à la manette ni au clavier. Tes sauvegardes ne sont pas utilisées.",
-                "The other settings are the launcher's. The game starts and closes by itself: leave the pad and the keyboard alone. Your saves are not used."));
+            Label rest = Note(t, L.T("Les autres réglages sont ceux du lanceur. Le jeu se lance et se ferme tout seul. Manette, clavier et souris y sont bloqués pendant le test ; Alt+F4 l'arrête. Tes sauvegardes ne sont pas utilisées.",
+                "The other settings are the launcher's. The game starts and closes by itself. Controller, keyboard and mouse are locked in it during the test; Alt+F4 stops it. Your saves are not used."));
             rest.Margin = Theme.Pad(0, 4, 0, 12);
             if (prepare)
                 Note(t, L.T("Cette fois, une passe de préparation des shaders s'ajoute avant la mesure : environ 4 minutes.", "This time, one run to prepare the shaders comes before measuring: about 4 minutes.")).ForeColor = Theme.Warn;
@@ -3028,7 +3152,7 @@ namespace Amertune
                 said.Margin = Theme.Pad(0, 0, 0, 8);
                 t.Controls.Add(said);
             }
-            t.Controls.Add(Theme.Small(b.Pc() + "\n" + b.Settings(), wide));
+            t.Controls.Add(Theme.Small(b.Pc() + "\n" + b.Settings() + "\n" + Benchmark.NotTheGame, wide));
 
             Row buttons = new Row { FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill, Margin = Theme.Pad(0, 12, 0, 0) };
             Button close = new NeonButton(L.T("Fermer", "Close"), Look.Outline) { DialogResult = DialogResult.OK };
@@ -3281,10 +3405,59 @@ namespace Amertune
         }
     }
 
+    /// Cartes de 6 Go ou moins : au-dessus du mode Performance, la mémoire se remplit dans les scènes chargées.
+    static class VramWarning
+    {
+        public const string Performance = "0.50";
+
+        /// Le réglage tel que l'avertissement le compte : l'échelle ne dit rien sans mise à l'échelle.
+        private static string Key(Config c) { return c.Upscaler == "off" ? "off" : c.Upscaler + "-" + c.Scale; }
+
+        public static bool Above(Config c)
+        {
+            double s;
+            return c.Upscaler == "off" || !double.TryParse(c.Scale, NumberStyles.Float, CultureInfo.InvariantCulture, out s) || s > 0.501;
+        }
+
+        public static bool Needed(Config c, ulong vram)
+        {
+            return vram != 0 && vram <= 6800UL << 20 && Above(c) && !c.VramWarned.Split(',').Contains(Key(c));
+        }
+
+        public static void Seen(Config c)
+        {
+            if (!c.VramWarned.Split(',').Contains(Key(c))) c.VramWarned = c.VramWarned == "" ? Key(c) : c.VramWarned + "," + Key(c);
+        }
+
+        public static void Lighten(Config c, bool nvidia)
+        {
+            if (c.Upscaler == "off") c.Upscaler = nvidia ? "dlss" : "fsr";
+            c.Scale = Performance;
+        }
+
+        public static string Text(ulong vram)
+        {
+            return string.Format(L.T(
+                "Carte graphique de {0:0} Go. Dans les scènes chargées, sa mémoire se remplit : des textures peuvent s'afficher en retard et le jeu peut se figer par moments. Le mode Performance allège la carte, sans supprimer complètement le problème.",
+                "{0:0} GB graphics card. In busy scenes its memory fills up: textures may load late and the game may freeze at times. Performance mode lightens the load on the card, but does not remove the problem entirely."),
+                Math.Round(vram / (1024.0 * 1024.0 * 1024.0)));
+        }
+
+        public static string Switch { get { return L.T("Passer en Performance", "Switch to Performance"); } }
+        public static string Keep { get { return L.T("Garder mon réglage", "Keep my setting"); } }
+
+        /// Yes : Performance ; No : le réglage reste ; Cancel : fenêtre fermée.
+        public static DialogResult Ask(IWin32Window owner, ulong vram)
+        {
+            return NeonMessage.Ask(owner, Text(vram), "Amertune", MessageBoxIcon.Warning, Switch, Keep);
+        }
+    }
+
     /// Un message au style du lanceur, avec les choix et les réponses d'un MessageBox.
     sealed class NeonMessage : NeonForm
     {
         private readonly string _text;
+        private readonly bool _named;
 
         public static DialogResult Show(IWin32Window owner, string text, string title, MessageBoxButtons buttons, MessageBoxIcon icon)
         {
@@ -3302,7 +3475,19 @@ namespace Amertune
             }
         }
 
-        public NeonMessage(string text, string title, MessageBoxButtons buttons, MessageBoxIcon icon, int first)
+        /// Deux choix nommés (Yes, No). Fermer la fenêtre ou Échap ne choisit rien : Cancel.
+        public static DialogResult Ask(IWin32Window owner, string text, string title, MessageBoxIcon icon, string yes, string no)
+        {
+            using (NeonMessage m = new NeonMessage(text, title, MessageBoxButtons.YesNo, icon, 0, yes, no))
+            {
+                System.Media.SystemSounds.Exclamation.Play();
+                return m.ShowDialog(owner);
+            }
+        }
+
+        public NeonMessage(string text, string title, MessageBoxButtons buttons, MessageBoxIcon icon, int first) : this(text, title, buttons, icon, first, null, null) { }
+
+        public NeonMessage(string text, string title, MessageBoxButtons buttons, MessageBoxIcon icon, int first, string yes, string no)
         {
             AsDialog(title);
             _text = text;
@@ -3327,8 +3512,8 @@ namespace Amertune
             if (buttons == MessageBoxButtons.OK) choices.Add(new KeyValuePair<string, DialogResult>("OK", DialogResult.OK));
             else
             {
-                choices.Add(new KeyValuePair<string, DialogResult>(L.T("Oui", "Yes"), DialogResult.Yes));
-                choices.Add(new KeyValuePair<string, DialogResult>(L.T("Non", "No"), DialogResult.No));
+                choices.Add(new KeyValuePair<string, DialogResult>(yes ?? L.T("Oui", "Yes"), DialogResult.Yes));
+                choices.Add(new KeyValuePair<string, DialogResult>(no ?? L.T("Non", "No"), DialogResult.No));
                 if (buttons == MessageBoxButtons.YesNoCancel) choices.Add(new KeyValuePair<string, DialogResult>(L.T("Annuler", "Cancel"), DialogResult.Cancel));
             }
             Button last = null;
@@ -3339,7 +3524,8 @@ namespace Amertune
                 if (i == first) { AcceptButton = b; Load += (s, e) => ActiveControl = b; }
                 if (last == null) last = b;
             }
-            CancelButton = last;
+            _named = yes != null;
+            if (!_named) CancelButton = last;
             page.Controls.Add(row);
         }
 
@@ -3347,6 +3533,7 @@ namespace Amertune
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
+            if (_named && e.KeyCode == Keys.Escape) { DialogResult = DialogResult.Cancel; return; }
             if (!e.Control || e.KeyCode != Keys.C) return;
             try { Clipboard.SetText(Text + "\r\n\r\n" + _text.Replace("\r", "").Replace("\n", "\r\n")); }
             catch (ExternalException) { }
@@ -3557,7 +3744,7 @@ namespace Amertune
 
     static class ShortcutMaker
     {
-        private const string CmdName = "amertune-jouer.cmd";
+        internal const string CmdName = "amertune-jouer.cmd";
         private const string PsName = "amertune-menage.ps1";
 
         /// Écrit le .cmd et son script PowerShell à côté du lanceur, puis le raccourci sur le Bureau.
@@ -3567,15 +3754,38 @@ namespace Amertune
             List<AppGroup> groups = cfg.CutApps.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
                 .Select(id => AppGroups.Find(id.Trim())).Where(g => g != null).ToList();
             bool cutExplorer = groups.Any(g => g.Id == "explorer");
-            bool needsAdmin = groups.Any(g => g.NeedsAdmin);
-            bool cleanup = groups.Count > 0;
-            bool bypass = env != null && args != null;
 
             Directory.CreateDirectory(Path.Combine(root, "cache"));
             Directory.CreateDirectory(Path.Combine(root, "logs"));
             UTF8Encoding utf8 = new UTF8Encoding(false);
             File.WriteAllText(Path.Combine(root, PsName), Ps(groups, cutExplorer).Replace("\n", "\r\n"), new UTF8Encoding(true));
+            string cmd = Path.Combine(root, CmdName);
+            File.WriteAllText(cmd, CmdText(root, cfg, groups, exe, env, args), utf8);
 
+            // Raccourci sur le Bureau, qui mène au .cmd.
+            string lnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Amertune.lnk");
+            Type shellType = Type.GetTypeFromProgID("WScript.Shell");
+            object shell = Activator.CreateInstance(shellType);
+            try
+            {
+                object sc = shellType.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { lnk });
+                Type t = sc.GetType();
+                t.InvokeMember("TargetPath", BindingFlags.SetProperty, null, sc, new object[] { cmd });
+                t.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, sc, new object[] { root });
+                t.InvokeMember("IconLocation", BindingFlags.SetProperty, null, sc, new object[] { Application.ExecutablePath + ",0" });
+                t.InvokeMember("Description", BindingFlags.SetProperty, null, sc, new object[] { "Amertune" });
+                t.InvokeMember("Save", BindingFlags.InvokeMethod, null, sc, null);
+                Marshal.ReleaseComObject(sc);
+            }
+            finally { Marshal.ReleaseComObject(shell); }
+            return lnk;
+        }
+
+        internal static string CmdText(string root, Config cfg, List<AppGroup> groups, string exe, Dictionary<string, string> env, List<string> args)
+        {
+            bool needsAdmin = groups.Any(g => g.NeedsAdmin);
+            bool cleanup = groups.Count > 0;
+            bool bypass = env != null && args != null;
             StringBuilder b = new StringBuilder();
             b.AppendLine("@echo off");
             b.AppendLine("chcp 65001 >nul");
@@ -3616,7 +3826,9 @@ namespace Amertune
                 foreach (var kv in env.OrderBy(k => k.Key, StringComparer.Ordinal))
                     b.AppendLine("set \"" + kv.Key + "=" + Esc(kv.Value) + "\"");
                 b.AppendLine("echo      Bon jeu. Journal : %ROOT%logs\\play.log");
+                foreach (string line in ShortcutUpgrade.Before()) b.AppendLine(line);
                 b.AppendLine("\"" + Esc(exe) + "\" " + Esc(string.Join(" ", args)) + " > \"%ROOT%logs\\play.log\" 2>&1");
+                foreach (string line in ShortcutUpgrade.After(ShortcutUpgrade.LauncherPath(root))) b.AppendLine(line);
             }
             else
             {
@@ -3631,26 +3843,7 @@ namespace Amertune
             if (cleanup) b.AppendLine("powershell -NoProfile -ExecutionPolicy Bypass -File \"%ROOT%" + PsName + "\" -Mode restore");
             b.AppendLine("exit /b");
 
-            string cmd = Path.Combine(root, CmdName);
-            File.WriteAllText(cmd, b.ToString().Replace("\r\n", "\n").Replace("\n", "\r\n"), utf8);
-
-            // Raccourci sur le Bureau, qui mène au .cmd.
-            string lnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Amertune.lnk");
-            Type shellType = Type.GetTypeFromProgID("WScript.Shell");
-            object shell = Activator.CreateInstance(shellType);
-            try
-            {
-                object sc = shellType.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { lnk });
-                Type t = sc.GetType();
-                t.InvokeMember("TargetPath", BindingFlags.SetProperty, null, sc, new object[] { cmd });
-                t.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, sc, new object[] { root });
-                t.InvokeMember("IconLocation", BindingFlags.SetProperty, null, sc, new object[] { Application.ExecutablePath + ",0" });
-                t.InvokeMember("Description", BindingFlags.SetProperty, null, sc, new object[] { "Amertune" });
-                t.InvokeMember("Save", BindingFlags.InvokeMethod, null, sc, null);
-                Marshal.ReleaseComObject(sc);
-            }
-            finally { Marshal.ReleaseComObject(shell); }
-            return lnk;
+            return b.ToString().Replace("\r\n", "\n").Replace("\n", "\r\n");
         }
 
         /// % doublé pour un .cmd.

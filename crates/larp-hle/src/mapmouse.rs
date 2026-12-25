@@ -856,7 +856,7 @@ fn accumulate_touchpad_drag(slot: &mut Option<DragStep>, dnx: f32, dny: f32) {
 /// Queues a PlayStation capacitive touchpad pan delta (in normalized viewport
 /// units) for the active world map camera.
 pub(crate) fn on_touchpad_drag(dnx: f32, dny: f32) {
-    if BASE.load(Ordering::Acquire) == 0 || !is_map_active() {
+    if larp_gpu::bench::locks_input() || BASE.load(Ordering::Acquire) == 0 || !is_map_active() {
         return;
     }
     if !dnx.is_finite() || !dny.is_finite() || (dnx == 0.0 && dny == 0.0) {
@@ -872,7 +872,7 @@ pub(crate) fn on_touchpad_drag(dnx: f32, dny: f32) {
 /// Queues a PlayStation capacitive touchpad pinch-zoom delta (in `WM_MOUSEWHEEL`
 /// units, 120 = 1 notch) pivoted around screen center on the active world map.
 pub(crate) fn on_touchpad_zoom(delta: i32) {
-    if BASE.load(Ordering::Acquire) == 0 || delta == 0 || !is_map_active() {
+    if larp_gpu::bench::locks_input() || BASE.load(Ordering::Acquire) == 0 || delta == 0 || !is_map_active() {
         return;
     }
     CURSOR_ACTIVE.store(false, Ordering::Relaxed);

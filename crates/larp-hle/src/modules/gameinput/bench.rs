@@ -3,7 +3,9 @@
 //! `LARP_BENCH=play` waits for the pipelines of earlier runs to be loaded, then presses A at the
 //! title screen and on the card over the view of the city that follows the load, waits for the
 //! street to settle, plays the sequence on pad slot 0 in place of the player's pad while the frames
-//! are measured ([`larp_gpu::bench`]), writes and shows the result, and ends the title.
+//! are measured ([`larp_gpu::bench`]), writes and shows the result, and ends the title. Nothing of the
+//! player's reaches the title or the layer meanwhile ([`larp_gpu::bench::locks_input`]), and a
+//! notice says so until the countdown; only the window's closing is left.
 //! `LARP_BENCH=record` lets the player load the save, then holds the pad back until F3 is
 //! pressed, so that the moves start where the save does; it writes down what comes next.
 //! `LARP_BENCH_SEQUENCE` is the sequence's file ([`DEFAULT`] when there is none to play),
@@ -107,6 +109,12 @@ fn parse(text: &str) -> Result<Vec<Step>, usize> {
     if steps.is_empty() { Err(0) } else { Ok(steps) }
 }
 
+/// The sequence of a file, [`DEFAULT`] when there is none; why not, when it cannot be played.
+fn read(path: Option<&Path>) -> Result<Vec<Step>, String> {
+    let text = path.filter(|p| p.exists()).map_or(Ok(DEFAULT.to_owned()), std::fs::read_to_string);
+    text.map_err(|e| e.to_string()).and_then(|t| parse(&t).map_err(|line| format!("line {line}")))
+}
+
 fn written(steps: &[Step]) -> String {
     let mut out = String::from("# ms buttons left_trigger right_trigger left_x left_y right_x right_y\n");
     for (ms, p) in steps {
@@ -151,6 +159,8 @@ struct Bench {
     /// The recording is offered, and its key was pressed since.
     offered: bool,
     asked: bool,
+    /// The notice over the load, and whether it asks for a click.
+    banner: Option<bool>,
     /// What the notice shows of the countdown.
     shown: u64,
     /// Whether the player was in play when the sequence started.
@@ -202,17 +212,20 @@ impl Bench {
                 if self.mode == Mode::Record {
                     return self.offer(host, there, if ready { settled } else { settled.min(CARD) }, now);
                 }
+                if self.banner != Some(self.waiting) {
+                    self.banner = Some(self.waiting);
+                    overlay::show(banner(self.waiting));
+                }
                 // (Those the world's load asked for too.)
                 if settled >= SETTLE && ready {
                     if self.front.is_some_and(|t| now.saturating_duration_since(t) >= FRONT) {
-                        if std::mem::take(&mut self.waiting) {
-                            overlay::hide();
-                        }
+                        self.waiting = false;
+                        self.banner = None;
+                        overlay::hide();
                         self.phase = Phase::Countdown(now);
                     } else if self.front.is_none() && !self.waiting {
                         self.waiting = true;
                         self.asks = ASKS;
-                        overlay::show(notice(say("Clique sur la fenêtre du jeu", "Click the game's window")));
                     }
                 }
                 let since = now.saturating_duration_since(self.started).as_millis() % PRESS_EVERY.as_millis();
@@ -265,6 +278,7 @@ impl Bench {
                 }
                 if self.mode == Mode::Record { host } else { Some(PadState::default()) }
             }
+            Phase::Over if self.mode == Mode::Play => Some(PadState::default()),
             Phase::Over => host,
         }
     }
@@ -355,6 +369,23 @@ fn notice(text: &str) -> Panel {
     let span = Span { column: 0, text: text.to_owned(), tone: Tone::Heading };
     let columns = larp_core::i18n::display_width(text) as u16;
     Panel { columns, rows: vec![Row { band: Band::Title, spans: vec![span] }] }
+}
+
+/// Over the load of a run: what the player sees is not their own game, and does not hear them.
+fn banner(click: bool) -> Panel {
+    let mut lines = vec![
+        (say("BENCHMARK EN COURS, commandes bloquées", "BENCHMARK RUNNING, controls locked"), Tone::Heading),
+        (say("Ce n'est pas ta partie.", "This is not your save."), Tone::Text),
+        (say("Alt+F4 pour arrêter.", "Alt+F4 to stop."), Tone::Text),
+    ];
+    if click {
+        lines.push((say("Clique sur la fenêtre du jeu", "Click the game's window"), Tone::Later));
+    }
+    let row = |(i, (text, tone)): (usize, (&str, Tone))| Row {
+        band: if i == 0 { Band::Title } else { Band::Plain },
+        spans: vec![Span { column: 0, text: text.to_owned(), tone }],
+    };
+    Panel { columns: 0, rows: lines.into_iter().enumerate().map(row).collect() }.fit(0)
 }
 
 fn say(fr: &'static str, en: &'static str) -> &'static str {
@@ -476,8 +507,9 @@ fn stamp() -> String {
 
 impl Source for Bench {
     fn pad(&mut self, slot: usize) -> Option<PadState> {
-        let host = self.host.pad(slot);
-        if slot != 0 || self.phase == Phase::Over {
+        // (In play the player's pads are not even read.)
+        let host = if self.mode == Mode::Play { None } else { self.host.pad(slot) };
+        if slot != 0 || (self.phase == Phase::Over && self.mode == Mode::Record) {
             return host;
         }
         let in_play = crate::vehicle::on_foot_in_play();
@@ -491,6 +523,9 @@ impl Source for Bench {
         self.step(host, in_play, larp_gpu::bench::pipelines_settled(), larp_gpu::bench::draws_and_frames(), now)
     }
     fn keys(&mut self) -> Vec<KeyState> {
+        if self.mode == Mode::Play {
+            return Vec::new();
+        }
         let mut keys = self.host.keys();
         self.asked |= keys.iter().any(|k| k.virtual_key == START);
         keys.retain(|k| k.virtual_key != START);
@@ -511,29 +546,23 @@ pub(super) fn wrap(host: Box<dyn Source>) -> Box<dyn Source> {
     let path = |name| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
     let sequence = path("LARP_BENCH_SEQUENCE");
     let mut steps = Vec::new();
+    let mut phase = Phase::Loading;
     if mode == Mode::Play {
-        let text = sequence.as_deref().filter(|p| p.exists()).map(std::fs::read_to_string);
-        let text = match text {
-            None => DEFAULT.to_owned(),
-            Some(Ok(text)) => text,
-            Some(Err(e)) => {
-                tracing::warn!(%e, "benchmark: the sequence is not read, none is played");
-                return host;
+        match read(sequence.as_deref()) {
+            Ok(read) => steps = read,
+            // Not left to the player, whose input is held back: said, then the title ends.
+            Err(why) => {
+                tracing::warn!(why, "benchmark: the sequence cannot be played, the title ends");
+                overlay::show(notice(say("Benchmark impossible : séquence illisible", "No benchmark: the sequence cannot be read")));
+                phase = Phase::Shown(Instant::now());
             }
-        };
-        steps = match parse(&text) {
-            Ok(steps) => steps,
-            Err(line) => {
-                tracing::warn!(line, "benchmark: a bad line in the sequence, none is played");
-                return host;
-            }
-        };
+        }
     }
     tracing::info!(?mode, steps = steps.len(), "benchmark: waiting for the world");
     Box::new(Bench {
         host,
         mode,
-        phase: Phase::Loading,
+        phase,
         started: Instant::now(),
         steps,
         sequence,
@@ -550,6 +579,7 @@ pub(super) fn wrap(host: Box<dyn Source>) -> Box<dyn Source> {
         waiting: false,
         offered: false,
         asked: false,
+        banner: None,
         shown: 0,
         playing: false,
         broken: false,
@@ -594,6 +624,7 @@ mod tests {
             waiting: false,
             offered: false,
             asked: false,
+            banner: None,
             shown: 0,
             playing: false,
             broken: false,
@@ -612,6 +643,17 @@ mod tests {
         assert_eq!(parse("0 0 0 0 0 0 0 0\n5 1 2\n"), Err(2));
         assert_eq!(parse("9 0 0 0 0 0 0 0\n5 0 0 0 0 0 0 0\n"), Err(2));
         assert_eq!(parse("# nothing\n"), Err(0));
+    }
+
+    #[test]
+    fn a_sequence_that_cannot_be_read_is_not_played() {
+        let path = std::env::temp_dir().join(format!("larp-bench-{}.txt", std::process::id()));
+        assert_eq!(read(Some(&path)), Ok(parse(DEFAULT).unwrap()), "no file");
+        for bad in [&b"0 0 0 0 0 0 0 0\n5 1 2\n"[..], b"# nothing\n", b"\xff\xfe0\x00"] {
+            std::fs::write(&path, bad).unwrap();
+            assert!(read(Some(&path)).is_err());
+        }
+        std::fs::remove_file(&path).unwrap();
     }
 
     /// A world's draws at `s`: 5000 a frame, 20 frames a second.
@@ -654,6 +696,68 @@ mod tests {
         assert!(!b.broken);
         b.step(None, false, true, (0, 0), at(49.0));
         assert!(b.broken);
+    }
+
+    /// A player pressing everything there is, on every slot.
+    struct Busy;
+    const HELD: PadState = PadState { buttons: A | 0xF000, left_trigger: 1.0, right_trigger: 1.0, left_x: 1.0, left_y: 1.0, right_x: 1.0, right_y: 1.0 };
+    impl Source for Busy {
+        fn pad(&mut self, _: usize) -> Option<PadState> {
+            Some(HELD)
+        }
+        fn keys(&mut self) -> Vec<KeyState> {
+            [0x79, 0x78, 0x7B, 0x0D, 0x57, START].map(|virtual_key| KeyState { virtual_key, ..Default::default() }).into()
+        }
+        fn rumbler(&self) -> super::super::Rumbler {
+            Box::new(|_, _, _| {})
+        }
+    }
+
+    #[test]
+    fn nothing_of_the_players_passes_from_the_start_to_the_end_of_a_run() {
+        let t0 = Instant::now();
+        let mut b = bench(Mode::Play, t0);
+        b.host = Box::new(Busy);
+        b.loaded = None;
+        for phase in [Phase::Loading, Phase::Settling(t0), Phase::Countdown(t0), Phase::Running(t0), Phase::Shown(t0), Phase::Over] {
+            b.phase = phase;
+            assert_eq!([1, 2, 3].map(|slot| b.pad(slot)), [None; 3], "{phase:?}");
+            assert!(b.pad(0).is_some_and(|p| p.buttons & !A == 0 && p.left_y == 0.0 && p.left_trigger == 0.0), "{phase:?}");
+            assert!(b.keys().is_empty() && !b.asked, "{phase:?}");
+        }
+        // A recording is the player's.
+        let mut b = bench(Mode::Record, t0);
+        b.host = Box::new(Busy);
+        b.phase = Phase::Over;
+        assert_eq!([0, 1, 2, 3].map(|slot| b.pad(slot)), [Some(HELD); 4]);
+        assert_eq!(b.keys().len(), 5);
+        assert!(b.asked);
+    }
+
+    #[test]
+    fn the_notice_stays_until_the_countdown() {
+        let t0 = Instant::now();
+        let at = |s: f64| t0 + Duration::from_secs_f64(s);
+        let mut b = bench(Mode::Play, t0);
+        b.front = None;
+        b.step(None, false, true, (0, 0), at(0.0));
+        assert_eq!(b.banner, Some(false));
+        for s in [2.0, 23.0] {
+            b.step(None, true, true, drawn(s), at(s));
+        }
+        b.step(None, true, true, drawn(23.1), at(23.1));
+        assert_eq!(b.banner, Some(true), "the click is asked for");
+        b.front = Some(at(23.0));
+        b.step(None, true, true, drawn(27.0), at(27.0));
+        assert!(matches!(b.phase, Phase::Countdown(_)) && b.banner.is_none());
+        b.step(None, true, true, drawn(31.0), at(31.0));
+        assert!(matches!(b.phase, Phase::Running(_)) && b.banner.is_none());
+        // Every line within the panel, with the click's or not.
+        for click in [false, true] {
+            let p = banner(click);
+            assert_eq!(p.rows.len(), if click { 4 } else { 3 });
+            assert!(p.rows.iter().all(|r| larp_core::i18n::display_width(&r.spans[0].text) as u16 <= p.columns));
+        }
     }
 
     #[test]

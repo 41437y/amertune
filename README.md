@@ -54,7 +54,7 @@ La même qu'AMER : Windows 10 ou 11 64 bits, une carte RTX 20 ou plus récente o
 3. **Parcourir…** : choisir le dossier du jeu, celui qui contient `game_scarlett_master.exe`.
 4. Régler les options, cliquer sur **Compiler les shaders** (le jeu reste caché et se ferme seul à la fin), puis sur **CRÉER UN RACCOURCI DE LANCEMENT**, et jouer avec ce raccourci.
 
-**Mise à jour** : décompresser la nouvelle archive par-dessus l'installation existante, les sauvegardes et réglages sont conservés. Dans un nouveau dossier, copier l'ancien dossier `data`.
+**Mise à jour** : décompresser la nouvelle archive par-dessus l'installation existante, les sauvegardes et réglages sont conservés. Ouvrir ensuite le launcher une fois, même pour jouer par le raccourci. Dans un nouveau dossier, copier l'ancien dossier `data`.
 
 ## Amertune Launcher
 
@@ -80,7 +80,7 @@ Le bouton **BENCHMARK** propose deux tests, à lancer une fois les shaders compi
 | Test de performance | Mesure les versions Series S et Series X avec les réglages du launcher. | Environ 7 minutes |
 | Conseiller en performances | Cherche le meilleur réglage pour 60 images par seconde fluides, frame generation comprise, en Series S, avec DLSS sur NVIDIA et FSR sur les autres cartes. | 20 minutes au plus |
 
-Le jeu se lance, joue une séquence enregistrée et se ferme tout seul : ne toucher ni à la manette ni au clavier. Le benchmark a sa propre partie, les sauvegardes du joueur ne sont pas utilisées. La première fois, puis après chaque compilation des shaders ou changement de pilote, une passe de préparation d'environ 4 minutes s'ajoute avant la mesure. Un passage perturbé (jeu figé, shader en attente, autre fenêtre devant) est refait. Le résultat peut être copié pour être partagé. Moins de 5 % d'écart entre deux mesures ne permet pas de conclure.
+Le jeu se lance, joue une séquence enregistrée et se ferme tout seul. Manette, clavier et souris y sont bloqués pendant le test ; Alt+F4 l'arrête. Le benchmark a sa propre partie, les sauvegardes du joueur ne sont pas utilisées. La première fois, puis après chaque compilation des shaders ou changement de pilote, une passe de préparation d'environ 4 minutes s'ajoute avant la mesure. Un passage perturbé (jeu figé, shader en attente, autre fenêtre devant) est refait. Le résultat peut être copié pour être partagé. Moins de 5 % d'écart entre deux mesures ne permet pas de conclure.
 
 ### Raccourci de lancement
 
@@ -181,7 +181,7 @@ Same as AMER: Windows 10 or 11 64-bit, an RTX 20-series or newer or an RX 6000 o
 3. **Browse…**: pick the game folder, the one that holds `game_scarlett_master.exe`.
 4. Set the options, click **Compile shaders** (the game stays hidden and closes by itself when done), then **CREATE A LAUNCH SHORTCUT**, and play with that shortcut.
 
-**Updating**: extract the new archive over the existing install; saves and settings are kept. In a new folder, copy the old `data` folder over.
+**Updating**: extract the new archive over the existing install; saves and settings are kept. Then open the launcher once, even to play from the shortcut. In a new folder, copy the old `data` folder over.
 
 ## Amertune Launcher
 
@@ -207,7 +207,7 @@ The **BENCHMARK** button offers two tests, to run once the shaders are compiled:
 | Performance test | Measures the Series S and Series X versions with the launcher's settings. | About 7 minutes |
 | Performance advisor | Looks for the best settings for a smooth 60 frames per second, frame generation included, in Series S, with DLSS on NVIDIA and FSR on other cards. | 20 minutes at most |
 
-The game starts, plays a recorded sequence and closes by itself: leave the controller and the keyboard alone. The benchmark has its own save, the player's saves are not used. The first time, and after each shader compile or driver change, a preparation run of about 4 minutes comes before measuring. A disturbed run (game frozen, shader not ready, another window in front) is done again. The result can be copied to share it. A gap under 5% between two measurements allows no conclusion.
+The game starts, plays a recorded sequence and closes by itself. Controller, keyboard and mouse are locked in it during the test; Alt+F4 stops it. The benchmark has its own save, the player's saves are not used. The first time, and after each shader compile or driver change, a preparation run of about 4 minutes comes before measuring. A disturbed run (game frozen, shader not ready, another window in front) is done again. The result can be copied to share it. A gap under 5% between two measurements allows no conclusion.
 
 ### Launch shortcut
 

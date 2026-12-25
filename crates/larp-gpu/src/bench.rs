@@ -83,6 +83,18 @@ fn compiled() -> u64 {
     crate::pipeline::host_counts()[0]
 }
 
+/// Whether the player's own input is held back from the title and from the layer, for as long as the
+/// process lives: `LARP_BENCH=play` plays a sequence of its own, and what a player does meanwhile
+/// would spoil it, or play on in the benchmark's save. The window's closing (Alt+F4) stays.
+pub fn locks_input() -> bool {
+    static LOCKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *LOCKED.get_or_init(|| locks(&std::env::var("LARP_BENCH").unwrap_or_default()))
+}
+
+fn locks(mode: &str) -> bool {
+    mode.trim() == "play"
+}
+
 /// Whether every pipeline of earlier runs is loaded and none is being made.
 pub fn pipelines_settled() -> bool {
     crate::pipeline::settled()
@@ -284,6 +296,14 @@ mod tests {
         assert_eq!((f.clock_mhz, f.hottest), (Some(1850.0), Some(72.5)));
         let few = Taken { frames_us: vec![40_000; 99], ..Taken::new(0, 0) };
         assert_eq!(figures(&few), None);
+    }
+
+    #[test]
+    fn only_the_benchmarks_own_run_holds_the_player_back() {
+        assert!(locks("play") && locks(" play "));
+        for free in ["", "record", "1", "0"] {
+            assert!(!locks(free));
+        }
     }
 
     #[test]
