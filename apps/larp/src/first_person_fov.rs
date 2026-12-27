@@ -193,8 +193,14 @@ fn apply(lens: &mut f32, native: f32, scale: f64) {
     }
 }
 
+/// Whether the player may look through the character's eyes, forced or by the
+/// camera button. [`Selection::lens`] then asks for the actual view.
+fn wanted() -> bool {
+    larp_hle::firstperson::active()
+}
+
 unsafe extern "C" fn before_publish(regs: *mut Regs) {
-    if !larp_hle::firstperson::on() {
+    if !wanted() {
         return;
     }
     let in_vehicle = larp_hle::vehicle::seat() != larp_hle::vehicle::Seat::None;
@@ -275,6 +281,27 @@ pub(super) unsafe fn install(hash: &str, base: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_camera_button_counts_as_the_option_does() {
+        // The title's view mode and what follows it, up to the camera's number.
+        let mut view = [0u32; 8];
+        let mut select = |mode: u32| {
+            view[0] = mode;
+            // SAFETY: the array covers all that the selection reads.
+            unsafe { larp_hle::firstperson::selecting(view.as_mut_ptr()) };
+            wanted()
+        };
+        // The option is off: the title's own first person, and only that one.
+        assert!(!select(0));
+        assert!(select(2));
+        assert!(!select(1));
+        // Forced: whatever the title's mode was.
+        larp_hle::firstperson::set(true);
+        assert!(select(1));
+        larp_hle::firstperson::set(false);
+        assert!(!select(0));
+    }
 
     const GAME: Selection = Selection {
         gameplay: 1,

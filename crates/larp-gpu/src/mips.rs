@@ -435,6 +435,8 @@ struct Memory {
     len: usize,
     cap: usize,
     pooled: bool,
+    /// Pages of the system ([`map_pages`]), not the allocator's.
+    mapped: bool,
 }
 
 // SAFETY: plain heap memory, written by the storage workers through their
@@ -460,9 +462,52 @@ fn class_of(len: usize) -> Option<(usize, usize)> {
     (class < POOL_CLASSES).then_some((class, cap))
 }
 
-/// Blocks given back, by class (their addresses), and their bytes.
+/// The smallest block taken as pages of the system: its granularity.
+const MAPPED_LEAST: usize = 64 << 10;
+
+/// `cap` bytes of fresh pages: zeroed, and touched by nobody until they are written. `None`
+/// where the system has none, or has no such call.
+fn map_pages(cap: usize) -> Option<*mut u8> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc};
+        // SAFETY: a new range of the system's choice.
+        let at = unsafe { VirtualAlloc(std::ptr::null(), cap, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) };
+        (!at.is_null()).then_some(at.cast())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = cap;
+        None
+    }
+}
+
+/// Gives a block of `cap` bytes back: to the system if `mapped`, else to the allocator.
+///
+/// # Safety
+/// `at` is a block of [`map_pages`] if `mapped`, else one the allocator gave for `cap` bytes on
+/// [`MEMORY_ALIGN`]; nothing uses it any more.
+unsafe fn free_block(at: *mut u8, cap: usize, mapped: bool) {
+    #[cfg(windows)]
+    if mapped {
+        use windows_sys::Win32::System::Memory::{MEM_RELEASE, VirtualFree};
+        // SAFETY: the caller's; a whole range of `VirtualAlloc`.
+        let released = unsafe { VirtualFree(at.cast(), 0, MEM_RELEASE) };
+        #[cfg(test)]
+        read_buffer_tests::note_released(at as usize, released != 0);
+        let _ = released;
+        return;
+    }
+    let _ = mapped;
+    let layout = std::alloc::Layout::from_size_align(cap, MEMORY_ALIGN).expect("a buffer's layout");
+    // SAFETY: the caller's.
+    unsafe { std::alloc::dealloc(at, layout) };
+}
+
+/// Blocks given back, by class (their addresses, and whether they are [`map_pages`]'), and their
+/// bytes.
 struct ReadPool {
-    free: [Vec<usize>; POOL_CLASSES],
+    free: [Vec<(usize, bool)>; POOL_CLASSES],
     bytes: usize,
 }
 
@@ -475,7 +520,7 @@ impl ReadPool {
     }
 
     /// A block of `class` given back before.
-    fn take(&mut self, class: usize, cap: usize) -> Option<usize> {
+    fn take(&mut self, class: usize, cap: usize) -> Option<(usize, bool)> {
         let at = self.free.get_mut(class)?.pop()?;
         self.bytes -= cap;
         Some(at)
@@ -483,7 +528,7 @@ impl ReadPool {
 
     /// Keeps the block at `at` of `class` for a later buffer; false (the
     /// caller frees it) when the pool holds [`POOL_BYTES`] already.
-    fn give(&mut self, class: usize, cap: usize, at: usize) -> bool {
+    fn give(&mut self, class: usize, cap: usize, at: (usize, bool)) -> bool {
         if self.bytes + cap > POOL_BYTES {
             return false;
         }
@@ -504,24 +549,36 @@ impl Memory {
     /// `len` bytes (not 0) for a read: a pooled block (`LARP_MIPS_READ_POOL`)
     /// or zeroed bytes of their own. Call with no lock of this module's held.
     fn for_read(len: usize) -> Arc<Memory> {
+        Memory::for_read_as(len, crate::perf_flags::mips_lazy_reads())
+    }
+
+    /// [`Memory::for_read`], a new block of [`MAPPED_LEAST`] or more as pages of the system if
+    /// `lazy`.
+    fn for_read_as(len: usize, lazy: bool) -> Arc<Memory> {
         if crate::perf_flags::mips_read_pool()
             && let Some((class, cap)) = class_of(len)
         {
             let reused = READ_POOL.lock().unwrap_or_else(|e| e.into_inner()).take(class, cap);
-            let at = match reused {
-                Some(at) => {
+            let (at, mapped) = match reused {
+                Some((at, mapped)) => {
                     POOL_HITS.fetch_add(1, Relaxed);
-                    at as *mut u8
+                    (at as *mut u8, mapped)
                 }
                 None => {
                     POOL_MISSES.fetch_add(1, Relaxed);
+                    if lazy
+                        && cap >= MAPPED_LEAST
+                        && let Some(at) = map_pages(cap)
+                    {
+                        return Arc::new(Memory { at, len, cap, pooled: true, mapped: true });
+                    }
                     let layout = std::alloc::Layout::from_size_align(cap, MEMORY_ALIGN).expect("a class's layout");
                     // SAFETY: non-zero aligned layout.
                     let at = unsafe { std::alloc::alloc_zeroed(layout) };
                     if at.is_null() {
                         std::alloc::handle_alloc_error(layout);
                     }
-                    at
+                    (at, false)
                 }
             };
             let n = POOL_HITS.load(Relaxed) + POOL_MISSES.load(Relaxed);
@@ -532,7 +589,7 @@ impl Memory {
                     "mips: read buffers from the pool"
                 );
             }
-            return Arc::new(Memory { at, len, cap, pooled: true });
+            return Arc::new(Memory { at, len, cap, pooled: true, mapped });
         }
         Memory::zeroed(len)
     }
@@ -546,7 +603,7 @@ impl Memory {
         if at.is_null() {
             std::alloc::handle_alloc_error(layout);
         }
-        Arc::new(Memory { at, len, cap, pooled: false })
+        Arc::new(Memory { at, len, cap, pooled: false, mapped: false })
     }
 
     /// The bytes, to read.
@@ -564,13 +621,12 @@ impl Drop for Memory {
     fn drop(&mut self) {
         if self.pooled
             && let Some((class, cap)) = class_of(self.len)
-            && READ_POOL.lock().unwrap_or_else(|e| e.into_inner()).give(class, cap, self.at as usize)
+            && READ_POOL.lock().unwrap_or_else(|e| e.into_inner()).give(class, cap, (self.at as usize, self.mapped))
         {
             return;
         }
-        let layout = std::alloc::Layout::from_size_align(self.cap, MEMORY_ALIGN).expect("a buffer's layout");
-        // SAFETY: block allocated with this layout by `for_read` or `zeroed`.
-        unsafe { std::alloc::dealloc(self.at, layout) };
+        // SAFETY: a block of this size made by `for_read` or `zeroed`, as `mapped` says.
+        unsafe { free_block(self.at, self.cap, self.mapped) };
     }
 }
 
@@ -2252,6 +2308,144 @@ fn parse_kept_cap(value: Option<&str>) -> Option<u64> {
     Some(mb.min(1 << 20) << 20)
 }
 
+#[cfg(all(test, windows))]
+mod read_buffer_tests {
+    use super::{MAPPED_LEAST, Memory, POOL_BYTES, READ_POOL};
+    use std::sync::{Mutex, MutexGuard};
+
+    /// One at a time: the pool is the process's.
+    fn alone() -> MutexGuard<'static, ()> {
+        static ONE: Mutex<()> = Mutex::new(());
+        let one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        empty();
+        released();
+        one
+    }
+
+    fn empty() {
+        let mut pool = READ_POOL.lock().unwrap_or_else(|e| e.into_inner());
+        for (class, free) in pool.free.iter_mut().enumerate() {
+            for (at, mapped) in free.drain(..) {
+                // SAFETY: a block of this class the pool alone had.
+                unsafe { super::free_block(at as *mut u8, 1 << (class + 12), mapped) };
+            }
+        }
+        pool.bytes = 0;
+    }
+
+    fn fill(m: &Memory, with: u8) {
+        // SAFETY: the test's own block.
+        unsafe { std::ptr::write_bytes(m.at, with, m.len) };
+    }
+
+    thread_local! {
+        /// The blocks the system took back from this thread, each once.
+        static RELEASED: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// [`super::free_block`] gave `at` back, and whether the system took it.
+    pub(super) fn note_released(at: usize, taken: bool) {
+        assert!(taken, "the system refused to take a block back");
+        RELEASED.with_borrow_mut(|r| r.push(at));
+    }
+
+    /// What the system took back from this thread since the last call, sorted. Not asked of the
+    /// addresses themselves: another test's thread may have pages there by then.
+    fn released() -> Vec<usize> {
+        let mut r = RELEASED.take();
+        r.sort_unstable();
+        r
+    }
+
+    /// Whether the system has pages at `at`.
+    fn there(at: usize) -> bool {
+        use windows_sys::Win32::System::Memory::{MEM_FREE, MEMORY_BASIC_INFORMATION, VirtualQuery};
+        // SAFETY: a plain query into a record of its size.
+        unsafe {
+            let mut info: MEMORY_BASIC_INFORMATION = std::mem::zeroed();
+            VirtualQuery(at as *const _, &mut info, size_of::<MEMORY_BASIC_INFORMATION>()) != 0 && info.State != MEM_FREE
+        }
+    }
+
+    #[test]
+    fn new_blocks_are_zeroed_and_aligned_both_ways() {
+        let _one = alone();
+        for len in [1, 4096, MAPPED_LEAST - 1, MAPPED_LEAST, MAPPED_LEAST + 1, 700_001, 9 << 20] {
+            let (lazy, plain) = (Memory::for_read_as(len, true), Memory::for_read_as(len, false));
+            assert_eq!(lazy.mapped, lazy.cap >= MAPPED_LEAST, "{len}");
+            assert!(!plain.mapped);
+            assert_eq!((lazy.len, lazy.cap), (plain.len, plain.cap));
+            assert_eq!(lazy.at as usize % super::MEMORY_ALIGN, 0);
+            // SAFETY: never written: as they were made.
+            unsafe {
+                assert!(lazy.bytes().iter().all(|&b| b == 0));
+                assert_eq!(lazy.bytes(), plain.bytes());
+            }
+        }
+        empty();
+    }
+
+    #[test]
+    fn a_block_given_back_is_used_again_and_stays_what_it_is() {
+        let _one = alone();
+        let m = Memory::for_read_as(1 << 20, true);
+        let at = m.at as usize;
+        fill(&m, 7);
+        drop(m);
+        // Whatever is asked for now, the block remains the system's.
+        let m = Memory::for_read_as(900_000, false);
+        assert_eq!((m.at as usize, m.mapped, m.cap), (at, true, 1 << 20));
+        drop(m);
+        assert!(there(at));
+        assert_eq!(released(), []);
+        empty();
+        assert_eq!(released(), [at]);
+    }
+
+    #[test]
+    fn past_the_pools_bound_blocks_go_back_to_the_system() {
+        let _one = alone();
+        let blocks: Vec<_> = (0..40).map(|_| Memory::for_read_as(8 << 20, true)).collect();
+        let at: Vec<usize> = blocks.iter().map(|m| m.at as usize).collect();
+        assert!(blocks.iter().all(|m| m.mapped));
+        blocks.iter().for_each(|m| fill(m, 1));
+        drop(blocks);
+        let kept = READ_POOL.lock().unwrap().bytes;
+        assert_eq!(kept, POOL_BYTES);
+        let pooled: Vec<usize> = READ_POOL.lock().unwrap().free.iter().flatten().map(|b| b.0).collect();
+        assert_eq!(pooled.len(), POOL_BYTES / (8 << 20));
+        assert!(pooled.iter().all(|&a| at.contains(&a) && there(a)));
+        let mut past: Vec<usize> = at.iter().copied().filter(|a| !pooled.contains(a)).collect();
+        past.sort_unstable();
+        assert_eq!(released(), past);
+        empty();
+        let mut pooled = pooled;
+        pooled.sort_unstable();
+        assert_eq!(released(), pooled);
+    }
+
+    #[test]
+    fn reads_at_once_have_blocks_of_their_own() {
+        let _one = alone();
+        std::thread::scope(|s| {
+            for t in 0..8u8 {
+                s.spawn(move || {
+                    for i in 0..60usize {
+                        let len = MAPPED_LEAST / 2 + (i * 37_003 + usize::from(t) * 9_001) % (2 << 20);
+                        let m = Memory::for_read_as(len, i % 3 != 0);
+                        fill(&m, t + 1);
+                        std::thread::yield_now();
+                        // SAFETY: written whole just above.
+                        assert!(unsafe { m.bytes() }.iter().all(|&b| b == t + 1));
+                    }
+                });
+            }
+        });
+        assert!(READ_POOL.lock().unwrap().bytes <= POOL_BYTES);
+        empty();
+    }
+}
+
 #[cfg(test)]
 mod kept_cap_tests {
     use super::{ContentIndex, Name, TINY_CARD_KEPT_LIMIT, kept_limit, kept_limit_for, parse_kept_cap};
@@ -3705,14 +3899,14 @@ mod pool_burst_tests {
         let (class, cap) = class_of(6000).expect("6000 fits in pool");
         assert_eq!(cap, 8192);
         assert!(pool.take(class, cap).is_none());
-        assert!(pool.give(class, cap, 0x1000));
+        assert!(pool.give(class, cap, (0x1000, false)));
         assert_eq!(pool.bytes, 8192);
-        assert_eq!(pool.take(class, cap), Some(0x1000));
+        assert_eq!(pool.take(class, cap), Some((0x1000, false)));
         assert_eq!(pool.bytes, 0);
 
         let (big_class, big_cap) = class_of(POOL_BYTES).expect("POOL_BYTES fits");
-        assert!(pool.give(big_class, big_cap, 0x2000));
-        assert!(!pool.give(class, cap, 0x3000));
+        assert!(pool.give(big_class, big_cap, (0x2000, false)));
+        assert!(!pool.give(class, cap, (0x3000, false)));
     }
 }
 

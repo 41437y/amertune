@@ -43,7 +43,7 @@ pub mod vehicle_notch;
 mod windows;
 
 pub use crash::{
-    locate, log_crash, log_crashes_to, note_title_output, report_crashes, report_unhandled,
+    locate, log_crash, log_crashes_to, note_in_reports, note_title_output, report_crashes, report_unhandled,
 };
 pub use after::call_after;
 pub use script_guard::{enable_script_guard, enable_search_guard};

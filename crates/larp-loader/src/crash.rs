@@ -58,6 +58,15 @@ pub fn log_crash(text: &str) {
     append_to_log(&text);
 }
 
+/// Said at the end of each report in the log, worked out as it is written.
+static NOTE: std::sync::OnceLock<fn() -> String> = std::sync::OnceLock::new();
+
+/// Has `note` add its lines (each ended) to every report written to the log. It runs in a
+/// process that is failing: it takes no lock.
+pub fn note_in_reports(note: fn() -> String) {
+    let _ = NOTE.set(note);
+}
+
 fn append_to_log(text: &str) {
     use std::io::Write;
     let Some(file) = LOG.get() else { return };
@@ -67,6 +76,10 @@ fn append_to_log(text: &str) {
     let opened = std::fs::OpenOptions::new().create(true).append(true).open(file);
     if let Ok(mut f) = opened {
         let _ = write!(f, "unix time {now}, process {}\n{text}\n", std::process::id());
+        // After the report, which is then in the file whatever becomes of this.
+        if let Some(note) = NOTE.get() {
+            let _ = writeln!(f, "{}", note());
+        }
     }
 }
 

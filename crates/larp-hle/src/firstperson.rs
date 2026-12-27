@@ -38,6 +38,12 @@ pub fn on() -> bool {
     ON.load(Ordering::Acquire)
 }
 
+/// Whether the player looks through the character's eyes: by the option, or
+/// by the title's camera button (`crate::fp_view`), which leaves it off.
+pub fn active() -> bool {
+    on() || in_first_person()
+}
+
 /// How an aim starts in the first-person view: Classic, the title's own
 /// start (assisted aim); the layer presses nothing.
 pub const AIM_CLASSIC: u8 = 0;

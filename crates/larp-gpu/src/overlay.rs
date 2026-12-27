@@ -259,6 +259,23 @@ pub(crate) fn hide_top() {
     take_away(Place::Top);
 }
 
+/// Shows `panel` at the top for a notice to the player, unless the pipelines' progress has the
+/// place: whether it is shown. [`hide_notice`] takes it away.
+pub fn show_notice(panel: Panel) -> bool {
+    let free = crate::pipeline::settled();
+    if free {
+        show_at_top(panel);
+    }
+    free
+}
+
+/// Takes [`show_notice`]'s away; a progress that took its place since stays, and goes by itself.
+pub fn hide_notice() {
+    if crate::pipeline::settled() {
+        hide_top();
+    }
+}
+
 /// Shows at the middle of the bottom, from the next present on, the picture `painter` paints.
 pub(crate) fn show_painted_at_bottom(painter: Painter) {
     put_content(Place::Bottom, Content::Painted(painter));

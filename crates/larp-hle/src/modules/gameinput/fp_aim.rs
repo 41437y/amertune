@@ -240,7 +240,7 @@ pub(super) fn filter(mut pad: PadState, blocked: bool) -> PadState {
     // Asked only when an aim is to be pressed for: the seat is read then.
     // First person by the option, or by the camera cycle (View), which
     // leaves the option off and puts the title's own view in first person.
-    let first_person = crate::firstperson::on() || crate::firstperson::in_first_person();
+    let first_person = crate::firstperson::active();
     let wanted = first_person && crate::firstperson::aim() != crate::firstperson::AIM_CLASSIC;
     let may = wanted && !blocked && crate::vehicle::on_foot_in_play();
     MAY_PRESS.store(may, Ordering::Relaxed);

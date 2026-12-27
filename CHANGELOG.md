@@ -4,6 +4,21 @@
 
 # Français
 
+## 1.5.0
+
+- **Un deuxième mode de jeu, le mode natif (expérimental).** Le jeu devient un programme Windows, préparé une seule fois sur le PC à partir des fichiers du joueur. Sur le PC d'essai (RTX 3060 8 Go), il affiche environ 18 % d'images de plus à pied que le mode classique. Il demande une carte NVIDIA RTX de 8 Go ou plus, Resizable BAR et 10,5 Go libres. La préparation dure environ 45 minutes sur ce PC ; elle peut être arrêtée et reprise.
+- **Le choix entre Classique et Natif se fait dans le launcher.** Le mode classique reste le choix par défaut. Si le natif ne démarre pas, le jeu se lance en classique. Sur une carte de 6 Go, une case « Essayer quand même » permet de tenter le natif, sans garantie.
+- **Les mêmes profils et les mêmes sauvegardes dans les deux modes.** Le jeu ne peut plus être ouvert deux fois sur les mêmes sauvegardes.
+- **Ses propres portraits pour les profils de sauvegarde**, dans un dossier `profils` à côté du launcher. Le jeu le crée au démarrage avec les 5 portraits d'origine : il suffit de remplacer une image en gardant son numéro.
+- **Les réglages de FOV en première personne agissent de nouveau quand cette vue est choisie avec le bouton caméra.** Ils n'agissaient plus qu'avec l'option « Première personne forcée ».
+- **Des copies de secours automatiques des sauvegardes.** Au démarrage du jeu et au changement de profil, la partie est copiée si elle a changé depuis la dernière copie. Les 10 dernières copies de chaque profil sont gardées, dans le dossier `save-backups`, à côté de `saves`. Rien n'est remis en place automatiquement : il faut recopier soi-même le contenu d'une copie dans le dossier du profil.
+- **Une alerte quand la RAM du PC est presque saturée** et que d'autres applications en occupent beaucoup. Un message s'affiche quelques secondes en haut de l'image. Elle peut être désactivée dans le menu F10 (HUD et stats, « Alerte RAM »).
+- **Le jeu se met en pause et coupe son son quand on passe sur une autre application** (Alt+Tab). Au retour, le son revient et le jeu attend dans son menu pause. Option activée par défaut, modifiable dans F10 (Affichage, « Pause en arrière-plan »).
+- **Des à-coups moins longs en regardant derrière soi.** Les plus gros sont raccourcis, mais leur nombre reste le même.
+- **Nouveaux réglages par défaut**, plus légers pour la carte, et caméra de véhicule activée (modifiables dans F10).
+- **Le panneau d'accueil de MFG Unlocker ne bloque plus le clavier** au premier lancement.
+- **La fenêtre du launcher ne devient plus toute étroite** après avoir été réduite dans la barre des tâches.
+
 ## 1.4.4
 
 - **Moins de blocages quand le jeu affiche un effet pour la première fois.** Certains effets pouvaient figer l'image une à deux secondes, parfois plus. Le launcher fournit maintenant une liste d'effets connus, et le jeu les prépare à son démarrage. Une installation existante en profite tout de suite, une nouvelle à partir du deuxième démarrage. D'autres blocages restent possibles.
@@ -121,6 +136,21 @@ Mise à jour : décompresser par-dessus l'installation existante, les sauvegarde
 
 
 # English
+
+## 1.5.0
+
+- **A second way to play, native mode (experimental).** The game becomes a Windows program, prepared once on the PC from the player's own files. On the test PC (RTX 3060 8 GB), it shows about 18% more frames on foot than classic mode. It needs an NVIDIA RTX card with 8 GB or more, Resizable BAR and 10.5 GB of free space. Preparing takes about 45 minutes on that PC; it can be stopped and resumed.
+- **Classic or Native is chosen in the launcher.** Classic mode stays the default. If native mode does not start, the game starts in classic mode. On a 6 GB card, a "Try anyway" box allows trying native mode, with no guarantee.
+- **The same profiles and the same saves in both modes.** The game can no longer be opened twice on the same saves.
+- **Custom portraits for the save profiles**, in a `profiles` folder next to the launcher. The game creates it at startup with the 5 original portraits: just replace a picture and keep its number.
+- **The first-person FOV settings work again when that view is chosen with the camera button.** They only worked with the "Forced first person" option.
+- **Automatic backup copies of the saves.** When the game starts and when the profile is changed, the save is copied if it has changed since the last copy. The last 10 copies of each profile are kept, in the `save-backups` folder, next to `saves`. Nothing is restored automatically: the content of a copy has to be copied back by hand into the profile's folder.
+- **A warning when the PC's RAM is almost full** and other apps are using a lot of it. A message shows for a few seconds at the top of the picture. It can be turned off in the F10 menu (HUD & Stats, "Low RAM warning").
+- **The game pauses and mutes its sound when switching to another app** (Alt+Tab). On return, the sound comes back and the game waits in its pause menu. On by default, can be changed in F10 (Display, "Pause in the background").
+- **Shorter stutters when looking behind.** The biggest ones are cut down, but there are as many of them.
+- **New default settings**, lighter on the graphics card, and vehicle camera on (can be changed in F10).
+- **The MFG Unlocker welcome panel no longer blocks the keyboard** on the first start.
+- **The launcher window no longer turns very narrow** after being minimised to the taskbar.
 
 ## 1.4.4
 

@@ -65,7 +65,7 @@ fn wanted_gain(paused: impl FnOnce() -> bool) -> f32 {
 }
 
 /// Where the player's folder is: beside the launcher (the exe is in its `bin`), or beside the exe.
-fn beside(exe: &Path) -> Option<PathBuf> {
+pub(crate) fn beside(exe: &Path) -> Option<PathBuf> {
     let dir = exe.parent()?;
     let root = if dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")) { dir.parent()? } else { dir };
     Some(root.to_owned())

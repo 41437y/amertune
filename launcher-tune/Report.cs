@@ -85,7 +85,7 @@ namespace Amertune
         private static readonly Regex Colors = new Regex("\x1b\\[[0-9;]*m", RegexOptions.Compiled);
         private static readonly Regex Stamp = new Regex(@"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?Z", RegexOptions.Compiled);
         // Ce que le jeu écrit quand il ne peut pas continuer (crash.rs, d3d12x.rs, kernel.rs, larp-hle\lib.rs).
-        private static readonly Regex Fatal = new Regex(@"larp: (?:host GPU failure|unhandled exception)|host abort \(the process exits|returned on thread .+ with no call of it pending", RegexOptions.Compiled);
+        private static readonly Regex Fatal = new Regex(@"larp: (?:host GPU failure|unhandled exception)|host abort \(the process exits|returned on thread .+ with no call of it pending|the game gave up, at", RegexOptions.Compiled);
         // Une panique d'un fil peut laisser le jeu continuer : elle ne compte qu'avec un code d'erreur.
         private static readonly Regex Panic = new Regex(@"larp: panic on thread|^thread '.*' (?:\(\d+\) )?panicked at|^memory allocation of \d+ bytes failed", RegexOptions.Compiled);
         private static readonly Regex Refused = new Regex("host device: unsupported GPU", RegexOptions.Compiled);
@@ -101,7 +101,7 @@ namespace Amertune
 
         public static RunEnd Read(string root, int? code)
         {
-            return Read(PlayLogs.Path(root, 0), CrashLogs(root), code);
+            return Read(PlayLogs.Path(root, 0), CrashLogs(System.IO.Path.Combine(root, "data")), code);
         }
 
         public static RunEnd Read(string log, IEnumerable<string> crashLogs, int? code)
@@ -132,6 +132,7 @@ namespace Amertune
                         clean = false;
                     }
                     else if (line.IndexOf("title: ending (suspended)", StringComparison.Ordinal) >= 0
+                        || line.IndexOf("the game ends: ", StringComparison.Ordinal) >= 0 || line.IndexOf("the game ends itself (0)", StringComparison.Ordinal) >= 0 // le natif
                         || (line.IndexOf("title: exits", StringComparison.Ordinal) >= 0 && Regex.IsMatch(line, @"\bcode=0\b"))) clean = true;
                     else if (Fatal.IsMatch(line)) { if (fatal == null) fatal = line.Trim(); clean = false; }
                     else if (Panic.IsMatch(line)) { if (panic == null) panic = line.Trim(); }
@@ -183,9 +184,8 @@ namespace Amertune
         }
 
         /// data\<jeu>\crashes.log : le jeu y ajoute ses erreurs, sans jamais le vider.
-        private static IEnumerable<string> CrashLogs(string root)
+        internal static IEnumerable<string> CrashLogs(string data)
         {
-            string data = System.IO.Path.Combine(root, "data");
             if (!Directory.Exists(data)) return new string[0];
             try { return Directory.GetDirectories(data).Select(d => System.IO.Path.Combine(d, "crashes.log")).Where(File.Exists).ToList(); }
             catch (IOException) { return new string[0]; }
@@ -445,6 +445,8 @@ namespace Amertune
             List<KeyValuePair<string, string>> files = new List<KeyValuePair<string, string>>();
             files.Add(new KeyValuePair<string, string>(L.T("resume.txt", "summary.txt"), Summary(root, end, said)));
             for (int age = 0; age < Runs; age++) files.Add(new KeyValuePair<string, string>(System.IO.Path.GetFileName(PlayLogs.Path(root, age)), Text(PlayLogs.Path(root, age))));
+            if (Native.Present(root))
+                foreach (string f in new[] { Native.RunLog(root), Native.GameLog(root), Native.SetupLog(root) }) files.Add(new KeyValuePair<string, string>(System.IO.Path.GetFileName(f), Text(f)));
             foreach (string f in new[] { "amertune-launcher.ini", "amertune-env.ini", "controls.ini", "amertune-launcher-erreur.txt" })
                 files.Add(new KeyValuePair<string, string>(f, Text(System.IO.Path.Combine(root, f))));
 
@@ -694,6 +696,24 @@ namespace Amertune
             yield return "if exist \"" + launcher + "\" start \"\" \"" + launcher + "\" " + AfterGame.Option + " %AMERTUNE_CODE%";
         }
 
+        public const string NativeMark = "rem ---- Mode natif, ajoute par Amertune Launcher ----", NativeAfter = ":fin-natif";
+        private const string DirectMark = "rem ---- Lancement direct, reglages du lanceur au moment de la creation ----", EndMark = "echo   Jeu ferme. Remise en etat...";
+
+        /// Le choix du lanceur est relu à chaque départ. Natif choisi : le lanceur s'en charge, et rend 3 quand c'est
+        /// au classique de jouer. Une préparation en cours est mise en pause avant une partie classique.
+        public static IEnumerable<string> NativeBefore(string launcher)
+        {
+            string dir = "%ROOT%" + NativeSetup.Dir("");
+            yield return NativeMark;
+            yield return "findstr /b /x /c:\"mode = native\" \"%ROOT%amertune-launcher.ini\" >nul 2>&1 || goto classique";
+            yield return "if not exist \"" + launcher + "\" goto classique";
+            yield return "if not exist \"%ROOT%" + Native.Folder + "\\" + Native.ProgramName + "*.exe\" goto classique";
+            yield return "start \"\" /wait \"" + launcher + "\" " + NativeStart.Option;
+            yield return "if %errorlevel% neq " + Native.Classic.ToString(CultureInfo.InvariantCulture) + " goto fin-natif";
+            yield return ":classique";
+            yield return "if exist \"" + dir + "\\en-cours.txt\" >\"" + dir + "\\action.txt\" echo quit";
+        }
+
         public static string LauncherPath(string root)
         {
             string exe = Application.ExecutablePath, dir = root.TrimEnd('\\') + "\\";
@@ -713,6 +733,8 @@ namespace Amertune
             PsRun, @"start """" /b " + PsRun, @"powercfg /setactive SCHEME_MIN >nul 2>&1", @"echo      (?:Plan d'alimentation|Discord|Defender|Bon jeu\. Journal) : .*",
             @"powershell -NoProfile -Command ""Set-MpPreference [^""]*"" >nul 2>&1", @"rem ---- Lancement direct, reglages du lanceur au moment de la creation ----",
             @"for /f ""delims=="" %%V in \('set LARP_ 2\^>nul'\) do set ""%%V=""", @"set ""(?:LARP_\w+|MIMALLOC_PURGE_DELAY)=.*""",
+            @"rem ---- Rapport d'erreur, ajoute par Amertune Launcher ----", @"if exist ""%ROOT%logs\\play(?:-\d)?\.log"" move /y ""%ROOT%logs\\play(?:-\d)?\.log"" ""%ROOT%logs\\play-\d\.log"" >nul 2>&1",
+            @"set ""AMERTUNE_CODE=%errorlevel%""", @"if exist ""[^""]+"" start """" ""[^""]+"" --fin %AMERTUNE_CODE%",
             @"echo   Jeu ferme\. Remise en etat\.\.\.", @"type nul > ""%ROOT%cache\\amertune-fin\.flag""", @"exit /b", @""
         }.Select(p => new Regex("^" + p + "$")).ToArray();
 
@@ -735,26 +757,66 @@ namespace Amertune
             return string.Join("\r\n", made.ToArray());
         }
 
+        /// Le même texte avec le choix du mode, ou null : déjà fait, ou pas le nôtre.
+        public static string UpgradeNative(string text, string launcher)
+        {
+            List<string> lines = text.Replace("\r\n", "\n").Split('\n').ToList();
+            if (lines.Contains(NativeMark) || !lines.Any(l => l.StartsWith("rem Fait par Amertune Launcher le "))) return null;
+            if (lines.Count(l => l == DirectMark) != 1 || lines.Count(l => l == EndMark) != 1 || lines.Count(l => Launch.IsMatch(l)) != 1) return null;
+            if (lines.Any(l => !Launch.IsMatch(l) && !Ours.Any(o => o.IsMatch(l)))) return null;
+            int end = lines.IndexOf(EndMark);
+            if (end < 1 || lines[end - 1] != "echo." || lines.IndexOf(DirectMark) > end) return null;
+            lines.Insert(end - 1, NativeAfter);
+            lines.InsertRange(lines.IndexOf(DirectMark), NativeBefore(launcher));
+            return string.Join("\r\n", lines.ToArray());
+        }
+
+        private const string OldRunning = "{ $_.Name -like 'larp*' }";
+
+        /// Le script de ménage attend aussi la fin d'une partie native.
+        private static void ApplyMenage(string root)
+        {
+            string ps = System.IO.Path.Combine(root, "amertune-menage.ps1");
+            if (!File.Exists(ps)) return;
+            string text = File.ReadAllText(ps, new UTF8Encoding(false, true));
+            if (!text.Contains("function Game-Running") || !text.Contains(OldRunning)) return;
+            Swap(ps, text.Replace(OldRunning, "{ $_.Name -like 'larp*' -or $_.Name -eq '" + Native.GameName + "' }"), new UTF8Encoding(true), ".avant-natif");
+        }
+
+        private static void Swap(string file, string text, Encoding how, string suffix)
+        {
+            string tmp = file + ".tmp", backup = file + suffix;
+            try
+            {
+                File.WriteAllText(tmp, text, how);
+                if (File.Exists(backup)) backup += "-" + DateTime.Now.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture);
+                File.Replace(tmp, file, backup);
+            }
+            finally { try { File.Delete(tmp); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+        }
+
         /// À l'ouverture du lanceur. Jamais pendant une partie : Windows relit un .cmd au fur et à mesure.
         public static bool Apply(string root)
         {
-            string cmd = System.IO.Path.Combine(root, ShortcutMaker.CmdName), flag = System.IO.Path.Combine(root, @"cache\amertune-fin.flag"), tmp = cmd + ".tmp";
+            string cmd = System.IO.Path.Combine(root, ShortcutMaker.CmdName), flag = System.IO.Path.Combine(root, @"cache\amertune-fin.flag");
             try
             {
                 if (!File.Exists(cmd) || Benchmark.GameRunning()) return false;
                 if (File.Exists(flag) && DateTime.UtcNow - File.GetLastWriteTimeUtc(flag) < TimeSpan.FromMinutes(1)) return false;
-                string made = Upgrade(File.ReadAllText(cmd, new UTF8Encoding(false, true)), LauncherPath(root));
-                if (made == null) return false;
-                File.WriteAllText(tmp, made, new UTF8Encoding(false));
-                string backup = cmd + ".avant-rapport";
-                if (File.Exists(backup)) backup += "-" + DateTime.Now.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture);
-                File.Replace(tmp, cmd, backup);
+                string text = File.ReadAllText(cmd, new UTF8Encoding(false, true)), launcher = LauncherPath(root);
+                string made = Upgrade(text, launcher), native = null;
+                if (Native.Present(root))
+                {
+                    native = UpgradeNative(made ?? text, launcher);
+                    ApplyMenage(root);
+                }
+                if (made == null && native == null) return false;
+                Swap(cmd, native ?? made, new UTF8Encoding(false), native != null ? ".avant-natif" : ".avant-rapport");
                 return true;
             }
             catch (IOException) { return false; }
             catch (UnauthorizedAccessException) { return false; }
             catch (ArgumentException) { return false; } // pas de l'UTF-8 : pas le nôtre
-            finally { try { File.Delete(tmp); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
         }
     }
 }

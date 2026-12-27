@@ -37,6 +37,11 @@ pub fn run(
         std::fs::read_to_string(title_dir.join("MicrosoftGame.config")).unwrap_or_default();
     let title = larp_hle::runtime::Title::from_manifest(&manifest);
     let settings = cfg.data_dir.join(format!("{:08X}", title.id)).join("settings.ini");
+    // Before anything of the saves is read or written. A run that only compiles never plays.
+    #[cfg(windows)]
+    if execute && !larp_gpu::pipeline::preload_run() {
+        crate::saves::alone(settings.parent().unwrap_or(&cfg.data_dir))?;
+    }
     let keep = larp_hle::settings::layer_value(&settings, "keep_graphics_pipelines");
     let keep_env = std::env::var_os("LARP_KEEP_GRAPHICS_PIPELINES");
     larp_hle::modules::d3d12x::configure_graphics_pipeline_residency(keep_graphics_pipelines(
@@ -279,6 +284,8 @@ pub fn run(
         tracing::info!("script guard: an entity search without a model finds nothing");
     }
     larp_loader::log_crashes_to(temp.with_file_name("crashes.log"));
+    larp_hle::memwatch::start();
+    larp_hle::away::start(temp.parent().unwrap_or(&temp));
     larp_hle::modules::kernel::report_host_aborts();
     larp_hle::runtime::use_console_timers();
     // Every thread's stack when the title stops for good (the stall observer).
@@ -968,7 +975,7 @@ pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Opti
     let Ok(storage) = cfg.data_subdir(&format!("{:08X}/storage", title.id)) else { return (stream, card) };
     let settings = storage.with_file_name("settings.ini");
     let value = |key: &str| larp_hle::settings::menu_value(&settings, key);
-    let vars: [(&str, &'static str, fn(&str) -> Option<&'static str>); 18] = [
+    let vars: [(&str, &'static str, fn(&str) -> Option<&'static str>); 20] = [
         ("controls", "LARP_CONTROLS", |v| match v {
             "mnk" => Some("mnk"),
             "pad" => Some("pad"),
@@ -1024,7 +1031,9 @@ pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Opti
             _ => None,
         }),
         ("advisor", "LARP_NO_ADVISOR", |v| (v == "0").then_some("1")),
+        ("ram_warning", "LARP_RAM_WARNING", |v| (v == "0").then_some("0")),
         ("stretch", "LARP_STRETCH", |v| (v == "1").then_some("1")),
+        ("pause_away", "LARP_PAUSE_AWAY", |v| (v == "0").then_some("0")),
         ("display_mode", "LARP_DISPLAY_MODE", |v| (v == "borderless").then_some("borderless")),
         ("panel_corner", "LARP_PANEL_CORNER", |v| match v {
             "top-right" => Some("top-right"),

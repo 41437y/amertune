@@ -2736,6 +2736,11 @@ fn preload_asked(value: Option<&str>) -> bool {
     value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
 }
 
+/// Whether this run only makes the pipelines, and ends before the title is played (`LARP_PRELOAD`).
+pub fn preload_run() -> bool {
+    preload_asked(std::env::var("LARP_PRELOAD").ok().as_deref())
+}
+
 /// `LARP_PRELOAD_FLUSH_S`'s value in seconds, [`PRELOAD_FLUSH_S`] when unset or not a number.
 fn flush_limit_s(value: Option<&str>) -> u64 {
     value.and_then(|s| s.trim().parse().ok()).unwrap_or(PRELOAD_FLUSH_S)

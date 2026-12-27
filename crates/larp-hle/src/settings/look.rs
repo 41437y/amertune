@@ -80,7 +80,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
             ("look.section.output", &["*console", "+display_mode", "resolution", "frame_rate", "sync_interval"]),
             ("look.section.image", &["gamma", "exposure"]),
             ("look.section.language", &["language"]),
-            ("look.section.output", &["+stretch"]),
+            ("look.section.output", &["+stretch", "+pause_away"]),
             ("look.section.menu", &["*see", "*text", "*export", "*import", "*restart"]),
         ],
     ),
@@ -107,7 +107,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
     (
         "look.tab.hud",
         &[
-            ("look.section.indicators", &["+advisor"]),
+            ("look.section.indicators", &["+advisor", "+ram_warning"]),
             (
                 "look.section.panels",
                 &["+panel_shown", "+perf_overlay", "+panel_corner", "+panel_scale", "+panel_opacity", "+panel_color"],

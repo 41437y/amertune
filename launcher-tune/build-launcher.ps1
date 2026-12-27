@@ -32,6 +32,7 @@ $cscArgs += $src
 $cscArgs += (Join-Path $dir "Theme.cs")
 $cscArgs += (Join-Path $dir "Report.cs")
 $cscArgs += (Join-Path $dir "PipelineList.cs")
+$cscArgs += (Join-Path $dir "Native.cs")
 # Pipelines connus (empreintes et etats, aucun shader du jeu) : ajoutes a la liste du joueur.
 $known = Join-Path $dir "pipelines-connus.bin.gz"
 if (-not (Test-Path -LiteralPath $known)) { throw "Liste des pipelines introuvable : $known" }

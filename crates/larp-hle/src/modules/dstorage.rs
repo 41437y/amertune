@@ -2311,6 +2311,80 @@ mod queue_tests {
         release(q);
     }
 
+    /// `data` as a zlib stream of one stored block, its checksum wrong if `bad`.
+    fn stored_zlib(data: &[u8], bad: bool) -> Vec<u8> {
+        let len = u16::try_from(data.len()).unwrap();
+        let mut out = vec![0x78, 0x01, 0x01];
+        out.extend(len.to_le_bytes());
+        out.extend((!len).to_le_bytes());
+        out.extend(data);
+        let (mut a, mut b) = (1u32, 0u32);
+        for &d in data {
+            a = (a + u32::from(d)) % 65521;
+            b = (b + a) % 65521;
+        }
+        out.extend(((b << 16 | a) ^ u32::from(bad)).to_be_bytes());
+        out
+    }
+
+    /// Reads into mip buffers of 128 KiB, new and used before: a whole one, a stream that ends
+    /// short, one that fails, eight at once.
+    #[test]
+    fn mip_buffers_hold_what_was_read_and_nothing_older() {
+        const LEN: usize = 128 << 10;
+        let _one = mip_buffers();
+        let request = |source: &[u8], options, ptr: *mut u8| Request {
+            options,
+            destination: ptr.cast(),
+            _page_offset: 0,
+            destination_size: LEN as u32,
+            source: source.as_ptr().cast(),
+            offset: 0,
+            source_size: source.len() as u32,
+            intermediate_size: 0,
+            tag: 0,
+            name: std::ptr::null(),
+        };
+        // The bytes in the buffer as the detiling would find them; none if the read failed.
+        let read = |source: &[u8], options| {
+            let (handle, ptr) = mip_handle_with_buffer(LEN as u64);
+            let into = larp_gpu::mips::destination(ptr as usize, LEN);
+            let done = execute(&request(source, options, ptr), Some(&into)).is_ok();
+            // SAFETY: the buffer is held by `into`, and its read has ended.
+            let bytes = done.then(|| unsafe { std::slice::from_raw_parts(ptr, LEN) }.to_vec());
+            larp_gpu::mips::landed(into, done);
+            assert!(!larp_gpu::mips::reads_pending(handle));
+            assert!(matches!(larp_gpu::mips::destination(ptr as usize, LEN), Destination::Title));
+            larp_gpu::mips::release(handle);
+            bytes
+        };
+        let whole: Vec<u8> = (0..LEN).map(|i| (i * 7 % 251) as u8 | 1).collect();
+        let short = stored_zlib(&whole[..5000], false);
+        for _ in 0..3 {
+            assert_eq!(read(&whole, MEMORY_SOURCE).as_deref(), Some(&whole[..]));
+            let got = read(&short, MEMORY_SOURCE | ZLIB).unwrap();
+            assert_eq!(got[..5000], whole[..5000]);
+            assert!(got[5000..].iter().all(|&b| b == 0), "older bytes after a stream that ends short");
+            assert_eq!(read(&stored_zlib(&whole[..5000], true), MEMORY_SOURCE | ZLIB), None);
+        }
+        std::thread::scope(|s| {
+            for t in 0..8u8 {
+                let request = &request;
+                s.spawn(move || {
+                    let data: Vec<u8> = (0..LEN).map(|i| (i % 253) as u8 ^ t).collect();
+                    // (No look at the freed address: another thread's buffer may be there by now.)
+                    let (handle, ptr) = mip_handle_with_buffer(LEN as u64);
+                    let into = larp_gpu::mips::destination(ptr as usize, LEN);
+                    assert!(execute(&request(&data, MEMORY_SOURCE, ptr), Some(&into)).is_ok());
+                    // SAFETY: as above.
+                    assert_eq!(unsafe { std::slice::from_raw_parts(ptr, LEN) }, &data[..]);
+                    larp_gpu::mips::landed(into, true);
+                    larp_gpu::mips::release(handle);
+                });
+            }
+        });
+    }
+
     #[test]
     fn the_rest_of_a_buffer_destination_is_zeroed() {
         let mut out = [0xA5u8; 16];

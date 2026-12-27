@@ -13,8 +13,10 @@
 //! another could hide a save.
 
 mod backspace;
+mod backup;
 pub mod naming;
 pub mod picker;
+mod pictures;
 pub mod screen;
 
 use std::path::{Path, PathBuf};
@@ -97,11 +99,14 @@ pub fn bind(file: PathBuf) {
     if std::env::var("LARP_PROFILES").is_ok_and(|v| v.trim() == "0") {
         *SETTLED.lock().unwrap_or_else(|e| e.into_inner()) = true;
         tracing::info!("save profiles: off (LARP_PROFILES=0), the first profile's saves");
+        backup::keep(&file.with_file_name("saves"), 0);
         return;
     }
     let p = read(&file);
+    let saves = file.with_file_name("saves");
     if FILE.set(file).is_ok() {
         RUNNING.store(p.active, Ordering::Release);
+        backup::keep(&saves, p.active);
         tracing::info!(profile = p.active + 1, "save profile of this run");
     }
 }
@@ -133,6 +138,10 @@ pub fn switch(profile: usize) -> bool {
     let settled = SETTLED.lock().unwrap_or_else(|e| e.into_inner());
     if *settled || profile >= COUNT {
         return false;
+    }
+    // Before the title can write to them.
+    if let Some(file) = FILE.get().filter(|_| running() != profile) {
+        backup::keep(&file.with_file_name("saves"), profile);
     }
     let old = RUNNING.swap(profile, Ordering::AcqRel);
     if old != profile {

@@ -24,7 +24,7 @@
 
 pub(crate) mod icon;
 mod mf;
-mod music;
+pub(crate) mod music;
 mod song;
 
 use std::ffi::{CStr, CString, c_char};

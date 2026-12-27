@@ -51,6 +51,8 @@ pub mod scriptevents;
 pub mod mapmouse;
 pub mod settings;
 pub mod spatial_fallback;
+pub mod away;
+pub mod memwatch;
 pub mod vehicle;
 
 pub use host::HostPolicy;

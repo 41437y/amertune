@@ -359,6 +359,16 @@ fn env(s: &Setting) -> Option<(String, f64)> {
     }
 }
 
+/// amertune: the levels streamed textures are taken down: two unless the player chose.
+fn texture_levels(value: Option<f64>) -> u32 {
+    value.unwrap_or(2.0) as u32
+}
+
+/// amertune: whether the vehicle camera is on: unless set off.
+fn vehicle_camera(value: Option<f64>) -> bool {
+    value != Some(0.0)
+}
+
 /// Gives the layer the value of one of its own options that takes effect
 /// while the title runs (`None`: its default); nothing for the others.
 fn ours(target: Target, value: Option<f64>) {
@@ -379,13 +389,13 @@ fn ours(target: Target, value: Option<f64>) {
         Target::HudPlacement => larp_gpu::hud_layout::ask_placement(value.unwrap_or(0.0)),
         Target::HudScale => larp_gpu::hud_layout::ask_scale(value.unwrap_or(1.0)),
         Target::FrameGenerator => larp_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
-        Target::TextureDetail => larp_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
+        Target::TextureDetail => larp_gpu::cardmem::ask_texture_drop(texture_levels(value)),
         Target::NvapiCvv => larp_gpu::nvapi::ask(value.is_some_and(|v| v >= 0.5)),
         Target::FirstPerson => crate::firstperson::set(value == Some(1.0)),
         Target::FirstPersonAim => crate::firstperson::set_aim(value.map_or(0, |v| v as u8)),
         // On unless set off.
         Target::FirstPersonCycle => crate::firstperson::set_cycle(value != Some(0.0)),
-        Target::VehicleDriveCam => fp_drivecam::set_enabled(value == Some(1.0), drivecam_dir()),
+        Target::VehicleDriveCam => fp_drivecam::set_enabled(vehicle_camera(value), drivecam_dir()),
         Target::PhoneFocus => crate::phone_focus::set_enabled(value == Some(1.0)),
         Target::VehicleExposure => crate::vehicle_exposure::set(value.unwrap_or(0.0) as f32),
         Target::FirstPersonFov(kind) => {
@@ -1790,7 +1800,69 @@ mod tests {
             assert_eq!(opt(parse(def, c.text).unwrap()).written(), Some(c.value), "{i}");
         }
         assert!(parse(def, "0.8").flatten().is_some() && parse(def, "1").flatten().is_some(), "the title's own values");
-        assert_eq!(SETTINGS.iter().filter(|s| s.layer_choice().is_some()).count(), 1);
+        assert_eq!(SETTINGS.iter().filter(|s| s.layer_choice().is_some()).count(), 2);
+    }
+
+    #[test]
+    fn texture_distance_left_at_default_is_the_layers_and_a_chosen_value_stays() {
+        let def = SETTINGS.iter().find(|s| s.key == "texture_distance_all").expect("setting exists");
+        // As read from a file, under the key's old name too.
+        let read = |text: &str| -> Opt {
+            let file = file::File::parse(text);
+            let pick = file.entries().find(|e| e.key == def.key).map_or(None, |e| parse(def, e.value).expect("a value it takes"));
+            Opt { def, wanted: pick, running: pick, queued: None, title: Some(1.0), env: None }
+        };
+        for text in ["[untested]\n", "[untested]\ntexture_distance_all = default\n", "[untested]\ntex_lod_scale_global = default\n"] {
+            let opt = read(text);
+            assert_eq!((opt.written(), opt.text(opt.wanted)), (Some(0.25), "default (0.25)".to_owned()), "{text}");
+        }
+        for c in def.choices {
+            for key in ["texture_distance_all", "tex_lod_scale_global"] {
+                let opt = read(&format!("[untested]\n{key} = {}\n", c.text));
+                assert_eq!((opt.written(), opt.text(opt.wanted)), (Some(c.value), c.text.to_owned()), "{key}");
+            }
+        }
+        assert!(parse(def, "1").flatten().is_some(), "the title's own value");
+    }
+
+    /// Texture detail and the vehicle camera, left alone: what this layer does, what the menus
+    /// call the default and what a reset goes back to are one; a choice is kept, the old
+    /// default chosen by name included.
+    #[test]
+    fn the_new_defaults_are_the_ones_shown_and_a_choice_stays() {
+        use super::{ours, texture_levels, vehicle_camera};
+        let run = |key: &str, line: Option<&str>| -> (f64, String, bool) {
+            let def = SETTINGS.iter().find(|s| s.key == key).expect("setting exists");
+            // A file without the option, as an older version left it, or with its line.
+            let file = file::File::parse(&line.map_or("[picture]\n".to_owned(), |v| format!("[picture]\n{key} = {v}\n")));
+            let pick = file.entries().find(|e| e.key == key).map_or(None, |e| parse(def, e.value).expect("a value it takes"));
+            let opt = Opt { def, wanted: pick, running: pick, queued: None, title: None, env: None };
+            let does = match def.target {
+                Target::TextureDetail => f64::from(texture_levels(opt.written())),
+                Target::VehicleDriveCam => f64::from(u8::from(vehicle_camera(opt.written()))),
+                _ => unreachable!(),
+            };
+            (does, opt.text(pick), pick.is_none())
+        };
+        for (key, default, others) in [
+            ("texture_detail", (2.0, "2 levels down"), &[("full", 0.0), ("1 level down", 1.0), ("2 levels down", 2.0)][..]),
+            ("vehicle_drivecam", (1.0, "on"), &[("off", 0.0), ("on", 1.0)][..]),
+        ] {
+            let left = (default.0, format!("default ({})", default.1), true);
+            assert_eq!(run(key, None), left, "{key}: no line");
+            assert_eq!(run(key, Some("default")), left, "{key}: a line as the file is first written");
+            for &(text, does) in others {
+                assert_eq!(run(key, Some(text)), (does, text.to_owned(), false), "{key} = {text}");
+            }
+            let def = SETTINGS.iter().find(|s| s.key == key).unwrap();
+            let named = def.choices.iter().find(|c| Some(c.text) == def.layer_default()).expect("the default is one of the choices");
+            assert_eq!(named.value, default.0, "{key}: the default named is the one used");
+        }
+        // Up to the renderer.
+        ours(Target::TextureDetail, None);
+        assert_eq!(larp_gpu::cardmem::texture_drop(), 2);
+        ours(Target::TextureDetail, Some(0.0));
+        assert_eq!(larp_gpu::cardmem::texture_drop(), 0);
     }
 
     /// `upscaler_mode` read from a variable of its own, so no other test

@@ -1100,6 +1100,10 @@ impl State {
         if !blocked && crate::profiles::screen::starting() {
             typed.buttons |= A;
         }
+        // The player went to another program: the title's own pause.
+        if !blocked && crate::away::pressing() {
+            typed.buttons |= MENU;
+        }
         let capture = mapped && mouse::mouse_captured();
         let fallback = (!any_pad).then(PadState::default);
         for (slot, pad) in pads.into_iter().chain([fallback]).enumerate() {

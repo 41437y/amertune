@@ -68,6 +68,13 @@ namespace Amertune
                 catch (Exception ex) { Note(ex); }
                 return;
             }
+            if (args.Length > 0 && args[0] == NativeStart.Option)
+            {
+                // Une panne ici rend la main au classique.
+                try { Environment.ExitCode = NativeStart.Run(LauncherForm.FindRoot()); }
+                catch (Exception ex) { Note(ex); Environment.ExitCode = Native.Classic; }
+                return;
+            }
             try { Application.Run(new LauncherForm()); }
             catch (Exception ex) { Crash(ex); }
         }
@@ -394,6 +401,7 @@ namespace Amertune
     // ------------------------------------------------------------------------
     sealed class Config
     {
+        public string Mode = "classic";      // classic / native ; relu par le raccourci (ShortcutUpgrade.NativeBefore)
         public string Cpu = "auto";          // auto ou un identifiant de famille
         public string Console = "series-s";  // series-s / series-x
         public string Upscaler = "";         // dlss / fsr / off ("" = selon la carte)
@@ -407,11 +415,23 @@ namespace Amertune
         public bool LauncherOnly = false;    // pas de raccourci : bouton Jouer dans le lanceur
         public bool AskReport = true;        // proposer un rapport après un plantage
         public string VramWarned = "";       // réglages pour lesquels l'avertissement 6 Go a été vu
+        public int NativeFails = 0;          // départs du natif ratés de suite
+        public bool NativeRam = false;       // le conseil de mémoire du natif a été vu
+        public bool NativeStopped = false;   // la dernière partie native s'est arrêtée d'elle-même (code 4)
+        public bool NativeSmall = false;     // « Essayer quand même » : natif sur une carte de 6 Go
         // Raccourci de lancement
         public string CutApps = "gamebar,xboxapp,widgets,phonelink,onedrive,edge,winupdate,search,telemetry";
         public bool TrimDiscord = true, PowerPlan = true, Bypass = true;
 
         public Config Copy() { return (Config)MemberwiseClone(); }
+
+        /// Ce qui dépend de la carte et n'a pas encore été choisi.
+        public void Fill()
+        {
+            if (VramLock == "") VramLock = Gpu.RecommendedVramLock();
+            if (Upscaler == "") Upscaler = Gpu.IsNvidia ? "dlss" : "fsr";
+            if (!Gpu.IsNvidia && Upscaler == "dlss") Upscaler = "fsr";
+        }
 
         public static Config Load(string path)
         {
@@ -427,6 +447,7 @@ namespace Amertune
                     string v = raw.Substring(eq + 1).Trim();
                     switch (k)
                     {
+                        case "mode": c.Mode = v == "native" ? "native" : "classic"; break;
                         case "cpu": c.Cpu = v; break;
                         case "console": c.Console = v; break;
                         case "upscaler": c.Upscaler = v; break;
@@ -440,6 +461,10 @@ namespace Amertune
                         case "launcher_only": c.LauncherOnly = v == "1"; break;
                         case "ask_report": c.AskReport = v != "0"; break;
                         case "vram_warned": c.VramWarned = v; break;
+                        case "native_fails": int.TryParse(v, out c.NativeFails); break;
+                        case "native_stopped": c.NativeStopped = v == "1"; break;
+                        case "native_small_card": c.NativeSmall = v == "1"; break;
+                        case "native_ram_seen": c.NativeRam = v == "1"; break;
                         case "cut_apps": c.CutApps = v; break;
                         case "trim_discord": c.TrimDiscord = v == "1"; break;
                         case "power_plan": c.PowerPlan = v == "1"; break;
@@ -457,6 +482,7 @@ namespace Amertune
             {
                 StringBuilder sb = new StringBuilder();
                 sb.AppendLine("; Amertune Launcher");
+                sb.AppendLine("mode = " + Mode);
                 sb.AppendLine("cpu = " + Cpu);
                 sb.AppendLine("console = " + Console);
                 sb.AppendLine("upscaler = " + Upscaler);
@@ -470,6 +496,10 @@ namespace Amertune
                 sb.AppendLine("launcher_only = " + (LauncherOnly ? "1" : "0"));
                 sb.AppendLine("ask_report = " + (AskReport ? "1" : "0"));
                 sb.AppendLine("vram_warned = " + VramWarned);
+                sb.AppendLine("native_fails = " + NativeFails.ToString(CultureInfo.InvariantCulture));
+                sb.AppendLine("native_stopped = " + (NativeStopped ? "1" : "0"));
+                sb.AppendLine("native_small_card = " + (NativeSmall ? "1" : "0"));
+                sb.AppendLine("native_ram_seen = " + (NativeRam ? "1" : "0"));
                 sb.AppendLine("cut_apps = " + CutApps);
                 sb.AppendLine("trim_discord = " + (TrimDiscord ? "1" : "0"));
                 sb.AppendLine("power_plan = " + (PowerPlan ? "1" : "0"));
@@ -520,6 +550,7 @@ namespace Amertune
             try { CheckMemory(items); } catch { }
             try { CheckGpu(items); } catch { }
             if (!quick) try { CheckNvProfile(items, root); } catch { }
+            if (!quick) try { CheckNativeHeap(items, root); } catch { }
             try { CheckCpu(items); } catch { }
             try { CheckFiles(items, root); } catch { }
             try { CheckDisk(items, root); } catch { }
@@ -560,13 +591,22 @@ namespace Amertune
             return GlobalMemoryStatusEx(ref m) ? Math.Round(m.ullTotalPhys / (double)GiB) : 0;
         }
 
+        /// 16 Go installés en font un peu moins pour Windows.
+        internal const ulong Ram16 = 15 * GiB;
+
+        /// La mémoire vive du PC ; 0 : pas connue.
+        internal static ulong Ram()
+        {
+            MEMORYSTATUSEX m = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf(typeof(MEMORYSTATUSEX)) };
+            return GlobalMemoryStatusEx(ref m) ? m.ullTotalPhys : 0;
+        }
+
         private static void CheckMemory(List<Item> items)
         {
             MEMORYSTATUSEX m = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf(typeof(MEMORYSTATUSEX)) };
             if (!GlobalMemoryStatusEx(ref m) || m.ullTotalPhys == 0) return;
             ulong ram = m.ullTotalPhys;
-            // 16 Go installés en font un peu moins pour Windows.
-            if (ram >= 15 * GiB)
+            if (ram >= Ram16)
                 items.Add(new Item(Ok, L.T("Mémoire vive : ", "Memory: ") + Go(ram), null));
             else if (ram >= 7 * GiB)
                 items.Add(new Item(Warn, L.T("Mémoire vive : ", "Memory: ") + Go(ram) + L.T(" (16 Go conseillés : ferme les autres programmes avant de jouer).", " (16 GB advised: close other programs before playing)."), null));
@@ -663,7 +703,7 @@ namespace Amertune
                 items.Add(new Item(Ok, string.Format(L.T("Profil NVIDIA (tas de shaders) : en place pour les {0} exe", "NVIDIA profile (shader heap): set for all {0} exes"), exes.Count), null));
                 return;
             }
-            int size = Gpu.VramBytes > 9200UL << 20 ? 2048 : 1024;
+            int size = Native.HeapWanted();
             Item item = new Item(Warn, string.Format(L.T("Profil NVIDIA : tas de shaders à 512 Mo (défaut du pilote) pour {0}. Correction : {1} Mo pour tous les exe (demande les droits administrateur).", "NVIDIA profile: shader heap at 512 MB (driver default) for {0}. Fix: {1} MB for every exe (asks for administrator rights)."), string.Join(", ", low.ToArray()), size), null);
             string exe = Path.Combine(bin, exes[0]);
             string install = "nv-profile --mb " + size.ToString(CultureInfo.InvariantCulture) + args.ToString().Substring("nv-profile".Length);
@@ -672,6 +712,22 @@ namespace Amertune
                 ProcessStartInfo psi = new ProcessStartInfo(exe, install) { UseShellExecute = true, Verb = "runas", WorkingDirectory = bin, WindowStyle = ProcessWindowStyle.Hidden };
                 using (Process p = Process.Start(psi)) { if (p != null) p.WaitForExit(30000); }
             };
+            items.Add(item);
+        }
+
+        /// La même place pour le jeu natif, qui a son propre profil dans le pilote.
+        private static void CheckNativeHeap(List<Item> items, string root)
+        {
+            if (!Native.Present(root) || Native.Card() != null || !File.Exists(Native.GameProgram(root))) return;
+            NativeStatus s = Native.Status(root, LauncherForm.LoadGameDir(root));
+            if (s.HeapMb == 0) return;
+            if (!Native.HeapLow(s))
+            {
+                items.Add(new Item(Ok, string.Format(L.T("Profil NVIDIA du mode natif (tas de shaders) : {0} Mo", "NVIDIA profile for native mode (shader heap): {0} MB"), s.HeapMb), null));
+                return;
+            }
+            Item item = new Item(Warn, string.Format(L.T("Profil NVIDIA du mode natif : tas de shaders à {0} Mo. Trop peu, le jeu peut s'arrêter en pleine partie. Correction : {1} Mo (demande les droits administrateur).", "NVIDIA profile for native mode: shader heap at {0} MB. Too little, the game may stop while playing. Fix: {1} MB (asks for administrator rights)."), s.HeapMb, Native.HeapWanted()), null);
+            item.Fix = () => Native.FixHeap(root);
             items.Add(item);
         }
 
@@ -838,9 +894,10 @@ namespace Amertune
             Cpu.Detect();
             Gpu.Detect();
             _cfg = Config.Load(_cfgPath);
-            if (_cfg.VramLock == "") _cfg.VramLock = Gpu.RecommendedVramLock();
-            if (_cfg.Upscaler == "") _cfg.Upscaler = Gpu.IsNvidia ? "dlss" : "fsr";
-            if (!Gpu.IsNvidia && _cfg.Upscaler == "dlss") _cfg.Upscaler = "fsr";
+            _cfg.Fill();
+            Native.Family = Family(_cfg);
+            Native.TrySmall = _cfg.NativeSmall;
+            _hasNative = Native.Present(_root);
 
             PlaceShaders();
             BuildUi();
@@ -854,7 +911,8 @@ namespace Amertune
             // Le jeu prépare ce qu'elle ajoute à son démarrage suivant, au menu, avec sa barre.
             Shown += (s, e) => ThreadPool.QueueUserWorkItem(o => AddKnownPipelines());
             Shown += (s, e) => { SayShaderProblem(); ResetAmdCacheOnce(); ShowRequirements(true); CheckForUpdate(); };
-            FormClosing += (s, e) => { _playAfterPreload = _benchAfterPreload = false; StopPreload(); if (_bench != null) _bench.Stop(); };
+            if (_hasNative) Shown += (s, e) => LookAtNative();
+            FormClosing += (s, e) => { _playAfterPreload = _benchAfterPreload = false; StopPreload(); if (_bench != null) _bench.Stop(); if (_setup != null) _setup.StopAndWait(3000); };
         }
 
         // Pourquoi les shaders de la carte n'ont pas pu être mis en place (null : ils le sont).
@@ -972,6 +1030,8 @@ namespace Amertune
             columns.Controls.Add(right, 1, 0);
             _page.Controls.Add(columns, 0, 2);
 
+            if (_hasNative) left.Controls.Add(ModeCard());
+
             // Jeu
             Card tGame = new Card(L.T("Jeu", "Game"), 2);
             tGame.Wide(0);
@@ -1018,8 +1078,6 @@ namespace Amertune
             tVram.Add(_chk8, 0, 3, 2);
             tVram.Controls.Add(_lblShaders, 0, 4);
             tVram.Controls.Add(_btnShaders, 1, 4);
-            left.Controls.Add(tVram);
-
             // Image
             Card tPic = new Card(L.T("Réglages rapides", "Quick settings"), 2);
             tPic.Wide(0);
@@ -1066,6 +1124,7 @@ namespace Amertune
             tPic.Add(_chkIntro, 0, 7, 2);
             tPic.Add(_chkDlc, 0, 8, 2);
             right.Controls.Add(tPic);
+            (_hasNative ? right : left).Controls.Add(tVram);
 
             // Bas
             Grid foot = new Grid(2) { Anchor = AnchorStyles.Left | AnchorStyles.Right };
@@ -1093,15 +1152,18 @@ namespace Amertune
             EventHandler fit = (s, e) => Fit();
             foreach (Control c in new Control[] { head, _btnUpdate, left, right, foot }) c.SizeChanged += fit;
             _btnUpdate.VisibleChanged += fit;
+            Resize += fit; // Rouverte : ce qui a changé pendant qu'elle était réduite.
         }
 
         /// La fenêtre grandit quand un message plus long que d'habitude ne tient plus.
+        /// Réduite, elle n'a plus de taille : la mesurer alors la faisait revenir large de quelques lettres.
         private void Fit()
         {
-            int need = _page.GetPreferredSize(new Size(ClientSize.Width, 0)).Height;
-            int height = Math.Max(Theme.S(680), need);
-            if (height == ClientSize.Height) return;
-            ClientSize = new Size(ClientSize.Width, height);
+            if (WindowState == FormWindowState.Minimized || ClientSize.Width < 1) return;
+            int width = Theme.S(1000);
+            int height = Math.Max(Theme.S(680), _page.GetPreferredSize(new Size(width, 0)).Height);
+            if (ClientSize == new Size(width, height)) return;
+            ClientSize = new Size(width, height);
             Rectangle room = Screen.FromControl(this).WorkingArea;
             if (Visible && Bottom > room.Bottom && Top > room.Top) Top = Math.Max(room.Top, room.Bottom - Height);
         }
@@ -1142,7 +1204,7 @@ namespace Amertune
 
         private void LoadIntoUi()
         {
-            _txtGame.Text = LoadGameDir();
+            _txtGame.Text = LoadGameDir(_root);
 
             CpuFamily f = Cpu.Find(_cfg.Cpu);
             _cbCpu.SelectedIndex = f == null ? 0 : Array.IndexOf(Cpu.Families, f) + 1;
@@ -1186,11 +1248,15 @@ namespace Amertune
             _cfg.Resolution = Resolutions[Math.Max(0, _cbRes.SelectedIndex)];
             _cfg.Save(_cfgPath);
             RefreshState();
+            // Un autre exe natif : sa préparation est à revoir.
+            if (_hasNative && Native.Family != ChosenFamily()) { Native.Family = ChosenFamily(); LookAtNative(); }
         }
 
-        private string ChosenFamily()
+        private string ChosenFamily() { return Family(_cfg); }
+
+        internal static string Family(Config cfg)
         {
-            return _cfg.Cpu == "auto" || Cpu.Find(_cfg.Cpu) == null ? Cpu.Recommended() : _cfg.Cpu;
+            return cfg.Cpu == "auto" || Cpu.Find(cfg.Cpu) == null ? Cpu.Recommended() : cfg.Cpu;
         }
 
         /// L'exe de la famille, sinon bin\larp.exe.
@@ -1221,18 +1287,20 @@ namespace Amertune
                 _lblExe.Text = head + string.Format(L.T("larp-{0}.exe absent : bin\\larp.exe sera utilisé.", "larp-{0}.exe missing: bin\\larp.exe will be used."), fam);
             else
                 _lblExe.Text = head + "bin\\" + Path.GetFileName(exe);
+            if (_hasNative && _cfg.Mode == "native") _lblExe.Text += L.T(" (natif : ", " (native: ") + Path.GetFileName(Native.Program(_root)) + ")";
             if (!Cpu.Supports(fam))
                 _lblExe.Text += L.T("\n⚠ Ce processeur ne semble pas compatible avec cette famille.", "\n⚠ This processor does not look compatible with this family.");
             _lblExe.ForeColor = !File.Exists(exe) || !Cpu.Supports(fam) ? Theme.Bad : Theme.Dim;
 
             _cbScale.Enabled = _cfg.Upscaler != "off";
             _tbSharp.Enabled = _cfg.Upscaler != "off";
-            bool running = _preload != null || _bench != null;
+            bool running = _preload != null || _bench != null || _setup != null;
             _ready = ok && File.Exists(exe);
-            _btnPlay.Enabled = _ready && !running;
+            _btnPlay.Enabled = _ready && _preload == null && _bench == null && !_playing;
             _btnPlay.Visible = _cfg.LauncherOnly;
             AcceptButton = _cfg.LauncherOnly ? _btnPlay : _btnShortcut;
             if (_bench == null) _btnBench.Enabled = _ready && !running;
+            if (_setup != null) _btnShaders.Enabled = false;
             if (!running)
             {
                 _btnShaders.Enabled = ok && File.Exists(exe);
@@ -1247,14 +1315,20 @@ namespace Amertune
                         ? L.T("⚠ Shaders pas encore compilés : compile-les avant de jouer pour éviter les saccades. Le jeu reste caché pendant ce temps.", "⚠ Shaders not compiled yet: compile them before playing to avoid stutters. The game stays hidden meanwhile.")
                         : string.Format(CultureInfo.InvariantCulture, L.T("⚠ Shaders compilés à {0} % : compile le reste avant de jouer pour éviter les saccades. Le jeu reste caché pendant ce temps.", "⚠ Shaders {0}% compiled: compile the rest before playing to avoid stutters. The game stays hidden meanwhile."), cov));
                 _lblShaders.ForeColor = warm ? Theme.Good : Theme.Warn;
+                if (!warm && _hasNative && _cfg.Mode == "native")
+                {
+                    // Le natif a sa propre préparation : rien à faire ici avant de jouer.
+                    _lblShaders.Text = L.T("Shaders du mode classique pas encore compilés. Le mode natif ne s'en sert pas.", "The classic mode's shaders are not compiled yet. Native mode does not use them.");
+                    _lblShaders.ForeColor = Theme.Dim;
+                }
             }
         }
 
         // ---------------- Dossier du jeu ----------------
 
-        private string LoadGameDir()
+        internal static string LoadGameDir(string root)
         {
-            string f = Path.Combine(_root, "game-dir.txt");
+            string f = Path.Combine(root, "game-dir.txt");
             if (!File.Exists(f)) return "";
             try
             {
@@ -1283,15 +1357,404 @@ namespace Amertune
                 _txtGame.Text = dir;
                 try { File.WriteAllText(Path.Combine(_root, "game-dir.txt"), dir + Environment.NewLine, new UTF8Encoding(false)); } catch { }
                 RefreshState();
+                LookAtNative();
             }
+        }
+
+        // ---------------- Mode de jeu ----------------
+
+        // Le programme natif n'est pas dans le dossier : rien de tout cela n'est montré.
+        private readonly bool _hasNative;
+        private ModeBox _boxClassic, _boxNative;
+        private Label _lblMode, _lblModeHint;
+        private NeonBar _barMode;
+        private Button _btnMode;
+        // null : la réponse n'est pas encore là.
+        private NativeStatus _native;
+        private NativeSetup _setup;
+        private System.Windows.Forms.Timer _setupTimer;
+        private NeonCheck _chkSmall;
+        private Label _lblSmall;
+        private bool _busy, _playing, _playAfterSetup, _offerHeap;
+        private int _asked;
+
+        /// Le bouton Jouer passe par le natif. (Pas encore de réponse : c'est le départ qui demandera.)
+        private bool NativeChosen { get { return _hasNative && _cfg.Mode == "native" && _setup == null && (_native == null || _native.Ready); } }
+
+        private Card ModeCard()
+        {
+            Card t = new Card(L.T("Mode de jeu", "Game mode"), 2);
+            t.Wide(0);
+            const int gap = 10, box = (Inside - gap) / 2;
+            Grid boxes = new Grid(2) { Margin = Theme.Pad(0, 4, 0, 6) };
+            _boxClassic = new ModeBox(L.T("Classique", "Classic"), box) { Margin = Theme.Pad(0, 0, gap, 0), Note = L.T("Pour toutes les cartes.", "For every card.") };
+            _boxNative = new ModeBox(L.T("Natif (expérimental)", "Native (experimental)"), box) { Margin = Padding.Empty };
+            _boxClassic.Click += (s, e) => Pick("classic");
+            _boxNative.Click += (s, e) => Pick("native");
+            boxes.Controls.Add(_boxClassic, 0, 0);
+            boxes.Controls.Add(_boxNative, 1, 0);
+            _lblMode = Theme.Text("");
+            _lblMode.MaximumSize = new Size(Theme.S(Inside), 0);
+            _barMode = new NeonBar(Inside) { Visible = false, Margin = Theme.Pad(0, 4, 0, 4) };
+            _lblModeHint = Theme.Small("");
+            _lblModeHint.Anchor = AnchorStyles.Left;
+            _btnMode = new NeonButton("", Look.Small) { Anchor = AnchorStyles.Right, Margin = Theme.Pad(8, 4, 0, 0), Visible = false };
+            _btnMode.Click += (s, e) => ModeButton();
+            t.Add(boxes, 0, 1, 2);
+            t.Add(_lblMode, 0, 2, 2);
+            t.Add(_barMode, 0, 3, 2);
+            t.Controls.Add(_lblModeHint, 0, 4);
+            t.Controls.Add(_btnMode, 1, 4);
+            _chkSmall = new NeonCheck(L.T("Essayer quand même", "Try anyway")) { Visible = false, Checked = _cfg.NativeSmall, Margin = Theme.Pad(0, 6, 0, 0) };
+            _chkSmall.CheckedChanged += (s, e) => TrySmallCard(_chkSmall.Checked);
+            _lblSmall = Theme.Small(L.T("Risque de grosses saccades ou de fermeture du jeu : ta carte a moins de mémoire que ce que le mode natif utilise.", "Heavy stutter or a crash is possible: your card has less memory than native mode uses."), Inside);
+            _lblSmall.Visible = false;
+            t.Add(_chkSmall, 0, 5, 2);
+            t.Add(_lblSmall, 0, 6, 2);
+            return t;
+        }
+
+        /// Le choix est gardé ; décoché, le jeu repart en classique.
+        private void TrySmallCard(bool yes)
+        {
+            if (_cfg.NativeSmall == yes) return;
+            _cfg.NativeSmall = Native.TrySmall = yes;
+            _cfg.NativeFails = 0;
+            _cfg.NativeStopped = false;
+            if (!yes) _cfg.Mode = "classic";
+            _cfg.Save(_cfgPath);
+            RefreshState();
+            LookAtNative();
+        }
+
+        private void Pick(string mode)
+        {
+            if (mode == "native" && (_setup != null || _native == null || !_native.Ready))
+            {
+                // Pas encore jouable : le bouton qui y mène.
+                if (_btnMode.Visible && _btnMode.Enabled) _btnMode.Focus();
+                return;
+            }
+            if (_cfg.Mode == mode) return;
+            _cfg.Mode = mode;
+            _cfg.NativeFails = 0;
+            _cfg.NativeStopped = false;
+            ulong ram = Requirements.Ram();
+            bool tell = mode == "native" && !_cfg.NativeRam && ram != 0 && ram < Requirements.Ram16;
+            if (tell) _cfg.NativeRam = true;
+            _cfg.Save(_cfgPath);
+            RefreshState();
+            ShowMode();
+            if (tell) new NativeNotice(L.T("Moins de 16 Go de mémoire vive", "Less than 16 GB of memory"),
+                L.T("Le natif est plus à l'aise avec 16 Go. Ferme les autres programmes avant de jouer. Si le jeu manque de mémoire, reprends le mode classique.", "Native mode is more comfortable with 16 GB. Close other programs before playing. If the game runs short of memory, go back to classic mode."), 12).Show(this);
+        }
+
+        /// Demande au programme natif où il en est, sans retenir la fenêtre.
+        private void LookAtNative()
+        {
+            if (!_hasNative) return;
+            if (_setup == null)
+            {
+                NativeSetup going = NativeSetup.Find(_root);
+                if (going != null) { Follow(going); return; }
+            }
+            if (_setup != null) return;
+            _native = null;
+            ShowMode();
+            int turn = ++_asked;
+            string game = _txtGame.Text;
+            ThreadPool.QueueUserWorkItem(o =>
+            {
+                NativeStatus s;
+                try { s = Native.Status(_root, game); }
+                catch (Exception ex) { s = NativeStatus.Refuse("failed", ex.Message); }
+                try { BeginInvoke((Action)(() => { if (turn == _asked && _setup == null) { _native = s; ShowMode(); if (_offerHeap) { _offerHeap = false; OfferHeap(); } } })); }
+                catch (InvalidOperationException) { } // fenêtre fermée entre-temps
+            });
+        }
+
+        /// La carte telle que l'état la veut.
+        private void ShowMode()
+        {
+            if (!_hasNative || _boxNative == null) return;
+            NativeStatus s = _native;
+            bool ready = _setup == null && s != null && s.Ready, refused = _setup == null && s != null && s.State == NativeState.Refused;
+            string once = L.T("Pour les cartes NVIDIA RTX de 8\u00A0Go ou plus. À préparer une fois.", "For NVIDIA RTX cards with 8\u00A0GB or more. Prepared once.");
+            string note = once, line = "", hint = "", button = "";
+            Color lineColor = Theme.Ink, hintColor = Theme.Dim;
+            if (_setup != null)
+            {
+                string step = _setup.Steps > 1 && _setup.Step > 0 ? string.Format(L.T(", étape {0} sur {1}", ", step {0} of {1}"), _setup.Step, _setup.Steps) : "";
+                line = L.T("Préparation du natif", "Preparing native mode") + step + (_setup.Unknown ? "…" : string.Format(L.T(" : {0} %", ": {0}%"), _setup.Percent));
+                hint = _setup.Stopping ? L.T("Arrêt en cours…", "Stopping…") : L.T("Peut être arrêtée et reprise plus tard.", "Can be stopped and resumed later.");
+                button = L.T("Arrêter", "Stop");
+            }
+            else if (s == null) hint = L.T("Vérification…", "Checking…");
+            else if (ready)
+            {
+                note = L.T("Pour les cartes NVIDIA RTX de 8\u00A0Go ou plus.", "For NVIDIA RTX cards with 8\u00A0GB or more.");
+                line = L.T("✓ Natif prêt", "✓ Native mode ready");
+                lineColor = Theme.Good;
+                if (Native.SharedSaves) hint = L.T("Mêmes profils et mêmes sauvegardes dans les deux modes.", "Same profiles and same saves in both modes.");
+                button = L.T("Nettoyer", "Clean up");
+                if (SayStopped)
+                {
+                    hint = L.T("Le natif s'est arrêté pendant la dernière partie. Le mode classique reste disponible.", "Native mode stopped during the last game. Classic mode is available.");
+                    hintColor = Theme.Warn;
+                    button = L.T("Passer en classique", "Switch to classic");
+                }
+            }
+            else if (refused)
+            {
+                if (s.Reason == "not_rtx") { note = s.Why(); hint = s.Detail; }
+                else { hint = s.Why(); if (s.Reason != "no_game") hintColor = Theme.Bad; }
+            }
+            else if (s.State == NativeState.Stale)
+            {
+                hint = s.Reason == "program" ? L.T("Une petite étape reste à faire, quelques secondes. En attendant, le jeu se lance en classique.", "One short step is left, a few seconds. Until then, the game starts in classic mode.") : L.T("Préparation à refaire après la mise à jour. En attendant, le jeu se lance en classique.", "Needs preparing again after the update. Until then, the game starts in classic mode.");
+                hintColor = Theme.Warn;
+                button = L.T("Préparer à nouveau", "Prepare again");
+            }
+            else if (s.State == NativeState.Partial)
+            {
+                line = L.T("Préparation du natif commencée", "Native mode partly prepared");
+                hint = L.T("Elle reprendra où elle s'est arrêtée.", "It goes on from where it stopped.");
+                button = L.T("Reprendre", "Resume");
+            }
+            else
+            {
+                hint = L.T("Environ 45 minutes, une seule fois. 10,5 Go libres nécessaires.", "About 45 minutes, only once. 10.5 GB of free space needed.");
+                button = L.T("Préparer le natif", "Prepare native mode");
+            }
+
+            bool native = _cfg.Mode == "native" && (ready || (_setup == null && s == null));
+            _boxNative.Note = note;
+            _boxNative.Checked = native;
+            _boxClassic.Checked = !native;
+            _boxNative.Enabled = !refused;
+            _boxNative.Cursor = ready ? Cursors.Hand : Cursors.Default;
+            int tall = Math.Max(_boxClassic.Wanted(), _boxNative.Wanted());
+            _boxClassic.Height = _boxNative.Height = tall;
+
+            _lblMode.Text = line;
+            _lblMode.ForeColor = lineColor;
+            _lblMode.Visible = line.Length > 0;
+            _barMode.Visible = _setup != null;
+            if (_setup != null)
+            {
+                ProgressBarStyle style = _setup.Unknown ? ProgressBarStyle.Marquee : ProgressBarStyle.Continuous;
+                if (_barMode.Style != style) _barMode.Style = style;
+                _barMode.Value = _setup.Percent;
+            }
+            // Seulement pour la mémoire de la carte : les autres refus sont de vrais empêchements.
+            _chkSmall.Visible = _lblSmall.Visible = _setup == null && (s != null && s.Reason == "card_memory" || Native.SmallCard && _cfg.NativeSmall && s != null && s.Reason != "not_rtx");
+            _chkSmall.Checked = _cfg.NativeSmall;
+            _chkSmall.Enabled = !_busy;
+            _btnMode.Text = button;
+            _btnMode.Visible = button.Length > 0;
+            _btnMode.Enabled = _setup != null ? !_setup.Stopping : !_busy && _preload == null && _bench == null;
+            _lblModeHint.MaximumSize = new Size(Theme.S(Inside) - (button.Length > 0 ? _btnMode.GetPreferredSize(Size.Empty).Width + _btnMode.Margin.Horizontal : 0), 0);
+            _lblModeHint.Text = hint;
+            _lblModeHint.ForeColor = hintColor;
+        }
+
+        /// La dernière partie native s'est arrêtée d'elle-même : à dire, sans rien changer au choix du joueur.
+        private bool SayStopped { get { return _cfg.NativeStopped && _cfg.Mode == "native" && _native != null && _native.Ready && !(Native.SmallCard && _cfg.NativeSmall); } }
+
+        private void ModeButton()
+        {
+            if (_setup != null) { _playAfterSetup = false; _setup.Stop(); ShowMode(); return; }
+            if (_native == null) return;
+            if (SayStopped) Pick("classic"); else if (_native.Ready) CleanNative(); else StartSetup();
+        }
+
+        private void StartSetup()
+        {
+            if (Benchmark.GameRunning())
+            {
+                NeonMessage.Show(this, L.T("Ferme le jeu avant de préparer le natif.", "Close the game before preparing native mode."), "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            _btnMode.Enabled = false;
+            string game = _txtGame.Text;
+            ThreadPool.QueueUserWorkItem(o =>
+            {
+                NativeSetup made = null;
+                string why = "";
+                try
+                {
+                    // La liste de pipelines connus sert aussi au natif.
+                    PipelineList.Merge(PipelineDir, Benchmark.GameRunning);
+                    made = NativeSetup.Start(_root, game);
+                }
+                catch (Exception ex) { why = ex.Message; }
+                try
+                {
+                    BeginInvoke((Action)(() =>
+                    {
+                        if (made != null) { _cfg.NativeFails = 0; _cfg.Save(_cfgPath); Follow(made); return; }
+                        ShowMode();
+                        NeonMessage.Show(this, L.T("Préparation impossible :\n", "Could not prepare native mode:\n") + why, "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }));
+                }
+                catch (InvalidOperationException) { if (made != null) made.StopAndWait(3000); }
+            });
+        }
+
+        private void Follow(NativeSetup setup)
+        {
+            _setup = setup;
+            _asked++;
+            if (_setupTimer == null)
+            {
+                _setupTimer = new System.Windows.Forms.Timer { Interval = 500 };
+                _setupTimer.Tick += (s, e) => { if (_setup != null && _setup.Poll()) SetupEnded(); else ShowMode(); };
+            }
+            _setupTimer.Start();
+            RefreshState();
+            ShowMode();
+        }
+
+        private void SetupEnded()
+        {
+            int code = _setup.Code;
+            bool play = _playAfterSetup;
+            _setupTimer.Stop();
+            _setup = null;
+            _playAfterSetup = false;
+            _offerHeap = code == 0 && !play;
+            RefreshState();
+            LookAtNative();
+            if (play) { PlayClassic(); return; }
+            // 0 : prêt ; 4 : pas fini, la carte propose de reprendre ; -1 : le code n'est pas connu, la carte dira l'état.
+            if (code == 0 || code == 4 || code == -1) return;
+            string log = Native.ReadLog(Native.SetupLog(_root)), why = Native.NotUsed(log);
+            if (why.Length == 0) why = Native.LastLine(log);
+            NeonMessage.Show(this, L.T("La préparation du natif n'a pas pu aller au bout :\n", "Native mode could not be prepared:\n") + why +
+                L.T("\n\nLe mode classique n'est pas touché. Journal : ", "\n\nClassic mode is not affected. Log: ") + Native.SetupLog(_root), "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+
+        /// À la fin de la préparation : sans cette place, la carte peut s'arrêter en pleine partie. Jamais sans demander.
+        private void OfferHeap()
+        {
+            if (!Native.HeapLow(_native) || !File.Exists(Native.GameProgram(_root))) return;
+            if (NeonMessage.Show(this, string.Format(L.T("Le natif est prêt. Il reste un réglage du pilote NVIDIA, à faire une seule fois.\n\nLe pilote ne réserve que {0} Mo aux shaders du natif. C'est trop peu : le jeu peut s'arrêter en pleine partie. Il en faut {1}.\n\nLe corriger maintenant ? Windows demandera les droits administrateur.",
+                    "Native mode is ready. One NVIDIA driver setting is left, needed only once.\n\nThe driver sets aside only {0} MB for native mode's shaders. That is too little: the game may stop while playing. It takes {1}.\n\nFix it now? Windows will ask for administrator rights."), _native.HeapMb, Native.HeapWanted()),
+                "Amertune", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+            try
+            {
+                bool done = Native.FixHeap(_root);
+                NeonMessage.Show(this, done ? L.T("C'est fait.", "Done.") : L.T("Le pilote a refusé ce réglage. VÉRIFIER MON PC permet de réessayer.", "The driver refused this setting. CHECK MY PC lets you try again."),
+                    "Amertune", MessageBoxButtons.OK, done ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+            }
+            catch (System.ComponentModel.Win32Exception ex)
+            {
+                // 1223 : la demande de droits administrateur a été refusée.
+                if (ex.NativeErrorCode != 1223) NeonMessage.Show(this, L.T("Réglage impossible :\n", "Could not change it:\n") + ex.Message, "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void CleanNative()
+        {
+            if (NeonMessage.Show(this, L.T("Effacer la préparation du natif ?\n\nSeuls les fichiers fabriqués pour lui sur ce PC sont supprimés. Tes sauvegardes, tes profils et le mode classique ne sont pas touchés.\nPour rejouer en natif, il faudra tout préparer de nouveau, environ 45 minutes.",
+                    "Delete what was prepared for native mode?\n\nOnly the files made for it on this PC are removed. Your saves, your profiles and classic mode are not touched.\nTo play in native mode again, everything has to be prepared again, about 45 minutes."),
+                "Amertune", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            if (Benchmark.GameRunning())
+            {
+                NeonMessage.Show(this, L.T("Ferme le jeu avant de nettoyer.", "Close the game before cleaning up."), "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            SetBusy(true, L.T("Nettoyage du natif…", "Cleaning up native mode…"));
+            _progress.Style = ProgressBarStyle.Marquee;
+            string game = _txtGame.Text;
+            ThreadPool.QueueUserWorkItem(o =>
+            {
+                string said;
+                bool done;
+                try { done = Native.Clean(_root, game, out said); }
+                catch (Exception ex) { done = false; said = ex.Message; }
+                try
+                {
+                    BeginInvoke((Action)(() =>
+                    {
+                        _progress.Style = ProgressBarStyle.Blocks;
+                        if (done) { _cfg.Mode = "classic"; _cfg.Save(_cfgPath); }
+                        SetBusy(false, done ? said : "");
+                        LookAtNative();
+                        if (!done) NeonMessage.Show(this, L.T("Nettoyage impossible :\n", "Could not clean up:\n") + said, "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }));
+                }
+                catch (InvalidOperationException) { }
+            });
+        }
+
+        private void PauseThenPlay()
+        {
+            if (NeonMessage.Show(this, L.T("Le natif est en cours de préparation.\n\nLa mettre en pause et jouer en classique ? Elle reprendra où elle s'est arrêtée.",
+                    "Native mode is being prepared.\n\nPause that and play in classic mode? It will go on from where it stopped."),
+                "Amertune", MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes) return;
+            if (_setup == null) { PlayClassic(); return; }
+            _playAfterSetup = true;
+            _setup.Stop();
+            ShowMode();
+        }
+
+        /// Le même chemin que le raccourci : ce lanceur, avec --natif. Il rend 3 quand c'est au classique de jouer.
+        private void PlayNative()
+        {
+            Process start;
+            try { start = Process.Start(new ProcessStartInfo(Application.ExecutablePath, NativeStart.Option) { UseShellExecute = false, WorkingDirectory = _root }); }
+            catch (Exception) { PlayClassic(); return; }
+            _playing = true;
+            SetBusy(true, "");
+            _progress.Style = ProgressBarStyle.Marquee;
+            _lblStatus.Text = L.T("Lancement en natif… le lanceur se fermera dès que le jeu s'affiche.", "Launching in native mode… the launcher closes as soon as the game shows up.");
+            System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 500 };
+            timer.Tick += (s, e) =>
+            {
+                bool alive;
+                if (!start.HasExited)
+                {
+                    if (Native.Shown(out alive)) { timer.Stop(); Close(); }
+                    return;
+                }
+                timer.Stop();
+                int code = start.ExitCode;
+                start.Dispose();
+                _playing = false;
+                _progress.Style = ProgressBarStyle.Blocks;
+                SetBusy(false, "");
+                // Le départ a pu changer ces deux-là dans le fichier.
+                Config now = Config.Load(_cfgPath);
+                _cfg.Mode = now.Mode;
+                _cfg.NativeFails = now.NativeFails;
+                _cfg.NativeStopped = now.NativeStopped;
+                _cfg.NativeSmall = Native.TrySmall = now.NativeSmall;
+                RefreshState();
+                ShowMode();
+                if (code == Native.Classic) PlayClassic(); else LookAtNative();
+            };
+            timer.Start();
         }
 
         // ---------------- Lancement ----------------
 
         private void Play()
         {
-            if (_preload != null) return;
+            if (_preload != null || _playing) return;
+            if (_hasNative && Benchmark.GameRunning())
+            {
+                NeonMessage.Show(this, L.T("Une partie est déjà ouverte. Il faut la fermer avant de relancer le jeu.", "A game is already open. Close it before starting the game again."), "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            if (_setup != null) { PauseThenPlay(); return; }
             if (!WarnSmallCard()) return;
+            if (NativeChosen) { PlayNative(); return; }
+            PlayClassic();
+        }
+
+        private void PlayClassic()
+        {
             PlaceShaders();
             SayShaderProblem();
             if (!HasWarmCache())
@@ -1330,11 +1793,13 @@ namespace Amertune
         }
 
         /// Ce qui génère les images avec les réglages actuels.
-        private string Generator()
+        private string Generator() { return Generator(_cfg); }
+
+        internal static string Generator(Config cfg)
         {
-            if (_cfg.FrameGen == "off") return "off";
+            if (cfg.FrameGen == "off") return "off";
             if (Gpu.IsNvidia) return "dlss";
-            return _cfg.FrameGen == "2x" ? "fsr" : "mvfg";
+            return cfg.FrameGen == "2x" ? "fsr" : "mvfg";
         }
 
         /// Vérifie le processeur, télécharge ce qui manque, puis appelle next(exe, jeu, générateur).
@@ -1418,7 +1883,7 @@ namespace Amertune
         private void RunUpdate()
         {
             if (_latest == null) return;
-            if (Process.GetProcesses().Any(p => { try { return p.ProcessName.StartsWith("larp", StringComparison.OrdinalIgnoreCase); } catch { return false; } }))
+            if (Benchmark.GameRunning())
             {
                 NeonMessage.Show(this, L.T("Ferme le jeu avant de mettre à jour.", "Close the game before updating."), "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
@@ -1481,7 +1946,8 @@ namespace Amertune
                     if (_cfg.Bypass) BuildCommand(exe, game, generator, out env, out args);
                     string lnk = ShortcutMaker.Write(_root, _cfg, exe, env, args);
                     NeonMessage.Show(this, L.T("Raccourci créé sur le Bureau :\n", "Shortcut created on the desktop:\n") + lnk +
-                        L.T("\n\nSi tu changes de réglages ici, recrée-le pour qu'il les prenne.", "\n\nIf you change settings here, create it again so it picks them up."),
+                        L.T("\n\nSi tu changes de réglages ici, recrée-le pour qu'il les prenne.", "\n\nIf you change settings here, create it again so it picks them up.") +
+                        (_hasNative ? L.T(" Le choix Classique ou Natif, lui, est suivi tout seul.", " The Classic or Native choice is followed by itself.") : ""),
                         "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
                 catch (Exception ex)
@@ -1493,10 +1959,12 @@ namespace Amertune
 
         private void SetBusy(bool busy, string text)
         {
+            _busy = busy;
             _btnPlay.Enabled = !busy && _ready;
             _btnShortcut.Enabled = !busy;
-            if (_preload == null) _btnShaders.Enabled = !busy && _ready;
-            _btnBench.Enabled = !busy && _ready;
+            if (_preload == null) _btnShaders.Enabled = !busy && _ready && _setup == null;
+            _btnBench.Enabled = !busy && _ready && _setup == null;
+            ShowMode();
             _progress.Visible = busy;
             _progress.Value = 0;
             _lblStatus.Text = text;
@@ -1513,11 +1981,16 @@ namespace Amertune
         }
 
         /// Variables et arguments de lancement, d'après les réglages ; sert au lancement et aux .cmd générés.
-        internal void BuildCommand(string exe, string game, string generator, out Dictionary<string, string> env, out List<string> args)
+        private void BuildCommand(string exe, string game, string generator, out Dictionary<string, string> env, out List<string> args)
         {
-            string bin = Path.Combine(_root, "bin");
+            BuildCommand(_root, _cfg, exe, game, generator, out env, out args);
+        }
+
+        internal static void BuildCommand(string root, Config cfg, string exe, string game, string generator, out Dictionary<string, string> env, out List<string> args)
+        {
+            string bin = Path.Combine(root, "bin");
             foreach (string sub in new[] { "cache", "data", "logs", "mods" })
-                Directory.CreateDirectory(Path.Combine(_root, sub));
+                Directory.CreateDirectory(Path.Combine(root, sub));
 
             // Le jeu toujours sur la carte graphique dédiée (portables).
             try
@@ -1532,8 +2005,8 @@ namespace Amertune
 
             // Dossiers
             env["LARP_GAME_DIR"] = game;
-            env["LARP_CACHE_DIR"] = Path.Combine(_root, "cache");
-            env["LARP_DATA_DIR"] = Path.Combine(_root, "data");
+            env["LARP_CACHE_DIR"] = Path.Combine(root, "cache");
+            env["LARP_DATA_DIR"] = Path.Combine(root, "data");
             env["LARP_DLSS_PATH"] = Path.Combine(bin, "dlss");
             env["LARP_FSR_PATH"] = Path.Combine(bin, "fsr");
             env["LARP_STREAMLINE_DIR"] = Path.Combine(bin, "streamline");
@@ -1546,7 +2019,7 @@ namespace Amertune
 
             // Streaming, comme AMER
             long freeGb = 0;
-            try { freeGb = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(_root))).AvailableFreeSpace >> 30; } catch { }
+            try { freeGb = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(root))).AvailableFreeSpace >> 30; } catch { }
             env["MIMALLOC_PURGE_DELAY"] = "10";
             env["LARP_DSTORAGE_CACHE_GB"] = DstorageCapGb(freeGb).ToString(CultureInfo.InvariantCulture);
             env["LARP_DSTORAGE_WORKERS"] = Math.Max(2, Math.Min(4, Environment.ProcessorCount / 3)).ToString(CultureInfo.InvariantCulture);
@@ -1577,13 +2050,13 @@ namespace Amertune
             }
 
             // Verrous mémoire vidéo, comme AMER
-            args = new List<string> { "run", "\"" + Path.Combine(game, "game_scarlett_master.exe") + "\"", "--console", _cfg.Console, "--execute" };
-            if (_cfg.VramLock == "6")
+            args = new List<string> { "run", "\"" + Path.Combine(game, "game_scarlett_master.exe") + "\"", "--console", cfg.Console, "--execute" };
+            if (cfg.VramLock == "6")
             {
                 env["LARP_TIER_A_TUNE"] = "1";
                 env["LARP_UI_HALF"] = "1";
             }
-            else if (_cfg.VramLock == "8")
+            else if (cfg.VramLock == "8")
             {
                 env["LARP_UI_HALF"] = "0";
                 env["LARP_KEPT_MIPS_MB"] = "0";
@@ -1594,25 +2067,25 @@ namespace Amertune
 
             // Image
             env["LARP_DISPLAY_MODE"] = "fullscreen";
-            env["LARP_RESOLUTION"] = _cfg.Resolution != "native" && Resolutions.Contains(_cfg.Resolution)
-                ? _cfg.Resolution
+            env["LARP_RESOLUTION"] = cfg.Resolution != "native" && Resolutions.Contains(cfg.Resolution)
+                ? cfg.Resolution
                 : scr.Width.ToString(CultureInfo.InvariantCulture) + "x" + scr.Height.ToString(CultureInfo.InvariantCulture);
             // Extensions : seulement si l'utilisateur dit les posséder (leurs fichiers doivent être dans le dossier du jeu).
-            if (_cfg.OwnsDlc) env["LARP_OWNED"] = "9PN4LLBR8RCH,9PLVSSH8849X";
+            if (cfg.OwnsDlc) env["LARP_OWNED"] = "9PN4LLBR8RCH,9PLVSSH8849X";
             // Statut Discord (jeu, mission en cours, temps de session) : toujours actif.
             if (DiscordAppId.Length > 0) { env["LARP_DISCORD"] = "1"; env["LARP_DISCORD_APP_ID"] = DiscordAppId; }
             env["LARP_FORCE_AF"] = "8";
             env["LARP_PROMPTS"] = "auto";
-            env["LARP_UPSCALER"] = _cfg.Upscaler;
-            if (_cfg.Upscaler != "off")
+            env["LARP_UPSCALER"] = cfg.Upscaler;
+            if (cfg.Upscaler != "off")
             {
-                env["LARP_UPSCALER_SCALE"] = _cfg.Scale;
-                env["LARP_SHARPENING"] = (_cfg.Sharpening / 10.0).ToString("0.0", CultureInfo.InvariantCulture);
+                env["LARP_UPSCALER_SCALE"] = cfg.Scale;
+                env["LARP_SHARPENING"] = (cfg.Sharpening / 10.0).ToString("0.0", CultureInfo.InvariantCulture);
             }
             env["LARP_FRAME_RATE"] = "60";
 
             // Génération d'images
-            env["LARP_FRAME_GENERATION"] = _cfg.FrameGen;
+            env["LARP_FRAME_GENERATION"] = cfg.FrameGen;
             if (generator == "off")
             {
                 env["LARP_PRESENT_QUEUE"] = Gpu.IsNvidia ? "1" : "0";
@@ -1626,7 +2099,7 @@ namespace Amertune
                 if (generator == "dlss")
                 {
                     env["LARP_REFLEX"] = "boost";
-                    if (_cfg.FrameGen != "2x" || !Gpu.IsAdaOrNewer) env["LARP_MFG_UNLOCKER"] = "1";
+                    if (cfg.FrameGen != "2x" || !Gpu.IsAdaOrNewer) env["LARP_MFG_UNLOCKER"] = "1";
                     if (!Gpu.IsAdaOrNewer)
                     {
                         // RTX 20/30 : Streamline depuis bin\dlss, à côté de nvngx_dlssg.dll.
@@ -1648,7 +2121,7 @@ namespace Amertune
 
             // Variables en plus, au choix de chacun : une ligne NOM=valeur par variable dans
             // amertune-env.ini, à côté du lanceur. Elles passent après celles du lanceur.
-            string extra = Path.Combine(_root, "amertune-env.ini");
+            string extra = Path.Combine(root, "amertune-env.ini");
             if (File.Exists(extra))
             {
                 try
@@ -1664,7 +2137,7 @@ namespace Amertune
                 catch { }
             }
 
-            if (_cfg.SkipIntro) { args.Add("--"); args.Add("-skipToIIS"); }
+            if (cfg.SkipIntro) { args.Add("--"); args.Add("-skipToIIS"); }
         }
 
         // Tenu tant qu'on attend la fenêtre du jeu : un arrêt au démarrage se dit ici, pas dans une seconde fenêtre.
@@ -1709,6 +2182,8 @@ namespace Amertune
 
         private void StoppedAtStart(string log)
         {
+            // Le jeu vient de le dire lui-même : une autre partie tient les sauvegardes.
+            if (Native.ReadLog(log).Contains("already open with these saves")) return;
             RunEnd end = RunEnd.Read(_root, null);
             if (end.How == RunEnd.Kind.Unsupported)
             {
@@ -2293,6 +2768,7 @@ namespace Amertune
             _btnShortcut.Enabled = false;
             _btnBench.Enabled = false;
             _btnShaders.Enabled = true;
+            ShowMode();
             _btnShaders.Text = L.T("Arrêter la compilation", "Stop compiling");
             _progress.Visible = true;
             _progress.Style = ProgressBarStyle.Marquee;
@@ -2772,14 +3248,16 @@ namespace Amertune
             return Directory.Exists(Path.Combine(root, @"benchmark\partie")) && File.Exists(Path.Combine(root, @"benchmark\sequence.txt"));
         }
 
+        /// Une partie, classique ou native. (Préparer le natif n'en est pas une.)
         public static bool GameRunning()
         {
+            bool preparing = NativeSetup.Going(LauncherForm.FindRoot());
             foreach (Process p in Process.GetProcesses())
             {
                 try
                 {
                     string n = p.ProcessName;
-                    if (n.Equals("larp", StringComparison.OrdinalIgnoreCase) || n.StartsWith("larp-", StringComparison.OrdinalIgnoreCase)) return true;
+                    if (n.Equals("larp", StringComparison.OrdinalIgnoreCase) || n.StartsWith("larp-", StringComparison.OrdinalIgnoreCase) || Native.IsGame(p, preparing)) return true;
                 }
                 catch { }
                 finally { p.Dispose(); }
@@ -3819,6 +4297,8 @@ namespace Amertune
             }
             b.AppendLine("echo.");
 
+            bool native = bypass && Native.Present(root);
+            if (native) foreach (string line in ShortcutUpgrade.NativeBefore(ShortcutUpgrade.LauncherPath(root))) b.AppendLine(line);
             if (bypass)
             {
                 b.AppendLine("rem ---- Lancement direct, reglages du lanceur au moment de la creation ----");
@@ -3837,6 +4317,7 @@ namespace Amertune
                 b.AppendLine("powershell -NoProfile -ExecutionPolicy Bypass -File \"%ROOT%" + PsName + "\" -Mode wait");
             }
 
+            if (native) b.AppendLine(ShortcutUpgrade.NativeAfter);
             b.AppendLine("echo.");
             b.AppendLine("echo   Jeu ferme. Remise en etat...");
             b.AppendLine("type nul > \"%ROOT%cache\\amertune-fin.flag\"");
@@ -3874,7 +4355,7 @@ function Kill-List($names) {
     if ($names.Count -eq 0) { return }
     Get-Process -Name $names -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 }
-function Game-Running { [bool](Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'larp*' }) }
+function Game-Running { [bool](Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'larp*' -or $_.Name -eq '" + Native.GameName + @"' }) }
 
 switch ($Mode) {
   'stop' {

@@ -46,6 +46,10 @@ amertune is a project of its own, born from [AMER](https://github.com/MorizBrasc
 - **Achievement sound** (`assets/sounds/achievement.wav`) — made for amertune with Morphic, GNU GPL v3.0.
 - **Profile pictures** (`assets/profiles/`) — unofficial fan art of the game's characters: descriptions written with ChatGPT (OpenAI), images generated from them with Gemini (Google), put together for amertune by 41437; no game file in them. The characters belong to Rockstar Games, which has no part in this project and does not endorse it.
 
+## Native mode
+
+The native mode's programs (`amertune-native-*.exe`) are built on **Tequila** by **recompdev** and **Xmarc** (GNU GPL v3.0 or later), with work from **Hustler** by CoinTosser, **Darner** by TrustNo1 and many others. Their source code is in [this repository's `native` branch](https://github.com/41437y/amertune/tree/native), and their full credits are in [ATTRIBUTION-native.md](ATTRIBUTION-native.md).
+
 ## Third-Party Libraries
 
 - **SDL3** (`SDL3.dll`) — zlib License (https://libsdl.org/)

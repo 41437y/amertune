@@ -113,14 +113,15 @@ impl Target {
             Target::Reflex => Some("on"),
             Target::FrameGeneration => Some("off"),
             Target::FrameGenerator => Some("DLSS where the card has it, else FSR"),
-            Target::TextureDetail => Some("full"),
+            // (amertune: see `larp-hle`'s `texture_levels`.)
+            Target::TextureDetail => Some("2 levels down"),
             Target::NvapiCvv => Some("off"),
             Target::Language => Some("auto"),
             Target::FirstPerson => Some("off"),
             Target::FirstPersonAim => Some("Classic"),
             Target::FirstPersonCycle => Some("on"),
             Target::FirstPersonFov(_) => Some("the game's"),
-            Target::VehicleDriveCam => Some("off"),
+            Target::VehicleDriveCam => Some("on"),
             Target::PhoneFocus => Some("off"),
             Target::VehicleExposure => Some("off"),
         }
@@ -234,6 +235,8 @@ impl Setting {
         let text = match self.key {
             // The title's own is 0.8 on Series S and 1 on Series X.
             "grass_lod" => "0.25",
+            // The title's own is 1: textures lose detail from nearer.
+            "texture_distance_all" => "0.25",
             _ => return None,
         };
         self.choices.iter().find(|c| c.text == text)

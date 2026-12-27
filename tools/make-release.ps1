@@ -11,6 +11,8 @@
                  SDL3.dll, les DLL Visual C++, D3D12\, shader-replace\,
                 shader-variants\ (amd\ et standard\, mis en place par le lanceur) ;
       - benchmark : partie\ (la sauvegarde du benchmark) et sequence.txt, rien d'autre.
+      - natif : les 5 amertune-native-<famille>.exe de -NativeDir\bin, compares a son SHA256.txt,
+                et ATTRIBUTION-native.md a la racine. Rien de ce que le natif fabrique chez le joueur.
     S'arrete si un exe contient un chemin de ce PC, ou si un fichier interdit s'est glisse.
     Jamais : DLSS, Streamline, FSR, MFG Unlocker (telecharges par le lanceur),
     cache, data (sauvegardes, settings.ini), logs, game-dir.txt, amertune-env.ini,
@@ -18,12 +20,13 @@
     Ecrit amertune-v<Version>-Win64.zip et SHA256SUMS.txt dans -OutDir.
 
 .EXAMPLE
-    .\tools\make-release.ps1 -AmerDir G:\amer -Version 1.0.0
+    .\tools\make-release.ps1 -AmerDir D:\assemblage -NativeDir D:\livraison-native -Version 1.5.0
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$AmerDir,
     [Parameter(Mandatory = $true)][string]$Version,
+    [Parameter(Mandatory = $true)][string]$NativeDir,
     [string]$OutDir = ""
 )
 
@@ -42,6 +45,9 @@ $families = @("x86-64-v2", "x86-64-v3", "x86-64-v4", "znver4", "alderlake")
 $missing = @()
 foreach ($f in $families) { if (-not (Test-Path -LiteralPath (Join-Path $bin "larp-$f.exe"))) { $missing += "bin\larp-$f.exe" } }
 foreach ($f in @("AmertuneLauncher.exe", "benchmark\sequence.txt", "benchmark\partie")) { if (-not (Test-Path -LiteralPath (Join-Path $AmerDir $f))) { $missing += $f } }
+$sumsFile = Join-Path $NativeDir "SHA256.txt"
+foreach ($f in @("SHA256.txt", "ATTRIBUTION-native.md")) { if (-not (Test-Path -LiteralPath (Join-Path $NativeDir $f))) { $missing += "natif : $f" } }
+foreach ($f in $families) { if (-not (Test-Path -LiteralPath (Join-Path $NativeDir "bin\amertune-native-$f.exe"))) { $missing += "natif : amertune-native-$f.exe" } }
 if ($missing.Count -gt 0) { throw ("Fichiers manquants dans $AmerDir : " + ($missing -join ", ")) }
 
 New-Item -ItemType Directory -Force -Path (Join-Path $stage "bin") | Out-Null
@@ -65,6 +71,15 @@ Set-Content -LiteralPath (Join-Path $stage "version.txt") -Value $Version -Encod
 # bin
 foreach ($f in $families) { Copy-One (Join-Path $bin "larp-$f.exe") (Join-Path $stage "bin\larp-$f.exe") }
 Copy-One (Join-Path $bin "larp-x86-64-v3.exe") (Join-Path $stage "bin\larp.exe")
+# Mode natif : les exes livres, tels quels.
+$nativeSums = Get-Content -LiteralPath $sumsFile -Raw
+foreach ($f in $families) {
+    $n = "amertune-native-$f.exe"; $to = Join-Path $stage "bin\$n"
+    Copy-One (Join-Path $NativeDir "bin\$n") $to
+    $h = (Get-FileHash -Algorithm SHA256 -LiteralPath $to).Hash
+    if ($nativeSums -notmatch ("(?im)^" + $h + "\s.*" + [regex]::Escape($n) + "\s*$")) { throw "$n n'a pas l'empreinte ecrite dans SHA256.txt" }
+}
+Copy-One (Join-Path $NativeDir "ATTRIBUTION-native.md") (Join-Path $stage "ATTRIBUTION-native.md")
 foreach ($f in @("SDL3.dll", "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll")) { Copy-One (Join-Path $bin $f) (Join-Path $stage "bin\$f") }
 foreach ($d in @("D3D12", "shader-replace", "shader-variants")) {
     $src = Join-Path $bin $d
@@ -90,12 +105,21 @@ New-Item -ItemType Directory -Force -Path (Join-Path $stage "benchmark") | Out-N
 Copy-Item -LiteralPath (Join-Path $AmerDir "benchmark\partie") -Destination (Join-Path $stage "benchmark") -Recurse -Force
 Copy-One (Join-Path $AmerDir "benchmark\sequence.txt") (Join-Path $stage "benchmark\sequence.txt")
 
+# Seulement ce qui est prevu : tout autre fichier arrete l'archive.
+$allowed = "^(AmertuneLauncher\.exe|version\.txt|controls\.example\.ini|README\.md|CREDITS\.md|ATTRIBUTION-native\.md|LICENSE\.txt|" +
+    "bin\\(larp|amertune-native)-(x86-64-v[234]|znver4|alderlake)\.exe|bin\\larp\.exe|bin\\(SDL3|msvcp140|vcruntime140|vcruntime140_1)\.dll|" +
+    "bin\\D3D12\\D3D12Core\.dll|bin\\shader-(replace|variants)\\.+|benchmark\\sequence\.txt|benchmark\\partie\\.+)$"
+foreach ($e in Get-ChildItem -LiteralPath $stage -Recurse -File) {
+    $rel = $e.FullName.Substring($stage.Length + 1)
+    if ($rel -notmatch $allowed) { throw "Fichier non prevu dans l'archive : $rel" }
+}
+
 # Rien de personnel ni d'interdit dans ce qui part.
 $latin = [Text.Encoding]::GetEncoding(28591)
 $private = @($env:USERPROFILE, (Split-Path -Parent $repo)) | ForEach-Object { $_; $_.Replace("\", "/") }
 foreach ($e in Get-ChildItem -LiteralPath $stage -Recurse -File) {
     if ($e.Name -match "^(nvngx|sl\.|nvlowlatency|amd_fidelityfx|ffx_|libxess|rtxmfg|dlssg|game_scarlett)|\.(rpf|pdb|cmd|bak|log|lnk)$") { throw "Fichier a ne pas livrer : $($e.FullName)" }
-    if ($e.Name -notmatch "^(larp.*|AmertuneLauncher)\.exe$" -and $e.FullName -notlike "*\benchmark\*") { continue }
+    if ($e.Name -notmatch "^(larp.*|amertune-native.*|AmertuneLauncher)\.exe$|\.(md|txt|ini)$" -and $e.FullName -notlike "*\benchmark\*") { continue }
     $text = $latin.GetString([IO.File]::ReadAllBytes($e.FullName))
     foreach ($p in $private) {
         $wide = $latin.GetString([Text.Encoding]::Unicode.GetBytes($p))
@@ -104,6 +128,20 @@ foreach ($e in Get-ChildItem -LiteralPath $stage -Recurse -File) {
 }
 
 Compress-Archive -Path $stage -DestinationPath $zip -CompressionLevel Optimal
+
+# larp.exe, l'exe de secours, doit etre la version x86-64-v3 du meme zip : relu dans l'archive.
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$archive = [IO.Compression.ZipFile]::OpenRead($zip)
+try {
+    $sums = foreach ($n in @("larp.exe", "larp-x86-64-v3.exe")) {
+        $entry = @($archive.Entries | Where-Object { $_.FullName.Replace("\", "/") -eq "$name/bin/$n" })
+        if ($entry.Count -ne 1) { throw "bin\$n : $($entry.Count) fois dans l'archive" }
+        $stream = $entry[0].Open()
+        try { (Get-FileHash -Algorithm SHA256 -InputStream $stream).Hash } finally { $stream.Dispose() }
+    }
+} finally { $archive.Dispose() }
+if ($sums[0] -ne $sums[1]) { throw "bin\larp.exe n'est pas la copie de bin\larp-x86-64-v3.exe : $zip est a jeter" }
+
 $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash
 "$hash  $name.zip" | Set-Content -LiteralPath (Join-Path $OutDir "SHA256SUMS.txt") -Encoding ASCII
 

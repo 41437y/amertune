@@ -20,6 +20,8 @@ mod mods;
 mod nvprofile;
 mod pieces;
 mod run;
+#[cfg(windows)]
+mod saves;
 mod shader;
 mod subrender;
 mod title_look;

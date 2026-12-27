@@ -128,6 +128,8 @@ pub(super) const STARTS: &[Start] = &[
         first: Some("LARP_PERF_OVERLAY"),
     },
     Start { key: "advisor", store: Store::Menu, values: ON_OFF, first: Some("LARP_NO_ADVISOR") },
+    Start { key: "ram_warning", store: Store::Menu, values: ON_OFF, first: Some("LARP_RAM_WARNING") },
+    Start { key: "pause_away", store: Store::Menu, values: ON_OFF, first: Some("LARP_PAUSE_AWAY") },
     Start {
         key: "panel_shown",
         store: Store::Menu,

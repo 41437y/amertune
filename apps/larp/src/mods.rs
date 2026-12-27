@@ -178,6 +178,22 @@ fn should_use_builtin_unlocker(has_dll: bool, explicit_dll: bool, arch: larp_hle
     !has_dll && !explicit_dll && arch != larp_hle::mfg::Arch::AmpereTuring
 }
 
+/// The unlocker's own settings file, beside the exe.
+const UNLOCKER_SETTINGS: &str = "RTX40MFG-UI.ini";
+
+/// Keeps the unlocker's panel closed until the player asks for it (amertune). At its first start
+/// in a folder it opens by itself over the save profiles and keeps the keyboard, so Enter does
+/// nothing; it writes here that it did. Said before it looks, only where it has no settings
+/// yet: a file that is there is never touched. True when the file was made.
+fn unlocker_greeted(dir: &Path) -> std::io::Result<bool> {
+    use std::io::Write;
+    match std::fs::OpenOptions::new().write(true).create_new(true).open(dir.join(UNLOCKER_SETTINGS)) {
+        Ok(mut file) => file.write_all(b"[Overlay]\r\nFirstLaunchMenuShown=1\r\n").map(|()| true),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 /// Loads MFG Unlocker before D3D12 / Streamline initialization when
 /// requested, and picks the frame generation backend it works with
 /// ([`fg_choice`]).
@@ -238,6 +254,13 @@ pub fn load_mfg() {
             "MFG Unlocker DLL not loaded because Streamline runtime is missing (avoids 0xBAD00001 on NGX)"
         );
         return;
+    }
+    if let Some(dir) = std::env::current_exe().ok().as_deref().and_then(Path::parent) {
+        match unlocker_greeted(dir) {
+            Ok(true) => tracing::info!("MFG Unlocker: its panel stays closed at this first start (Backspace opens it)"),
+            Ok(false) => {}
+            Err(e) => tracing::warn!(error = %e, "MFG Unlocker: its panel may open by itself and keep the keyboard (Backspace closes it)"),
+        }
     }
     match load_library(&dll) {
         Ok(()) => {
@@ -544,6 +567,21 @@ mod load_folders_tests {
 
     fn paths(list: &[&str]) -> Vec<PathBuf> {
         list.iter().map(PathBuf::from).collect()
+    }
+
+    #[test]
+    fn the_unlockers_settings_are_made_only_where_there_are_none() {
+        let dir = std::env::temp_dir().join(format!("larp-unlocker-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(UNLOCKER_SETTINGS);
+        assert!(unlocker_greeted(&dir).unwrap());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "[Overlay]\r\nFirstLaunchMenuShown=1\r\n");
+        let own = "[Overlay]\r\nToggleKey=135\r\nFirstLaunchMenuShown=0\r\n";
+        std::fs::write(&file, own).unwrap();
+        assert!(!unlocker_greeted(&dir).unwrap());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), own, "the player's own is never touched");
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(unlocker_greeted(&dir).is_err(), "no folder: said, not fatal");
     }
 
     #[test]

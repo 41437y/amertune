@@ -90,7 +90,9 @@ pub fn start_later(why: &'static str) {
 }
 
 fn show() {
-    std::thread::sleep(AFTER_SETTINGS);
+    let began = Instant::now();
+    let portraits = super::pictures::portraits(PORTRAITS);
+    std::thread::sleep(AFTER_SETTINGS.saturating_sub(began.elapsed()));
     let mut names = super::load().names.to_vec();
     let details = details();
     let mut last: Option<ProfileRow> = None;
@@ -121,7 +123,7 @@ fn show() {
             let row = ProfileRow {
                 names,
                 details: details.clone(),
-                portraits: PORTRAITS.to_vec(),
+                portraits: portraits.to_vec(),
                 marked: picker.marked(super::running()),
                 choosing: picker.is_open(),
                 hover,

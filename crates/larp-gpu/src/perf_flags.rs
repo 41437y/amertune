@@ -123,6 +123,15 @@ pub(crate) fn mips_read_pool() -> bool {
     env_bool(&ON, "LARP_MIPS_READ_POOL", "pooled mip read buffers")
 }
 
+/// New blocks of that pool as fresh pages of the system (`LARP_MIPS_LAZY_READS`, default on),
+/// which come zeroed where the storage workers first write them: zeroed by us, they cost the
+/// title's streaming thread up to 28 ms in the frame that turns the view around.
+#[inline]
+pub(crate) fn mips_lazy_reads() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_bool(&ON, "LARP_MIPS_LAZY_READS", "mip read buffers zeroed where they are written")
+}
+
 #[cfg(test)]
 mod tests {
     use super::flag_on;
