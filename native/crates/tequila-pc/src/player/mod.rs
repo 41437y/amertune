@@ -1,0 +1,185 @@
+//! What the player has besides the game's own (docs/PC_SYSTEM.md, "The player's things"): profiles, saves to share, logs to send, and the game
+//! begun anew. The menu's rows call these; each of them comes back at once or after some reading and writing, and none asks anybody anything: what
+//! could lose something says [`Done::AsksFirst`] until it is called with `sure`.
+mod backup;
+pub mod logs;
+pub(crate) mod photos;
+pub mod profiles;
+pub mod save_share;
+pub(crate) mod title;
+pub mod zip;
+
+pub(crate) use title::pictures::beside;
+
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use crate::system;
+
+/// What came of a wish.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Done {
+    Yes,
+    /// Nothing has changed yet: the player has to say yes to this first.
+    AsksFirst(&'static str),
+}
+
+/// The folder of the player's data that all profiles share (`settings.ini`, `crashes.log`).
+static SHARED: OnceLock<PathBuf> = OnceLock::new();
+
+/// At the start, once nobody else plays: settles who does, has a copy made of their saves, puts a save in place that waits for it, and says where
+/// `saves` and `storage` are. `data`: the player's folder, `game`: the one with the game's files.
+pub(crate) fn begins(data: &Path, game: &Path) -> PathBuf {
+    let _ = SHARED.set(data.to_owned());
+    profiles::bind(data);
+    if let Some(said) = save_share::start(data, game) {
+        tracing::info!("{said}");
+    }
+    data.to_owned()
+}
+
+// ---- Profiles ----------------------------------------------------------------------------------------------------------------------------
+
+/// The names of all profiles and which of them plays, from 0.
+pub fn all_profiles() -> (Vec<String>, usize) {
+    (profiles::load().names.to_vec(), profiles::running())
+}
+
+/// Starts the game again with this profile, from 0.
+pub fn switch_profile(profile: usize) -> std::io::Result<()> {
+    profiles::choose(profile)?;
+    system::again(Vec::new(), Vec::new());
+    Ok(())
+}
+
+fn shared() -> std::io::Result<&'static Path> {
+    SHARED.get().map(PathBuf::as_path).ok_or_else(|| std::io::Error::other("the game has not begun"))
+}
+
+// ---- Saves -------------------------------------------------------------------------------------------------------------------------------
+
+fn save_folders() -> std::io::Result<(PathBuf, PathBuf)> {
+    save_share::data().zip(save_share::share()).ok_or_else(|| std::io::Error::other("the game has not begun"))
+}
+
+/// The save of the profile that plays, in a new zip in `Saves` beside the game's program. (What the game handed in is on disk first.)
+pub fn export_save() -> std::io::Result<PathBuf> {
+    const AT_MOST: Duration = Duration::from_secs(5);
+    let (data, share) = save_folders()?;
+    if !system::saves_settle(AT_MOST) {
+        return Err(std::io::Error::other("the game is still saving"));
+    }
+    save_share::export(&data, &share, &format!("save {}", save_share::stamp()))
+}
+
+/// What [`import_save`] can take, the newest first.
+pub fn saves_to_import() -> Vec<String> {
+    save_share::share().map(|share| save_share::exports(&share)).unwrap_or_default()
+}
+
+/// Has the save `name` of `Saves` wait for the next start, which puts the one it replaces into a zip first. Behind a yes [`restart`] is next: what
+/// the game saves until then is in that zip only.
+pub fn import_save(name: &str, sure: bool) -> std::io::Result<Done> {
+    let (data, share) = save_folders()?;
+    import(&data, &share, name, sure)
+}
+
+fn import(data: &Path, share: &Path, name: &str, sure: bool) -> std::io::Result<Done> {
+    if !saves_to(share, name) {
+        return Err(std::io::Error::new(std::io::ErrorKind::NotFound, format!("{name} is not in {}", share.display())));
+    }
+    if !sure && has_a_save(data) {
+        return Ok(Done::AsksFirst("This save takes the place of the one you have. That one is zipped into the Saves folder first."));
+    }
+    save_share::stage(data, share, name)?;
+    tracing::info!("the save {name} takes the place of the one there is at the next start");
+    Ok(Done::Yes)
+}
+
+/// (Only what is offered: a name is no path to somewhere else.)
+fn saves_to(share: &Path, name: &str) -> bool {
+    save_share::exports(share).iter().any(|n| n == name)
+}
+
+/// Whether there is a file in the save's folder.
+fn has_a_save(data: &Path) -> bool {
+    fn file_in(folder: &Path) -> bool {
+        // (A folder that cannot be read may have one.)
+        std::fs::read_dir(folder).map_or_else(|e| e.kind() != std::io::ErrorKind::NotFound, |all| all.flatten().any(|e| e.path().is_file() || file_in(&e.path())))
+    }
+    file_in(&data.join("saves").join(profiles::user()))
+}
+
+// ---- Logs --------------------------------------------------------------------------------------------------------------------------------
+
+/// The logs and settings in a new zip in the player's folder `logs`, with the player's name left out of paths.
+pub fn zip_logs() -> std::io::Result<PathBuf> {
+    let data = shared()?;
+    let of = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let home = crate::settings::home();
+    let beside = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("logs")));
+    let mut logs: Vec<_> = home.iter().map(|home| ("logs", home.join("logs"))).chain(beside.map(|at| ("logs-beside-the-game", at))).collect();
+    let to = home.map_or_else(|| data.to_owned(), |home| home.join("logs"));
+    let mut files = vec![(crate::settings::own::SETTINGS_FILE, crate::settings::own::settings_in(data)), ("crashes.log", data.join("crashes.log"))];
+    files.extend(tequila_input::mnk::bindings_path().map(|path| ("bindings.ini", path)));
+    files.extend(of("LARP_LOG_FILE").filter(|own| logs.iter().all(|(_, folder)| own.parent() != Some(folder))).map(|own| ("this-run.log", own)));
+    logs.retain(|(_, folder)| folder.is_dir());
+    logs::collect(&logs, &files, &to, &save_share::stamp().replace(' ', "_"), save_share::dos_now())
+}
+
+// ---- The end, and anew -------------------------------------------------------------------------------------------------------------------
+
+/// The game ends as if its window were closed: it is told, and what it handed in to be saved is on disk before it is gone. (Every setting is written
+/// as it is changed.)
+pub fn save_and_quit() {
+    system::end("the player leaves by the menu");
+}
+
+/// The same, and it begins again with the profile that plays now.
+pub fn restart() {
+    system::again(Vec::new(), Vec::new());
+}
+
+/// Begins again, and looks before play whether every pipeline is there for this card and its driver; those that are not are compiled.
+pub fn preload_and_restart() {
+    system::again(vec![(crate::render::ANEW, "look".to_owned())], Vec::new());
+}
+
+/// Begins again without the pipelines compiled for this card, which are then all compiled anew. (The programs and lists they are made of stay.)
+pub fn clear_shaders_and_restart(sure: bool) -> Done {
+    if !sure {
+        return Done::AsksFirst("Every shader is compiled again before the game starts. That takes many minutes.");
+    }
+    system::again(vec![(crate::render::ANEW, "clear".to_owned())], Vec::new());
+    Done::Yes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_save_that_is_there_is_not_replaced_without_a_yes() {
+        let at = std::env::temp_dir().join(format!("larp-player-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&at);
+        let (data, share) = (at.join("data"), at.join("share"));
+        let put = |path: PathBuf, text: &str| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        put(share.join("theirs/saves/0009000000000001/a/0"), "theirs");
+        // Nothing to lose.
+        std::fs::create_dir_all(data.join("saves/0009000000000001/a")).unwrap();
+        assert!(!has_a_save(&data) && !has_a_save(&at.join("nowhere")));
+        assert_eq!(import(&data, &share, "theirs", false).unwrap(), Done::Yes);
+        std::fs::remove_dir_all(data.join("import-pending")).unwrap();
+        put(data.join("saves/0009000000000001/a/0"), "mine");
+        assert!(matches!(import(&data, &share, "theirs", false).unwrap(), Done::AsksFirst(_)));
+        assert!(!save_share::staged(&data));
+        assert_eq!(import(&data, &share, "theirs", true).unwrap(), Done::Yes);
+        assert!(save_share::staged(&data) && std::fs::read_to_string(data.join("saves/0009000000000001/a/0")).unwrap() == "mine");
+        assert!(import(&data, &share, r"..\data", true).is_err());
+        std::fs::remove_dir_all(&at).unwrap();
+    }
+}

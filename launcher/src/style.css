@@ -1,0 +1,239 @@
+/* ============================================================================
+ * TEQUILA launcher: base layer
+ * ----------------------------------------------------------------------------
+ * Reset, and the mechanics of the controls: what makes them work, not how they
+ * look. The sheets are read in this order:
+ *
+ *   theme.css        colours, sizes and durations
+ *   style.css        this one
+ *   shell.css        typefaces and text defaults
+ *   tequila-ui.css   look of every surface, pages, states, game running
+ * ============================================================================ */
+
+:root {
+  --font-mono: "Cascadia Mono", "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  color: var(--fg);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  user-select: none;
+}
+
+#app {
+  height: 100%;
+}
+
+h1, h2, h3, h4, p, dl, dt, dd {
+  margin: 0;
+}
+
+button,
+input,
+select {
+  margin: 0;
+  border: 0;
+  color: inherit;
+  font: inherit;
+}
+
+button {
+  padding: 0;
+  background: none;
+}
+
+button,
+select,
+summary {
+  cursor: pointer;
+}
+
+:is(button, input, select):disabled {
+  cursor: default;
+}
+
+svg {
+  display: block;
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+
+/* ---------------------------------------------------------------- buttons */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.btn.icon-only svg {
+  width: 14px;
+  height: 14px;
+}
+
+.link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.link-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* -------------------------------------------------------- fields and lists */
+
+.input,
+.select-native {
+  width: 100%;
+}
+
+.select-wrap,
+.num-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 100%;
+}
+
+.select-native {
+  appearance: none;
+  text-overflow: ellipsis;
+}
+
+.select-chevron {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+}
+
+.select-chevron svg {
+  width: 100%;
+  height: 100%;
+}
+
+.num-unit {
+  position: absolute;
+  pointer-events: none;
+}
+
+summary {
+  list-style: none;
+}
+
+summary::-webkit-details-marker {
+  display: none;
+}
+
+/* -------------------------------------------------------------- truncation */
+
+.rail-status-text,
+.live-chip-label,
+.rail-update-label {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* ------------------------------------------- dots, folds, endless movements */
+
+.dot {
+  display: inline-block;
+  flex: none;
+  border-radius: 50%;
+  background: var(--fg-subtle);
+}
+
+.dot.live {
+  animation: pulse-dot 1.8s cubic-bezier(0.2, 0, 0, 1) infinite;
+}
+
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.84); }
+}
+
+.mod-dot {
+  flex: none;
+  border-radius: 50%;
+  opacity: 0;
+  transform: scale(0.5);
+}
+
+.setting-row.is-modified .mod-dot {
+  opacity: 1;
+  transform: none;
+}
+
+.revert-btn {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.setting-row.is-modified:not(.is-dimmed) .revert-btn {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.setting-row.is-dimmed .setting-control-cell {
+  pointer-events: none;
+}
+
+:is(.adv-disclosure, .tokens-disclosure):not([open]) > summary .chevron {
+  transform: rotate(-90deg);
+}
+
+.progress-track.indeterminate .progress-fill {
+  width: 34%;
+  animation: progress-slide 1.35s cubic-bezier(0.45, 0.1, 0.4, 0.95) infinite;
+}
+
+@keyframes progress-slide {
+  0% { transform: translateX(-105%); }
+  100% { transform: translateX(300%); }
+}
+
+.update-banner-track.indeterminate .update-banner-fill {
+  width: 35%;
+  animation: tequila-update-slide 1.35s cubic-bezier(0.45, 0.1, 0.4, 0.95) infinite;
+}
+
+@keyframes tequila-update-slide {
+  0% { transform: translateX(-105%); }
+  100% { transform: translateX(290%); }
+}
+
+/* ---------------------------------------------------------------- log lines */
+
+.log-row {
+  display: grid;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.log-time,
+.log-src {
+  user-select: none;
+}

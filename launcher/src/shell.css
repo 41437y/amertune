@@ -1,0 +1,61 @@
+/* ============================================================================
+ * TEQUILA launcher: typefaces and text defaults
+ * ----------------------------------------------------------------------------
+ *   Archivo      text, labels and values, 100 to 900 and condensed to expanded
+ *   Unbounded    display face, in capitals: tabs, titles, buttons
+ *   ViceScript   the handwriting of the brand (Yellowtail), only when the logo
+ *                picture is missing
+ * ============================================================================ */
+
+@font-face {
+  font-family: Archivo;
+  src: url("./fonts/archivo-latin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-style: normal;
+  font-display: block;
+}
+
+@font-face {
+  font-family: Archivo;
+  src: url("./fonts/archivo-italic-latin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-style: italic;
+  font-display: block;
+}
+
+@font-face {
+  font-family: Unbounded;
+  src: url("./fonts/unbounded-latin.woff2") format("woff2");
+  font-weight: 200 900;
+  font-style: normal;
+  font-display: block;
+}
+
+@font-face {
+  font-family: ViceScript;
+  src: url("./fonts/yellowtail-latin.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: block;
+}
+
+:root {
+  --font-sans: Archivo, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: Unbounded, var(--font-sans);
+  --font-script: ViceScript, var(--font-sans);
+}
+
+html,
+body {
+  background: var(--bg);
+  font: 500 14px/1.45 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+}
+
+::selection {
+  background: var(--accent);
+  color: var(--accent-fg);
+}

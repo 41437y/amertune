@@ -1,0 +1,27 @@
+// The starter's icon and what Windows says of it (Properties, the task manager, the taskbar).
+#include <winver.h>
+1 ICON "amertune.ico"
+1 VERSIONINFO
+FILEVERSION 0,0,0,0
+PRODUCTVERSION 0,0,0,0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "amertune native"
+      VALUE "ProductName", "amertune"
+      VALUE "InternalName", "amertune-native"
+      VALUE "OriginalFilename", "amertune-native.exe"
+      VALUE "LegalCopyright", "GPL-3.0-or-later, see ATTRIBUTION-NATIF.md"
+      VALUE "FileVersion", BUILD
+      VALUE "ProductVersion", BUILD
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 0x04B0
+  END
+END
