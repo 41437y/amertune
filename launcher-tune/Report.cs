@@ -2,7 +2,7 @@
 // Report.cs - après la partie : le jeu s'est-il arrêté sur une erreur ? Si oui, un
 // rapport à envoyer, que le joueur envoie lui-même. Rien ne part tout seul.
 //
-//  - PlayLogs : les 5 derniers journaux de partie (play.log, puis play-1 à play-4) ;
+//  - PlayLogs : les journaux des 10 dernières parties de chaque mode, datés, sans dépasser une place donnée ;
 //  - RunEnd : comment la dernière partie s'est finie, d'après son journal ;
 //  - AfterGame : « AmertuneLauncher.exe --fin <code> », lancé par le .cmd à la fermeture du jeu ;
 //  - Scrub : enlève le nom Windows, celui du PC et les dossiers personnels ;
@@ -27,37 +27,121 @@ using Microsoft.Win32;
 
 namespace Amertune
 {
+    /// Les journaux des parties, dans logs\. Celui de la dernière garde un nom fixe ; les précédents portent la date de leur fin.
     static class PlayLogs
     {
-        public const int Kept = 5;
+        /// Parties gardées de chaque sorte, la dernière comprise, et place que les précédentes peuvent prendre en tout.
+        public const int Kept = 10;
+        public const long Room = 100L << 20;
+        /// Le .cmd ne sait pas dater : il numérote (play-1 à play-4), et le lanceur date ensuite.
+        private const int Numbered = 5;
 
-        /// 0 : la dernière partie, 1 : celle d'avant, etc.
-        public static string Path(string root, int age)
+        public sealed class Kind
         {
-            return System.IO.Path.Combine(root, age == 0 ? @"logs\play.log" : @"logs\play-" + age.ToString(CultureInfo.InvariantCulture) + ".log");
+            /// Le journal en cours, le début des noms datés, et ce qui attend une date sans être le journal en cours.
+            public string Current, Dated;
+            public Regex Waiting;
+            public bool IsDated(string name) { return Regex.IsMatch(name, "^" + Dated + @"\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d(?:-\d+)?\.log$", RegexOptions.IgnoreCase); }
         }
 
-        /// Avant un lancement : le journal de la partie précédente est mis de côté, le plus vieux s'en va.
-        public static void Rotate(string root)
+        private static Kind Make(string current, string dated, string waiting) { return new Kind { Current = current, Dated = dated, Waiting = new Regex(waiting, RegexOptions.IgnoreCase) }; }
+
+        public static readonly Kind Classic = Make("play.log", "play-", @"^play-\d\.log$");
+        /// Ce que le programme natif dit au lanceur, et le journal de la partie. (Relancé depuis le jeu, il en ouvre un autre : « -again2 ».)
+        public static readonly Kind NativeRun = Make("natif.log", "natif-", @"^natif-1\.log$");
+        public static readonly Kind NativeGame = Make("natif-jeu-native.log", "natif-jeu-", @"^natif-jeu(?:-native-again\d+|-again\d+-native)\.log$");
+        private static readonly Kind[] All = { Classic, NativeRun, NativeGame };
+
+        private static string Dir(string root) { return System.IO.Path.Combine(root, "logs"); }
+        public static string Last(string root, Kind kind) { return System.IO.Path.Combine(Dir(root), kind.Current); }
+
+        private static IEnumerable<FileInfo> Files(string root, Func<string, bool> which)
         {
-            if (!File.Exists(Path(root, 0))) return;
-            for (int age = Kept - 1; age > 0; age--)
+            DirectoryInfo dir = new DirectoryInfo(Dir(root));
+            return dir.Exists ? dir.GetFiles("*.log").Where(f => which(f.Name)).OrderByDescending(f => f.LastWriteTimeUtc).ToList() : new List<FileInfo>();
+        }
+
+        private static bool IsOpen(Kind kind, string name) { return name.Equals(kind.Current, StringComparison.OrdinalIgnoreCase) || kind.Waiting.IsMatch(name); }
+
+        /// Celui de la partie lancée à `start` ; null si elle n'en a pas écrit (jamais celui d'une partie d'avant).
+        public static string Since(string root, Kind kind, DateTime start)
+        {
+            try { return Files(root, n => IsOpen(kind, n)).Where(f => f.LastWriteTimeUtc >= start.ToUniversalTime()).Select(f => f.FullName).FirstOrDefault(); }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+        }
+
+        /// Les `count` derniers journaux, le plus récent d'abord.
+        public static List<string> Recent(string root, Kind kind, int count)
+        {
+            try { return Files(root, n => IsOpen(kind, n) || kind.IsDated(n)).Take(count).Select(f => f.FullName).ToList(); }
+            catch (IOException) { return new List<string>(); }
+            catch (UnauthorizedAccessException) { return new List<string>(); }
+        }
+
+        /// Avant un lancement : le journal de la partie précédente est mis de côté.
+        public static void Rotate(string root, params Kind[] kinds)
+        {
+            foreach (Kind kind in kinds) Date(root, kind, n => IsOpen(kind, n));
+            Tidy(root);
+        }
+
+        /// Date ce que le .cmd et les versions précédentes ont numéroté, puis enlève les plus vieux. Ne touche ni aux
+        /// journaux en cours, ni à un fichier d'un autre nom.
+        public static void Tidy(string root)
+        {
+            // (Pas ceux du natif relancé : une partie y écrit peut-être.)
+            foreach (Kind kind in new[] { Classic, NativeRun }) Date(root, kind, n => kind.Waiting.IsMatch(n));
+            try
             {
-                try
+                List<FileInfo> kept = new List<FileInfo>(), newest = new List<FileInfo>();
+                foreach (Kind kind in All)
                 {
-                    if (!File.Exists(Path(root, age - 1))) continue;
-                    File.Delete(Path(root, age));
-                    File.Move(Path(root, age - 1), Path(root, age));
+                    List<FileInfo> old = Files(root, kind.IsDated).ToList();
+                    foreach (FileInfo f in old.Skip(Kept - 1)) Delete(f);
+                    kept.AddRange(old.Take(Kept - 1));
+                    newest.AddRange(old.Take(1));
                 }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
+                // Trop de place : le plus vieux d'abord, mais jamais le dernier de sa sorte.
+                long size = kept.Sum(f => f.Length);
+                foreach (FileInfo f in kept.OrderBy(f => f.LastWriteTimeUtc))
+                {
+                    if (size <= Room) break;
+                    if (!newest.Contains(f) && Delete(f)) size -= f.Length;
+                }
             }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
 
-        /// La même chose, dans un .cmd. Sans bloc entre parenthèses : un dossier « (x86) » le couperait.
+        private static bool Delete(FileInfo f)
+        {
+            try { File.Delete(f.FullName); return true; }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+        }
+
+        private static void Date(string root, Kind kind, Func<string, bool> which)
+        {
+            try
+            {
+                foreach (FileInfo f in Files(root, which))
+                {
+                    string name = System.IO.Path.Combine(Dir(root), kind.Dated + f.LastWriteTime.ToString("yyyy-MM-dd_HH-mm-ss", CultureInfo.InvariantCulture)), to = name + ".log";
+                    for (int n = 2; File.Exists(to); n++) to = name + "-" + n.ToString(CultureInfo.InvariantCulture) + ".log";
+                    try { File.Move(f.FullName, to); }
+                    catch (IOException) { } // encore ouvert : la prochaine fois
+                    catch (UnauthorizedAccessException) { }
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        /// La mise de côté dans un .cmd. Sans bloc entre parenthèses : un dossier « (x86) » le couperait.
         public static IEnumerable<string> RotateLines()
         {
-            for (int age = Kept - 1; age > 0; age--)
+            for (int age = Numbered - 1; age > 0; age--)
             {
                 string from = "%ROOT%logs\\play" + (age == 1 ? "" : "-" + (age - 1).ToString(CultureInfo.InvariantCulture)) + ".log";
                 yield return "if exist \"" + from + "\" move /y \"" + from + "\" \"%ROOT%logs\\play-" + age.ToString(CultureInfo.InvariantCulture) + ".log\" >nul 2>&1";
@@ -101,13 +185,13 @@ namespace Amertune
 
         public static RunEnd Read(string root, int? code)
         {
-            return Read(PlayLogs.Path(root, 0), CrashLogs(System.IO.Path.Combine(root, "data")), code);
+            return Read(PlayLogs.Last(root, PlayLogs.Classic), CrashLogs(System.IO.Path.Combine(root, "data")), code);
         }
 
         public static RunEnd Read(string log, IEnumerable<string> crashLogs, int? code)
         {
             RunEnd end = new RunEnd { Code = code };
-            if (!File.Exists(log)) return end;
+            if (log == null || !File.Exists(log)) return end;
             string fatal = null, panic = null, refused = null;
             bool clean = false;
             using (FileStream fs = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
@@ -229,6 +313,7 @@ namespace Amertune
 
         public static void Run(string root, string[] args)
         {
+            PlayLogs.Tidy(root); // le .cmd vient de numéroter le journal d'avant
             int n;
             int? code = args.Length > 1 && int.TryParse(args[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out n) ? n : (int?)null;
             Mutex starting;
@@ -444,9 +529,9 @@ namespace Amertune
             // Une liste fermée : ni sauvegardes, ni musique, ni fichiers du jeu, ni copies de mémoire (.dmp).
             List<KeyValuePair<string, string>> files = new List<KeyValuePair<string, string>>();
             files.Add(new KeyValuePair<string, string>(L.T("resume.txt", "summary.txt"), Summary(root, end, said)));
-            for (int age = 0; age < Runs; age++) files.Add(new KeyValuePair<string, string>(System.IO.Path.GetFileName(PlayLogs.Path(root, age)), Text(PlayLogs.Path(root, age))));
+            foreach (string f in PlayLogs.Recent(root, PlayLogs.Classic, Runs)) files.Add(new KeyValuePair<string, string>(System.IO.Path.GetFileName(f), Text(f)));
             if (Native.Present(root))
-                foreach (string f in new[] { Native.RunLog(root), Native.GameLog(root), Native.SetupLog(root) }) files.Add(new KeyValuePair<string, string>(System.IO.Path.GetFileName(f), Text(f)));
+                foreach (string f in PlayLogs.Recent(root, PlayLogs.NativeGame, Runs).Concat(new[] { Native.RunLog(root), Native.SetupLog(root) })) files.Add(new KeyValuePair<string, string>(System.IO.Path.GetFileName(f), Text(f)));
             foreach (string f in new[] { "amertune-launcher.ini", "amertune-env.ini", "controls.ini", "amertune-launcher-erreur.txt" })
                 files.Add(new KeyValuePair<string, string>(f, Text(System.IO.Path.Combine(root, f))));
 

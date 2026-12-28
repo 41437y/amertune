@@ -123,6 +123,10 @@ Pour les utilisateurs avancés : chaque ligne `NOM=valeur` d'un fichier `amertun
 - `LARP_DENSITY=auto` : la foule et la circulation baissent doucement (jusqu'à 75 %, sans toucher aux voitures garées) quand le processeur ne suit plus.
 - `LARP_RADIO=0` : sans la station « Ma musique ». `LARP_PROFILES=0` : sans les profils de sauvegarde. `LARP_ACHIEVEMENTS=0` : sans les succès. `LARP_EXIT_GAME=0` : le « Quitter » du menu pause d'origine. `LARP_PAUSE_AWAY=0` : sans la pause avec Alt+Tab.
 
+## En cas de plantage avec une carte NVIDIA
+
+En cas de plantage avec une carte NVIDIA, le pilote 617.42 et la génération d'images en x2 sont conseillés. Si tout va bien, il n'y a rien à changer.
+
 ## Quelle famille de processeur ?
 
 Le launcher la détecte ; le tableau sert pour la choisir soi-même.
@@ -272,6 +276,10 @@ For advanced users: each `NAME=value` line of an `amertune-env.ini` file next to
 
 - `LARP_DENSITY=auto`: crowds and traffic ease off gently (down to 75%, parked cars untouched) when the CPU can't keep up.
 - `LARP_RADIO=0`: without the "My music" station. `LARP_PROFILES=0`: without save profiles. `LARP_ACHIEVEMENTS=0`: without achievements. `LARP_EXIT_GAME=0`: the pause menu's original "Quit". `LARP_PAUSE_AWAY=0`: without the pause on Alt+Tab.
+
+## If the game crashes on an NVIDIA card
+
+If the game crashes on an NVIDIA card, driver 617.42 and x2 frame generation are recommended. If everything works, there is nothing to change.
 
 ## Which CPU family?
 

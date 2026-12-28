@@ -35,6 +35,42 @@ namespace Amertune
         /// On peut jouer en natif maintenant. (Sans liste de pipelines, tout ce qui pouvait être préparé l'est.)
         public bool Ready { get { return State == NativeState.Ready || (State == NativeState.Partial && Reason == "no_list" && Playable); } }
 
+        /// Les shaders du jeu sont faits, son programme est d'une version d'avant : l'état qui suit une mise à jour d'amertune, à ne pas
+        /// annoncer comme la première préparation. Une seule préparation fait tout le reste, les pipelines qui manquent compris.
+        public bool Updated { get { return State == NativeState.Stale && Reason == "program"; } }
+
+        /// Ce que la carte du lanceur dit d'une préparation à refaire ou à finir.
+        public void Words(out string line, out string hint, out string button)
+        {
+            line = "";
+            if (Updated)
+            {
+                line = L.T("Le mode natif a été mis à jour", "Native mode was updated");
+                hint = L.T("Une courte préparation est nécessaire, les shaders sont conservés. Si la première préparation n'était pas terminée, elle reprend où elle s'était arrêtée.", "A short preparation is needed; shaders are kept. If the first preparation was not finished, it resumes where it stopped.");
+                button = L.T("Mettre à jour", "Update");
+            }
+            else if (State == NativeState.Stale)
+            {
+                hint = L.T("Préparation à refaire après la mise à jour. En attendant, le jeu se lance en classique.", "Needs preparing again after the update. Until then, the game starts in classic mode.");
+                button = L.T("Préparer à nouveau", "Prepare again");
+            }
+            else
+            {
+                line = L.T("Préparation du natif commencée", "Native mode partly prepared");
+                hint = L.T("Elle reprendra où elle s'est arrêtée.", "It goes on from where it stopped.");
+                button = L.T("Reprendre", "Resume");
+            }
+        }
+
+        /// Pourquoi un départ en natif passe au classique.
+        public string NotNow()
+        {
+            if (State == NativeState.Refused) return Why();
+            if (Updated) return L.T("Le mode natif a été mis à jour : une courte préparation est nécessaire. Ouvre le lanceur et clique sur « Mettre à jour ».", "Native mode was updated: a short preparation is needed. Open the launcher and click \"Update\".");
+            return State == NativeState.Stale ? L.T("Le natif est à préparer de nouveau depuis le lanceur.", "Native mode has to be prepared again from the launcher.")
+                : L.T("La préparation du natif n'est pas finie. Elle se continue depuis le lanceur.", "Native mode is not fully prepared. Go on with it from the launcher.");
+        }
+
         public static NativeStatus Refuse(string reason, string detail) { return new NativeStatus { State = NativeState.Refused, Reason = reason, Detail = detail ?? "" }; }
 
         /// La ligne de `native-status --json`, null si elle n'y est pas.
@@ -191,7 +227,7 @@ namespace Amertune
 
         public static string DataDir(string root) { return Path.Combine(root, SharedSaves ? "data" : "data-native"); }
         private static string Logs(string root) { return Path.Combine(root, "logs"); }
-        public static string RunLog(string root) { return Path.Combine(Logs(root), "natif.log"); }
+        public static string RunLog(string root) { return PlayLogs.Last(root, PlayLogs.NativeRun); }
         public static string SetupLog(string root) { return Path.Combine(Logs(root), "natif-preparation.log"); }
 
         /// Ce qui change son convertisseur de shaders, même posé à sa valeur habituelle (il faut l'ôter, pas le mettre à 0) : avec une
@@ -385,14 +421,11 @@ namespace Amertune
             using (Process p = Process.Start(psi)) return p != null && p.WaitForExit(30000) && p.ExitCode == 0;
         }
 
-        /// Le journal que le jeu natif écrit lui-même, à côté de LARP_LOG_FILE.
-        public static string GameLog(string root) { return Path.Combine(Logs(root), "natif-jeu-native.log"); }
-
         /// Lance le jeu et attend sa fin.
         public static int Run(string root, Dictionary<string, string> env, List<string> args)
         {
-            string log = RunLog(root), before = Path.Combine(Logs(root), "natif-1.log");
-            try { if (File.Exists(log)) { File.Delete(before); File.Move(log, before); } } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            string log = RunLog(root);
+            PlayLogs.Rotate(root, PlayLogs.NativeRun, PlayLogs.NativeGame); // le jeu écrase le sien à chaque départ
             Directory.CreateDirectory(env["LARP_DATA_DIR"]);
             using (Process p = Process.Start(Command(root, "cmd.exe", "/d /s /c \"" + Quote(Program(root)) + " " + string.Join(" ", args) + " > " + Quote(log) + " 2>&1\"", env)))
             {
@@ -540,9 +573,7 @@ namespace Amertune
             if (s.Running) return AlreadyOpen();
             if (!s.Ready)
             {
-                Say(s.State == NativeState.Refused ? s.Why()
-                    : s.State == NativeState.Stale ? L.T("Le natif est à préparer de nouveau depuis le lanceur.", "Native mode has to be prepared again from the launcher.")
-                    : L.T("La préparation du natif n'est pas finie. Elle se continue depuis le lanceur.", "Native mode is not fully prepared. Go on with it from the launcher."));
+                Say(s.NotNow());
                 return Native.Classic;
             }
 
@@ -557,6 +588,7 @@ namespace Amertune
             GC.Collect();
             SetProcessWorkingSetSize(Process.GetCurrentProcess().Handle, new IntPtr(-1), new IntPtr(-1)); // rien à garder en mémoire pendant la partie
             int code;
+            DateTime start = DateTime.UtcNow;
             try { code = Native.Run(root, env, args); }
             catch (Exception) { Say(Failed(root)); return Native.Classic; }
 
@@ -572,7 +604,7 @@ namespace Amertune
                 return code;
             }
             Started(root, code);
-            RunEnd end = RunEnd.Read(Native.GameLog(root), RunEnd.CrashLogs(Native.DataDir(root)), code);
+            RunEnd end = RunEnd.Read(PlayLogs.Since(root, PlayLogs.NativeGame, start), RunEnd.CrashLogs(Native.DataDir(root)), code);
             if (code == Native.GaveUp && end.How != RunEnd.Kind.Crash)
             {
                 end.How = RunEnd.Kind.Crash;

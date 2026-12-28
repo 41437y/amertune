@@ -527,6 +527,15 @@ pub fn menu_value(settings: &Path, key: &str) -> Option<String> {
     menu_values(settings).remove(key)
 }
 
+/// Keeps the button icons chosen on the title screen as the menu's row does; false when there is
+/// no file to keep them in yet.
+pub(crate) fn keep_icons(icons: crate::icons::Icons) -> bool {
+    let mut state = state();
+    let Some(s) = state.as_mut() else { return false };
+    extra::keep_icons(s, icons);
+    true
+}
+
 /// The settings file's keys that are the layer's own and no option of the
 /// menu: `larp run` reads them before the title starts ([`layer_value`]).
 pub const LAYER_KEYS: &[&str] = &["pipeline_cache_dir", "keep_graphics_pipelines"];

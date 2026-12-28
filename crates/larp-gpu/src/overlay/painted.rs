@@ -5,6 +5,7 @@
 
 mod canvas;
 mod paint;
+pub(super) mod icons;
 pub(super) mod profiles;
 mod screen;
 mod small;
@@ -258,6 +259,15 @@ pub(super) fn profile_row(row: profiles::ProfileRow) -> super::Painter {
     Arc::new(move |w, h| {
         OUTPUT.store((u64::from(w) << 32) | u64::from(h), Ordering::Relaxed);
         let c = profiles::paint(&row, w, h);
+        Some((c.w, c.h, straight(&c.px)))
+    })
+}
+
+/// A painter for the overlay giving the question about the button icons.
+pub(super) fn icons_ask(ask: icons::IconsAsk) -> super::Painter {
+    Arc::new(move |w, h| {
+        OUTPUT.store((u64::from(w) << 32) | u64::from(h), Ordering::Relaxed);
+        let c = icons::paint(&ask, w, h);
         Some((c.w, c.h, straight(&c.px)))
     })
 }

@@ -33,7 +33,7 @@ use larp_loader::callhook::{self, Regs};
 use crate::modules::gameinput::mouse::{self, AutoCenterMode};
 
 /// The first 16 hex digits of build 1.0.2.1's BLAKE3 hash.
-const BUILD_1_0_2_1: &str = "b99f876b74d4a77f";
+pub(crate) const BUILD_1_0_2_1: &str = "b99f876b74d4a77f";
 
 const UI_FRONTEND_ACTIVE: usize = 0x0984_8c01;
 const USER_PAUSE: usize = 0x0abb_e2e0;
@@ -463,6 +463,22 @@ pub fn is_cinematic_camera_active() -> bool {
         tracing::debug!(cinematic = active, director, "vehicle controls: cinematic camera changed");
     }
     active
+}
+
+/// Whether one of the two cinematic directors renders: not a scripted camera,
+/// which a minigame may use (from Tequila, `tequila-input`).
+pub fn is_true_cinematic_camera_active() -> bool {
+    let base = BASE.load(Ordering::Acquire);
+    if base == 0 || !in_play(base) {
+        return false;
+    }
+    // SAFETY: `BASE` is set only for build 1.0.2.1; the directors' globals lie in `.data`.
+    unsafe {
+        let dominant = ((base + CAM_DOMINANT_DIRECTOR) as *const u64).read_unaligned();
+        [CAM_CINEMATIC_DIRECTOR, CAM_CINEMATIC_ALT_DIRECTOR]
+            .into_iter()
+            .any(|at| director_rendering(((base + at) as *const u64).read_unaligned(), dominant))
+    }
 }
 
 /// # Safety

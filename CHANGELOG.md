@@ -4,6 +4,16 @@
 
 # Français
 
+## 1.5.1
+
+- **La visée précise en première personne vient dès une nouvelle partie**, sans relancer le jeu.
+- **Les icônes de boutons sont au choix du joueur (mode classique) : clavier et souris, Xbox ou PlayStation.** Une fenêtre le demande une fois, au premier lancement. Le choix se change dans le menu F10 (Commandes), sans relancer le jeu. Auparavant, le jeu choisissait seul au démarrage, selon la manette branchée.
+- **La souris agit d'elle-même dans les mini-jeux (mode classique)** : crochetage, vol de véhicule, coffre, pêche. Il fallait jusqu'ici maintenir Alt, qui marche toujours.
+- **La radio « Ma musique » continue dans le véhicule** quand on en descend en le laissant en marche, et s'entend de moins en moins en s'éloignant.
+- **Les journaux des 10 dernières parties sont gardés dans chaque mode**, avec leur date, dans le dossier `logs`. Le mode natif n'en gardait qu'un. Les plus vieux sont effacés au-delà de 100 Mo.
+
+Mise à jour : les sauvegardes et les réglages sont conservés, et le mode classique ne recompile pas ses shaders. **Mode natif** : une courte préparation est nécessaire, les shaders sont conservés. Ouvrir le launcher et cliquer sur « Mettre à jour » dans MODE DE JEU. Si la première préparation n'était pas terminée, elle reprend où elle s'était arrêtée.
+
 ## 1.5.0
 
 - **Un deuxième mode de jeu, le mode natif (expérimental).** Le jeu devient un programme Windows, préparé une seule fois sur le PC à partir des fichiers du joueur. Sur le PC d'essai (RTX 3060 8 Go), il affiche environ 18 % d'images de plus à pied que le mode classique. Il demande une carte NVIDIA RTX de 8 Go ou plus, Resizable BAR et 10,5 Go libres. La préparation dure environ 45 minutes sur ce PC ; elle peut être arrêtée et reprise.
@@ -136,6 +146,16 @@ Mise à jour : décompresser par-dessus l'installation existante, les sauvegarde
 
 
 # English
+
+## 1.5.1
+
+- **Precise aim in first person now works right from a new game**, without restarting the game.
+- **The button icons are the player's choice (classic mode): keyboard and mouse, Xbox or PlayStation.** A window asks once, at the first start. The choice can be changed in the F10 menu (Controls), without restarting the game. Until now the game chose by itself at start, from the controller that was plugged in.
+- **The mouse works by itself in the minigames (classic mode)**: lock picking, car theft, safes, fishing. Until now Alt had to be held, which still works.
+- **The "My music" radio keeps playing in the vehicle** when you get out and leave it running, and fades as you walk away.
+- **The logs of the last 10 games are kept in each mode**, with their date, in the `logs` folder. Native mode only kept one. The oldest ones are deleted beyond 100 MB.
+
+Updating: saves and settings are kept, and classic mode does not recompile its shaders. **Native mode**: a short preparation is needed; shaders are kept. Open the launcher and click "Update" in GAME MODE. If the first preparation was not finished, it resumes where it stopped.
 
 ## 1.5.0
 

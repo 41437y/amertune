@@ -227,6 +227,13 @@ pub fn show_profiles(row: ProfileRow) {
     show_painted(painted::profile_row(row));
 }
 
+pub use painted::icons::{IconsAsk, gone as icons_gone, hit as icons_hit, painted as icons_painted};
+
+/// Asks which button icons to show, in the middle from the next present on ([`hide`] takes it away).
+pub fn show_icons(ask: IconsAsk) {
+    show_painted(painted::icons_ask(ask));
+}
+
 /// Shows no panel in the middle from the next present on.
 pub fn hide() {
     take_away(Place::Middle);

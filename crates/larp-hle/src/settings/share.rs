@@ -96,7 +96,9 @@ pub(super) fn snapshot(s: &State) -> Vec<Entry> {
         out.push(entry(MENU_SECTION, "console", if menu::series_s(s) { "series-s" } else { "series-x" }));
     }
     for (i, start) in STARTS.iter().enumerate() {
-        if start.store == Store::Menu && !not_kept(start.key) {
+        // The button icons only when they were chosen: else they are this computer's default.
+        let chosen = start.key != "prompts" || menu::value(s, start.key).is_some_and(|v| crate::icons::Icons::from_name(&v).is_some());
+        if start.store == Store::Menu && !not_kept(start.key) && chosen {
             out.push(entry(MENU_SECTION, start.key, start.values[extra::current(s, i)].0));
         }
     }
@@ -278,6 +280,8 @@ pub(super) fn plan(lines: &[Line]) -> Plan {
                     "series-x" => plan.menu.push(MenuSet::Console { series_s: false }),
                     _ => bad(&mut plan),
                 },
+                // (Written by 1.5.0 and before for "no choice": there is nothing to take.)
+                "prompts" if l.value.eq_ignore_ascii_case("auto") => {}
                 key => match STARTS.iter().position(|st| st.key == key && st.store == Store::Menu && !not_kept(key)) {
                     None => plan.ignored.push(name),
                     Some(i) => match STARTS[i].values.iter().position(|v| v.0.eq_ignore_ascii_case(&l.value)) {
@@ -358,7 +362,7 @@ fn start_needs_restart(key: &str) -> bool {
 }
 
 fn start_needs_restart_with_haptics(key: &str, haptics_live: bool) -> bool {
-    !matches!(key, "display_mode" | "ds_trigger_strength" | "ds_lightbar" | "haptics_gain")
+    !matches!(key, "display_mode" | "prompts" | "ds_trigger_strength" | "ds_lightbar" | "haptics_gain")
         && !key.starts_with("panel_")
         && !(key == "ds_haptics" && haptics_live)
 }
@@ -798,6 +802,15 @@ mod tests {
         assert_eq!(plan.settings.len(), 1);
         assert_eq!(SETTINGS[plan.settings[0].0].key, "texture_distance_all");
         assert!(plan.ignored.is_empty());
+    }
+
+    #[test]
+    fn button_icons_never_chosen_in_an_older_file_are_no_mistake() {
+        let line = |value: &str| Line { number: 1, section: MENU_SECTION.to_owned(), key: "prompts".to_owned(), value: value.to_owned() };
+        let auto = plan(&[line("auto")]);
+        assert!(auto.starts.is_empty() && auto.skipped.is_empty() && auto.ignored.is_empty());
+        assert_eq!(plan(&[line("xbox")]).starts.len(), 1);
+        assert_eq!(plan(&[line("square")]).skipped.len(), 1);
     }
 
     #[test]

@@ -907,6 +907,7 @@ namespace Amertune
             Updater.CleanupOld();
             MusicFolder.Ensure(_root);
             ShortcutUpgrade.Apply(_root);
+            PlayLogs.Tidy(_root);
             // La liste fournie est ajoutée dès l'ouverture : elle sert aussi à qui joue ensuite par son raccourci.
             // Le jeu prépare ce qu'elle ajoute à son démarrage suivant, au menu, avec sa barre.
             Shown += (s, e) => ThreadPool.QueueUserWorkItem(o => AddKnownPipelines());
@@ -1509,17 +1510,11 @@ namespace Amertune
                 if (s.Reason == "not_rtx") { note = s.Why(); hint = s.Detail; }
                 else { hint = s.Why(); if (s.Reason != "no_game") hintColor = Theme.Bad; }
             }
-            else if (s.State == NativeState.Stale)
+            else if (s.State == NativeState.Stale || s.State == NativeState.Partial)
             {
-                hint = s.Reason == "program" ? L.T("Une petite étape reste à faire, quelques secondes. En attendant, le jeu se lance en classique.", "One short step is left, a few seconds. Until then, the game starts in classic mode.") : L.T("Préparation à refaire après la mise à jour. En attendant, le jeu se lance en classique.", "Needs preparing again after the update. Until then, the game starts in classic mode.");
-                hintColor = Theme.Warn;
-                button = L.T("Préparer à nouveau", "Prepare again");
-            }
-            else if (s.State == NativeState.Partial)
-            {
-                line = L.T("Préparation du natif commencée", "Native mode partly prepared");
-                hint = L.T("Elle reprendra où elle s'est arrêtée.", "It goes on from where it stopped.");
-                button = L.T("Reprendre", "Resume");
+                s.Words(out line, out hint, out button);
+                if (s.Updated) note = L.T("Pour les cartes NVIDIA RTX de 8\u00A0Go ou plus.", "For NVIDIA RTX cards with 8\u00A0GB or more.");
+                if (s.State == NativeState.Stale) hintColor = Theme.Warn;
             }
             else
             {
@@ -2145,8 +2140,8 @@ namespace Amertune
 
         private void LaunchWith(string exe, Dictionary<string, string> env, List<string> args)
         {
-            string log = Path.Combine(_root, @"logs\play.log");
-            PlayLogs.Rotate(_root);
+            string log = PlayLogs.Last(_root, PlayLogs.Classic);
+            PlayLogs.Rotate(_root, PlayLogs.Classic);
             if (_starting == null) _starting = new Mutex(false, AfterGame.Starting);
             ProcessStartInfo psi = new ProcessStartInfo
             {

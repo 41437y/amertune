@@ -7,8 +7,9 @@
 //! gamepad binds to the icon's control. [`playstation`] redraws the letters
 //! of the buttons as a PlayStation pad's symbols. [`hook`] hands the redrawn
 //! movie to the title. The movie is recognised by its structure, and nothing
-//! of it is kept here. Prompts do not follow rebinding or a device change,
-//! and the title's animated prompts keep their own pictures.
+//! of it is kept here. Prompts do not follow rebinding. They follow the
+//! player's choice of pictures at once (`hook::Pick`); the title's animated
+//! prompts keep their own.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
@@ -17,6 +18,7 @@ use larp_core::pad::{
     PadControl, VK_BACK, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_TAB, VK_UP,
     fallback_key,
 };
+use larp_formats::abc::{Abc, Body, Code, SPRITE_ASSET_ANCESTRY};
 use larp_formats::gfx::{
     self, Change, Contour, Depth, Edge, Movie, Placement, Point, ShapeBody, Sprite,
 };
@@ -39,7 +41,7 @@ pub enum Style {
 impl Style {
     /// `movie` redrawn in this style, its lettering from `glyph`.
     #[cfg_attr(
-        not(windows),
+        not(any(windows, test)),
         expect(dead_code, reason = "only the Windows hook redraws the movie")
     )]
     pub(crate) fn redraw(
@@ -70,6 +72,11 @@ pub struct HookOffsets {
     pub movie_address_builder: PointerOffset,
     /// The function that assigns C text to a UI runtime string.
     pub string_assign: CodeOffset,
+    /// The UI runtime's `ApplicationDomain.getDefinition(name)`, through
+    /// which the title's movies look up each icon's class as they show it.
+    pub class_lookup: CodeOffset,
+    /// Its first instructions, whole, with no relative operand.
+    pub class_lookup_entry: &'static [u8],
 }
 
 /// The icon numbers and the gamepad controls each one pictures: the
@@ -198,6 +205,9 @@ fn key_label(virtual_key: u8) -> Option<&'static str> {
         VK_DOWN => "\u{2193}",
         0x2D => "Ins",
         0x2E => "Del",
+        0x60..=0x69 => [
+            "Num0", "Num1", "Num2", "Num3", "Num4", "Num5", "Num6", "Num7", "Num8", "Num9",
+        ][usize::from(virtual_key - 0x60)],
         0x70 => "F1",
         0x71 => "F2",
         0x72 => "F3",
@@ -254,21 +264,57 @@ fn input_labels(controls: &[PadControl]) -> Option<Vec<&'static str>> {
 
 /// [`input_labels`] with the bound keys given: with them, a control shows
 /// the first of its keys that has a label; without, the stand-in pad's key.
+/// When KBM bindings are active and the right stick axes have no keyboard key
+/// (the mouse drives the right stick), right-stick prompts show `Mouse` / `M↑`
+/// instead of the controller `(R)` stick icon.
 fn labels_for(
     bound: Option<&[(PadControl, Vec<u8>)]>,
     controls: &[PadControl],
 ) -> Option<Vec<&'static str>> {
+    if let Some(bound) = bound {
+        let direct: Option<Vec<&'static str>> = controls
+            .iter()
+            .map(|&control| {
+                bound
+                    .iter()
+                    .filter(|(bound_to, _)| *bound_to == control)
+                    .flat_map(|(_, keys)| keys)
+                    .find_map(|&key| key_label(key))
+            })
+            .collect();
+        if direct.is_some() {
+            return direct;
+        }
+        return right_stick_mouse_labels(controls);
+    }
     controls
         .iter()
-        .map(|&control| match bound {
-            Some(bound) => bound
-                .iter()
-                .filter(|(bound_to, _)| *bound_to == control)
-                .flat_map(|(_, keys)| keys)
-                .find_map(|&key| key_label(key)),
-            None => key_label(fallback_key(control)),
-        })
+        .map(|&control| key_label(fallback_key(control)))
         .collect()
+}
+
+/// Mouse key-cap labels for unbound right-stick icons in KBM mode.
+fn right_stick_mouse_labels(controls: &[PadControl]) -> Option<Vec<&'static str>> {
+    if controls.is_empty()
+        || !controls.iter().all(|c| {
+            matches!(
+                c,
+                PadControl::RightStickUp
+                    | PadControl::RightStickDown
+                    | PadControl::RightStickLeft
+                    | PadControl::RightStickRight
+            )
+        })
+    {
+        return None;
+    }
+    match controls {
+        [PadControl::RightStickUp] => Some(vec!["M\u{2191}"]),
+        [PadControl::RightStickDown] => Some(vec!["M\u{2193}"]),
+        [PadControl::RightStickLeft] => Some(vec!["M\u{2190}"]),
+        [PadControl::RightStickRight] => Some(vec!["M\u{2192}"]),
+        _ => Some(vec!["Mouse"]),
+    }
 }
 
 /// The key cap: a rounded square, clockwise.
@@ -546,6 +592,270 @@ pub(crate) fn key_caps(
     movie.replace_shapes(&bodies).ok_or(Refusal::Unreadable)
 }
 
+/// The start of the class name of each icon of the title's icon movie; the
+/// icon number follows it.
+pub(crate) const ICON_CLASS: &[u8] = b"platform_xbsx.input_icons.Main_Button_";
+
+/// The package prefix the icon classes of a look are copied under, in
+/// place of `platform_xbsx`: `None` for the title's own Xbox pictures.
+pub(crate) fn alternate_platform(style: Option<Style>) -> &'static [u8] {
+    match style {
+        None => b"platform_xbox",
+        Some(Style::KeyCaps) => b"platform_keys",
+        Some(Style::PlayStation) => b"platform_ps5x",
+    }
+}
+
+/// The looks in the order of [`LOOK_MARKERS`].
+pub(crate) const LOOKS: [Option<Style>; 3] = [None, Some(Style::KeyCaps), Some(Style::PlayStation)];
+
+/// The package prefix of the live icon classes, which show every look and
+/// keep showing the one picked now.
+pub(crate) const LIVE_PLATFORM: &[u8] = b"platform_live";
+
+/// The class a live icon looks up each frame; the lookup hook answers it
+/// with the marker of the look picked now ([`LOOK_MARKERS`]).
+pub(crate) const LOOK_PROBE: &[u8] = b"larp_look.Current";
+
+/// The marker of each look of [`LOOKS`].
+pub(crate) const LOOK_MARKERS: [&[u8]; 3] = [b"larp_look.L0", b"larp_look.L1", b"larp_look.L2"];
+
+/// The base of the live icon classes.
+const LIVE_BASE: &[u8] = b"larp_live.LiveIcon";
+
+/// The class name of icon `number` under `platform`.
+pub(crate) fn icon_class(platform: &[u8], number: u32) -> Vec<u8> {
+    let mut class = platform.to_vec();
+    class.extend(ICON_CLASS.get(b"platform_xbsx".len()..).unwrap_or_default());
+    class.extend(number.to_string().bytes());
+    class
+}
+
+/// The icon numbers of one look that a movie made by [`with_alternates`]
+/// exports, as bits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Exported {
+    pub(crate) style: Option<Style>,
+    pub(crate) numbers: u64,
+}
+
+/// Defines the live icon classes in `abc`: the markers, the base, and for
+/// each number of `numbers` a live class whose instances hold an instance
+/// of that icon in each look (`classes`: the class of each look of
+/// [`LOOKS`]) and show the one whose marker the probe answers with, frame
+/// by frame.
+fn live_classes(abc: &mut Abc, numbers: &[(u32, Vec<Vec<u8>>)]) -> Option<()> {
+    let object = abc.ancestry(&SPRITE_ASSET_ANCESTRY[..1]);
+    let sprite = abc.ancestry(&SPRITE_ASSET_ANCESTRY[..6]);
+    let markers: Vec<u32> = LOOK_MARKERS
+        .iter()
+        .map(|marker| abc.class_name(marker))
+        .collect::<Option<_>>()?;
+    for &marker in &markers {
+        let constructor = Body {
+            parameters: 0,
+            max_stack: 1,
+            locals: 1,
+            code: Code::new().getlocal(0).pushscope().getlocal(0).constructsuper(0).returnvoid(),
+        };
+        abc.class(marker, &object, constructor, &[], Vec::new())?;
+    }
+    live_base(abc, numbers, &sprite, &markers)
+}
+
+fn live_base(
+    abc: &mut Abc,
+    numbers: &[(u32, Vec<Vec<u8>>)],
+    sprite: &[u32],
+    markers: &[u32],
+) -> Option<()> {
+    let count = markers.len();
+    let base = abc.class_name(LIVE_BASE)?;
+    let slots: Vec<_> = (0..count)
+        .map(|n| abc.qname(b"", format!("larpLook{n}").as_bytes()))
+        .collect();
+    let probe_slot = abc.qname(b"", b"larpProbe");
+    let current_slot = abc.qname(b"", b"larpCurrent");
+    let frame = abc.qname(b"", b"larpFrame");
+    let add_child = abc.qname(b"", b"addChild");
+    let add_listener = abc.qname(b"", b"addEventListener");
+    let enter_frame = abc.string(b"enterFrame");
+    let domain = abc.qname(b"flash.system", b"ApplicationDomain");
+    let current_domain = abc.qname(b"", b"currentDomain");
+    let get_definition = abc.qname(b"", b"getDefinition");
+    let visible = abc.qname(b"", b"visible");
+
+    // constructor(looks..., probe): an instance of each, added as
+    // children; the frame handler run now and on every frame (a weak
+    // listener, so the icon is not kept alive by it).
+    let mut code = Code::new().getlocal(0).pushscope().getlocal(0).constructsuper(0);
+    for (index, &slot) in slots.iter().enumerate() {
+        code = code.getlocal(0).getlocal(index as u8 + 1).construct(0).setproperty(slot);
+    }
+    for &slot in &slots {
+        code = code.getlocal(0).getlocal(0).getproperty(slot).callpropvoid(add_child, 1);
+    }
+    code = code.getlocal(0).getlocal(count as u8 + 1).setproperty(probe_slot);
+    code = code
+        .getlocal(0)
+        .pushstring(enter_frame)
+        .getlocal(0)
+        .getproperty(frame)
+        .pushfalse()
+        .pushbyte(0)
+        .pushtrue()
+        .callpropvoid(add_listener, 5)
+        .getlocal(0)
+        .pushnull()
+        .callpropvoid(frame, 1)
+        .returnvoid();
+    let constructor = Body {
+        parameters: count as u32 + 1,
+        max_stack: 8,
+        locals: count as u32 + 2,
+        code,
+    };
+    // larpFrame(event): the look picked now is the marker the probe gives;
+    // each look's instance is visible when it is that look's, the Xbox one
+    // also when the probe gives neither other marker.
+    let mut code = Code::new()
+        .getlocal(0)
+        .pushscope()
+        .getlex(domain)
+        .getproperty(current_domain)
+        .getlocal(0)
+        .getproperty(probe_slot)
+        .callproperty(get_definition, 1)
+        .setlocal(2)
+        .getlocal(2)
+        .getlocal(0)
+        .getproperty(current_slot)
+        .strictequals();
+    // AVM2 iffalse +1 (relative signed 24-bit offset): skip the one-byte
+    // returnvoid only when the marker has changed. Stable icons do a single
+    // probe and comparison, with no repeated child visibility writes.
+    code.0.extend([0x12, 1, 0, 0]);
+    code = code.returnvoid().getlocal(0).getlocal(2).setproperty(current_slot);
+    for look in 1..count {
+        code = code
+            .getlocal(0)
+            .getproperty(slots[look])
+            .getlocal(2)
+            .getlex(markers[look])
+            .strictequals()
+            .setproperty(visible);
+    }
+    code = code.getlocal(0).getproperty(slots[0]).pushtrue();
+    for &marker in &markers[1..] {
+        code = code.getlocal(2).getlex(marker).strictequals().not().bitand();
+    }
+    code = code.convert_b().setproperty(visible).returnvoid();
+    let on_frame = Body {
+        parameters: 1,
+        max_stack: 6,
+        locals: 3,
+        code,
+    };
+    let mut members = slots;
+    members.extend([probe_slot, current_slot]);
+    abc.class(base, sprite, constructor, &members, vec![(frame, on_frame)])?;
+
+    let mut live_ancestry = sprite.to_vec();
+    live_ancestry.push(base);
+    for (number, classes) in numbers {
+        let name = abc.class_name(&icon_class(LIVE_PLATFORM, *number))?;
+        let mut code = Code::new().getlocal(0).pushscope().getlocal(0);
+        for class in classes {
+            let class = abc.class_name(class)?;
+            code = code.getlex(class);
+        }
+        let probe = abc.string(LOOK_PROBE);
+        code = code.pushstring(probe).constructsuper(count as u32 + 1).returnvoid();
+        let constructor = Body {
+            parameters: 0,
+            max_stack: count as u32 + 2,
+            locals: 1,
+            code,
+        };
+        abc.class(name, &live_ancestry, constructor, &[], Vec::new())?;
+    }
+    Some(())
+}
+
+/// `base` (an icon movie, as the title's or redrawn) with a copy of each
+/// icon of every movie of `looks` (the title's icon movie and its redrawn
+/// copies) exported again under that look's [`alternate_platform`], and a
+/// live class for each icon ([`LIVE_PLATFORM`]) that shows the look picked
+/// now, frame by frame. An icon is copied when it is one still frame of
+/// shapes of its own; which were is returned, per look.
+#[cfg_attr(
+    not(any(windows, test)),
+    expect(dead_code, reason = "only the Windows hook serves the icon movie")
+)]
+pub(crate) fn with_alternates(
+    base: &[u8],
+    looks: &[(Option<Style>, &[u8])],
+) -> Result<(Vec<u8>, Vec<Exported>), Refusal> {
+    let movie = Movie::parse(base).ok_or(Refusal::NotIconMovie)?;
+    let read: Vec<(Option<Style>, Icons)> = looks
+        .iter()
+        .map(|&(style, bytes)| Ok((style, read_icons(bytes)?)))
+        .collect::<Result<_, Refusal>>()?;
+    let mut copies = Vec::new();
+    let mut exported = Vec::with_capacity(read.len());
+    for (style, icons) in &read {
+        let mut sprites: HashMap<u32, u16> = HashMap::new();
+        for (sprite, name) in icons.movie.classes().ok_or(Refusal::Unreadable)? {
+            if let Some(number) = name.strip_prefix(ICON_CLASS).and_then(|_| icon_number(name)) {
+                sprites.entry(number).or_insert(sprite);
+            }
+        }
+        let mut numbers = 0u64;
+        for &(number, _) in &icons.icons {
+            let Some(&sprite) = sprites.get(&number) else {
+                continue;
+            };
+            if number >= u64::BITS {
+                continue;
+            }
+            let class = icon_class(alternate_platform(*style), number);
+            copies.push(gfx::SpriteCopy { from: &icons.movie, sprite, class });
+            numbers |= 1 << number;
+        }
+        exported.push(Exported { style: *style, numbers });
+    }
+    if copies.is_empty() {
+        return Err(Refusal::NothingDrawn);
+    }
+    let mut abc = Abc::new();
+    for copy in &copies {
+        abc.sprite_asset(&copy.class).ok_or(Refusal::Unreadable)?;
+    }
+    // A live class for each icon some look has; a look without it shows the
+    // first look that has it.
+    let any = exported.iter().fold(0, |all, look| all | look.numbers);
+    let live: Vec<_> = (0..u64::BITS)
+        .filter(|number| any & (1 << number) != 0)
+        .map(|number| {
+            let first = exported
+                .iter()
+                .find(|look| look.numbers & (1 << number) != 0)
+                .map_or(None, |look| look.style);
+            let class = |style: Option<Style>| {
+                let has = exported
+                    .iter()
+                    .any(|look| look.style == style && look.numbers & (1 << number) != 0);
+                icon_class(alternate_platform(if has { style } else { first }), number)
+            };
+            (number, LOOKS.map(class).to_vec())
+        })
+        .collect();
+    live_classes(&mut abc, &live).ok_or(Refusal::Unreadable)?;
+    let abc = abc.do_abc().ok_or(Refusal::Unreadable)?;
+    let combined = movie.with_sprite_copies(&copies, &abc).ok_or(Refusal::Unreadable)?;
+    Ok((combined, exported))
+}
+
 /// Hand-built movies for the tests of this module and of [`hook`].
 #[cfg(test)]
 pub(crate) mod fixtures {
@@ -666,7 +976,7 @@ pub(crate) mod fixtures {
         let classes = icons
             .iter()
             .enumerate()
-            .map(|(index, (number, _))| (sprite(index), format!("icon_{number}")))
+            .map(|(index, (number, _))| (sprite(index), format!("platform_xbsx.input_icons.Main_Button_{number}")))
             .collect();
         Parts {
             shapes,
@@ -1062,8 +1372,23 @@ mod tests {
         assert_eq!(labels_for(Some(&bound), &[PadControl::A]), Some(vec!["Shift"]));
         assert_eq!(labels_for(Some(&bound), &[PadControl::RightTrigger]), Some(vec!["LMB"]));
         assert_eq!(labels_for(Some(&bound), &[PadControl::X, PadControl::Y]), Some(vec!["Space", "5"]));
-        // Not bound (the right stick is the mouse): the gamepad picture stays.
-        assert_eq!(labels_for(Some(&bound), &[PadControl::RightStickUp]), None);
+        // Not bound to keyboard keys (the right stick is the mouse): show Mouse key caps
+        // instead of leaving the controller (R) stick icon.
+        assert_eq!(labels_for(Some(&bound), &[PadControl::RightStickUp]), Some(vec!["M\u{2191}"]));
+        assert_eq!(
+            labels_for(
+                Some(&bound),
+                &[
+                    PadControl::RightStickUp,
+                    PadControl::RightStickLeft,
+                    PadControl::RightStickDown,
+                    PadControl::RightStickRight,
+                ]
+            ),
+            Some(vec!["Mouse"])
+        );
+        // Unbound non-stick control still keeps its gamepad picture.
+        assert_eq!(labels_for(Some(&bound), &[PadControl::View]), None);
         // Without bindings, the stand-in pad's keys.
         assert_eq!(labels_for(None, &[PadControl::A]), Some(vec!["\u{21B5}"]));
     }
@@ -1144,4 +1469,46 @@ mod tests {
         assert_eq!(icon_number(b""), None);
         assert_eq!(icon_number(b"icon_99999999999"), None);
     }
+
+    #[test]
+    fn the_served_icon_movie_exports_every_look_under_its_own_classes() {
+        use larp_formats::gfx::{Change, Movie};
+
+        use super::playstation::tests::title_like;
+        use super::{ICON_CLASS, Style, alternate_platform, with_alternates};
+
+        let own = title_like();
+        let keys = Style::KeyCaps.redraw(&own, &square).unwrap();
+        let looks: [(Option<Style>, &[u8]); 2] = [(None, &own), (Some(Style::KeyCaps), &keys)];
+
+        let (combined, exported) = with_alternates(&keys, &looks).unwrap();
+
+        let movie = Movie::parse(&combined).expect("a whole movie, its length in its header");
+        let classes = movie.classes().unwrap();
+        let sprites = movie.sprites().unwrap();
+        let counts = movie.shape_counts();
+        for look in &exported {
+            assert!(look.numbers.count_ones() >= 20, "{look:?}");
+            for number in (0..u64::BITS).filter(|n| look.numbers & (1 << n) != 0) {
+                let mut name = alternate_platform(look.style).to_vec();
+                name.extend(&ICON_CLASS[b"platform_xbsx".len()..]);
+                name.extend(number.to_string().bytes());
+                let (sprite, _) = classes.iter().find(|(_, class)| *class == name.as_slice()).unwrap();
+                // A sprite of its own, placing shapes of its own.
+                let sprite = sprites.iter().find(|s| s.id == *sprite).unwrap();
+                for placement in &sprite.placements {
+                    if let Change::Place(shape) = placement.change {
+                        assert_eq!(counts.get(&shape), Some(&1), "{name:?}");
+                    }
+                }
+            }
+        }
+        // The title's own classes are kept, showing the base look.
+        let base = Movie::parse(&keys).unwrap();
+        for (id, class) in base.classes().unwrap() {
+            assert!(classes.contains(&(id, class)));
+        }
+        assert_eq!(exported.iter().map(|look| look.style).collect::<Vec<_>>(), [None, Some(Style::KeyCaps)]);
+    }
+
 }

@@ -16,13 +16,15 @@
 //!
 //! When it is heard: the same audio update asks which receiver the player listens to, and keeps how
 //! loud the vehicle's radio is to be (`+0xfcc`, 0 to 1: it fades as the player gets in and out).
-//! [`listen`] asks the same, there, and tells the music.
+//! [`listen`] asks the same, there, and tells the music. Once the player is out, it goes on from
+//! the vehicle while its radio is on and set to ours ([`left`]).
 //!
 //! The table's layout, the functions and the trackless station copied come from Spotify Radio
 //! Bridge (Geovannisz, GPL-3.0, `src/radio-trial/RadioTrial.cpp`), which replaces a stock station
 //! instead. On the known build only, after its code is checked.
 
 pub(crate) mod icon;
+mod left;
 mod mf;
 pub(crate) mod music;
 mod song;
@@ -301,7 +303,8 @@ unsafe fn log_place(manager: usize, count: u32) {
     tracing::info!("radio: {open} stations in the wheel of {count}, ours at {place:?}");
 }
 
-/// Tells the music how loud our station is: 0 unless the player's receiver is on and set to it.
+/// Tells the music how loud our station is on each side: from the player's receiver if it is on and
+/// set to it, and from the vehicle left with it on.
 ///
 /// # Safety
 /// `manager` is the title's audio manager, in its audio update, on the known build at `base`.
@@ -322,8 +325,14 @@ unsafe fn listen(base: usize, manager: usize) {
         let setting: unsafe extern "system" fn(u32) -> f32 = std::mem::transmute(base + SETTING as usize);
         setting(RADIO_SETTING)
     };
+    if on && tuned {
+        left::remember(base, manager, receiver);
+    }
+    let inside = if on && tuned { fade } else { 0.0 };
+    let outside = left::level(base, manager, OURS.load(Ordering::Acquire), receiver, on, fade);
     // (Its square is what the music plays at.)
-    music::heard(if on && tuned { fade * of_one(setting).sqrt() } else { 0.0 });
+    let setting = of_one(setting).sqrt();
+    music::heard(outside.map(|o| inside.max(o) * setting));
 }
 
 /// A volume as a part of 1, should the title give it of 100; the full one if it is not a volume.
@@ -553,6 +562,9 @@ pub unsafe fn install(image: &LoadedImage, cache: &std::path::Path) -> Result<bo
         }
     }
     let site = image.code_address(COUNT_CALL).map_err(|_| "no audio update".to_owned())?;
+    if let Err(why) = left::prepare(image) {
+        tracing::warn!("radio: {why}: our station will not go on in a vehicle left with it on");
+    }
     BASE.store(image.base(), Ordering::Release);
     // SAFETY: as this function's contract; `redirect_call` checks that the bytes are that call.
     unsafe { callhook::redirect_call(site, image.base() + COUNT as usize, before_count) }

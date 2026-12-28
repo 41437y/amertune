@@ -3564,12 +3564,26 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     // Right-Stick mouse hold (default Alt) for carjacking / lockpicking / fishing
     // under `LARP_MOUSE_CAMERA=direct`: temporarily pauses direct camera look and
     // steers the 360-degree analog right stick directly with the mouse.
-    let rs_mouse_held = direct_active
+    let rs_key_held = direct_active
         && captured
         && cfg.right_stick_mouse_vk != 0
         && bound_vk_held(keys, mb, cfg.right_stick_mouse_vk)
         && !key_held(keys, 0x0D) // don't collide with Alt+Enter
         && !key_held(keys, 0x09); // don't collide with Alt+Tab
+    // The same without the key while the title gives the right stick to a
+    // minigame (`crate::minigame`).
+    let rs_minigame = direct_active
+        && captured
+        && !map_open
+        && !wheel_open
+        && hud_menu == crate::mousehook::HudMenuState::Closed
+        && crate::minigame::mouse_to_stick(crate::minigame::stick(), || {
+            crate::vehicle::seat() == crate::vehicle::Seat::None
+                && mb & MB_RIGHT == 0
+                && !bound_vk_held(keys, mb, cfg.left_trigger_vk)
+                && !crate::vehicle::is_true_cinematic_camera_active()
+        });
+    let rs_mouse_held = rs_key_held || rs_minigame;
     // Puzzle drag (`left_stick_drag` / `right_stick_drag`): while held the
     // mouse places that stick, and it stays where the mouse leaves it.
     let drag_ok = captured && !map_open;
@@ -3697,7 +3711,7 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     };
     // With the direct camera (LARP_MOUSE_CAMERA=direct) live, the mouse turns the camera
     // itself (`mousehook`), not the stick; in menus, the map, the weapon wheel, and while
-    // holding `right_stick_mouse` (Alt) for minigames it stays here.
+    // holding `right_stick_mouse` (Alt) or in a minigame it stays here.
     let (mut rx, mut ry) = if let Some(r) = right_drag {
         r
     } else if left_drag.is_some() {

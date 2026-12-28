@@ -60,7 +60,8 @@ pub(super) const STARTS: &[Start] = &[
     Start {
         key: "prompts",
         store: Store::Menu,
-        values: &[("auto", "menu.choice.auto"), ("xbox", "Xbox"), ("playstation", "PlayStation"), ("keys", "look.prompts.keys")],
+        // (`crate::icons`: no default of its own, the rule of the start until there is a choice.)
+        values: &[("keys", "look.prompts.keys"), ("xbox", "Xbox"), ("playstation", "PlayStation")],
         first: Some("LARP_PROMPTS"),
     },
     Start {
@@ -301,14 +302,32 @@ pub(super) fn current(s: &State, i: usize) -> usize {
 
 /// The value an option has when the file has none: the first, but for the panels' size, whose
 /// default (100 %) is in the middle so that smaller sizes come before it.
-fn default_of(o: &Start) -> usize {
-    if o.key == "panel_scale" { o.values.iter().position(|(v, _)| *v == "100").unwrap_or(0) } else { 0 }
+pub(super) fn default_of(o: &Start) -> usize {
+    match o.key {
+        "panel_scale" => o.values.iter().position(|(v, _)| *v == "100").unwrap_or(0),
+        "prompts" => icons_at(crate::icons::usual()),
+        _ => 0,
+    }
+}
+
+/// The value of the button icons' row for `icons`.
+fn icons_at(icons: crate::icons::Icons) -> usize {
+    start("prompts").and_then(|i| STARTS[i].values.iter().position(|(v, _)| *v == icons.name())).unwrap_or(0)
+}
+
+/// The button icons chosen on the title screen, kept.
+pub(super) fn keep_icons(s: &mut State, icons: crate::icons::Icons) {
+    if let Some(i) = start("prompts") {
+        set(s, i, icons_at(icons));
+    }
 }
 
 /// Whether what goes first (the environment, the command line) fixes the option.
 pub(super) fn fixed(i: usize) -> bool {
     match STARTS[i].first {
         Some(first) if first.starts_with("--") => std::env::args().any(|a| a == first || a.starts_with(&format!("{first}="))),
+        // (The launcher always gives `auto`: the player's choice.)
+        Some("LARP_PROMPTS") => std::env::var("LARP_PROMPTS").is_ok_and(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "" | "auto")),
         Some(var) => std::env::var_os(var).is_some_and(|v| !v.is_empty()) && !SET_BY_MENU.lock().unwrap_or_else(|e| e.into_inner()).contains(&var),
         None => false,
     }
@@ -333,7 +352,7 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
         return;
     }
     match o.store {
-        Store::Menu => menu::set_value(s, o.key, (to != default_of(o) && !value.is_empty()).then_some(value)),
+        Store::Menu => menu::set_value(s, o.key, (o.key == "prompts" || to != default_of(o) && !value.is_empty()).then_some(value)),
         Store::Controls => {
             if let Err(e) = set_controls_value(o.key, value) {
                 println!("settings       menu: controls.ini not written ({e})");
@@ -350,6 +369,11 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
         // Also at once, as Alt+Enter does.
         let now = larp_gpu::set_borderless(value == "borderless");
         println!("settings       menu: display_mode -> {}{}", name(o.values[to].1), if now { "" } else { " at the next start" });
+        return;
+    }
+    if let Some(icons) = crate::icons::Icons::from_name(value).filter(|_| o.key == "prompts") {
+        crate::icons::choose(icons);
+        println!("settings       menu: prompts -> {}", name(o.values[to].1));
         return;
     }
     if o.key == "ds_trigger_strength" {

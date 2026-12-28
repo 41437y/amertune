@@ -428,7 +428,13 @@ pub(super) fn act_on(s: &mut State, act: u32) {
             Some(&Item::Start(i)) => {
                 let n = super::extra::STARTS[i].values.len();
                 let now = super::extra::current(s, i);
-                let to = if act & RESET != 0 { 0 } else if back { (now + n - 1) % n } else { (now + 1) % n };
+                let to = if act & RESET != 0 {
+                    super::extra::default_of(&super::extra::STARTS[i])
+                } else if back {
+                    (now + n - 1) % n
+                } else {
+                    (now + 1) % n
+                };
                 super::extra::set(s, i, to);
             }
             Some(Item::See) => {
@@ -837,6 +843,7 @@ fn help_of(s: &State, item: Option<&Item>) -> (String, String, Vec<(String, bool
                 o.key,
                 "display_mode"
                     | "graphics_preset"
+                    | "prompts"
                     | "ds_trigger_strength"
                     | "ds_lightbar"
                     | "haptics_gain"

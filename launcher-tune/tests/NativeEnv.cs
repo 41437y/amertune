@@ -33,8 +33,45 @@ namespace Amertune
             IEnumerable<string> env = Environment.GetEnvironmentVariables().Cast<DictionaryEntry>().Where(k => ((string)k.Key).StartsWith("LARP_", StringComparison.OrdinalIgnoreCase))
                 .Select(k => k.Key + "=" + k.Value).OrderBy(l => l, StringComparer.Ordinal);
             File.WriteAllLines(Path.Combine(root, "recu-" + a[0] + ".txt"), new[] { by }.Concat(env).ToArray());
-            if (a[0] == "native-status") Console.WriteLine("{\"v\":1,\"state\":\"ready\",\"reason\":\"\",\"playable\":true,\"running\":false,\"carries_list\":false,\"detail\":\"\"}");
+            string state = Path.Combine(root, "etat.txt");
+            if (a[0] == "native-status") Console.WriteLine(File.Exists(state) ? File.ReadAllText(state) : Said("ready", ""));
             return 0;
+        }
+
+        private static string Said(string state, string reason) { return "{\"v\":1,\"state\":\"" + state + "\",\"reason\":\"" + reason + "\",\"playable\":true,\"running\":false,\"carries_list\":false,\"detail\":\"\"}"; }
+
+        /// Après une mise à jour d'amertune : le programme du jeu, puis les pipelines, sont à refaire, pas les shaders. Rien n'annonce
+        /// la première préparation ni ne demande sa place, et un raccourci passe au classique sans rester bloqué.
+        private static void AfterUpdate()
+        {
+            string state = Path.Combine(_root, "etat.txt");
+            Func<string, double> free = Native.FreeGb;
+            Native.FreeGb = d => 1;
+            foreach (string[] c in new[] { new[] { "stale", "program", "oui" }, new[] { "partial", "pipelines", "" }, new[] { "stale", "shaders", "" }, new[] { "partial", "shaders", "" } })
+            {
+                File.WriteAllText(state, Said(c[0], c[1]));
+                NativeStatus s = Native.Status(_root, _game);
+                string line, hint, button;
+                s.Words(out line, out hint, out button);
+                string all = line + " " + hint + " " + button + " " + s.NotNow(), name = c[0] + "/" + c[1];
+                Ok(!s.Ready && s.State != NativeState.Refused && button.Length > 0 && !all.Contains("45") && !all.Contains("10,5") && !all.Contains("10.5"), name + " : jamais refusé faute de place, un bouton, ni 45 minutes ni 10,5 Go");
+                Ok(s.Updated == (c[2].Length > 0), name + (c[2].Length > 0 ? " : annoncé comme une mise à jour" : " : pas annoncé comme une mise à jour"));
+            }
+            File.WriteAllText(state, Said("partial", "no_list"));
+            Ok(Native.Status(_root, _game).Ready, "partial/no_list : prêt à jouer");
+            File.WriteAllText(state, Said("none", "nothing"));
+            Ok(Native.Status(_root, _game).Reason == "disk", "none : la place est demandée, elle seule");
+            Native.FreeGb = free;
+            File.WriteAllText(state, Said("stale", "program"));
+            File.Delete(Path.Combine(_root, "recu-run.txt"));
+            using (Process p = Process.Start(new ProcessStartInfo(Application.ExecutablePath, NativeStart.Option) { UseShellExecute = false }))
+            {
+                bool ended = p.WaitForExit(20000);
+                if (!ended) p.Kill();
+                Ok(ended && p.ExitCode == Native.Classic && !File.Exists(Path.Combine(_root, "recu-run.txt")), "raccourci après une mise à jour : le mot passe seul, puis le classique");
+            }
+            Ok(File.ReadAllText(Path.Combine(_root, "amertune-launcher.ini")).Contains("mode = native"), "le choix du natif est gardé");
+            File.Delete(state);
         }
 
         private static string[] Got(string what)
@@ -69,6 +106,7 @@ namespace Amertune
             if (a.Length > 0 && a[0] == NativeStart.Option) return NativeStart.Run(LauncherForm.FindRoot());
             _root = LauncherForm.FindRoot();
             _game = Path.Combine(_root, "Jeu");
+            File.Delete(Path.Combine(_root, "etat.txt")); // d'un essai interrompu
             Gpu.Detect();
             Environment.SetEnvironmentVariable("LARP_HOST_FLOAT", "1"); // venu de l'extérieur : ne doit pas passer
             string first = Three("réglages par défaut", "", null);
@@ -92,6 +130,7 @@ namespace Amertune
                 string[] s = Got("native-status"), r = Got("run");
                 Ok(ended && p.ExitCode == 0 && s.Length > 20 && s.SequenceEqual(r) && r[0] == first, "départ " + NativeStart.Option + " : mêmes variables que la question, même convertisseur");
             }
+            AfterUpdate();
             // Le classique garde le sien.
             Dictionary<string, string> env;
             List<string> args2;

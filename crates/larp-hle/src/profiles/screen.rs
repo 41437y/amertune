@@ -63,7 +63,7 @@ fn off() -> bool {
 pub fn start(why: &'static str) {
     static STARTED: Once = Once::new();
     STARTED.call_once(|| {
-        if off() {
+        if off() && !crate::icons::wanted() {
             return;
         }
         tracing::info!(why, "save profiles: the title screen comes next");
@@ -76,7 +76,7 @@ pub fn start(why: &'static str) {
 pub fn start_later(why: &'static str) {
     static WAITING: Once = Once::new();
     WAITING.call_once(|| {
-        if off() {
+        if off() && !crate::icons::wanted() {
             return;
         }
         let _ = std::thread::Builder::new().name("larp-profiles-late".into()).spawn(move || {
@@ -93,6 +93,12 @@ fn show() {
     let began = Instant::now();
     let portraits = super::pictures::portraits(PORTRAITS);
     std::thread::sleep(AFTER_SETTINGS.saturating_sub(began.elapsed()));
+    // The first start's question comes before the profiles, on the same grey screen.
+    crate::icons::ask(super::can_switch);
+    if off() {
+        leave_mouse();
+        return;
+    }
     let mut names = super::load().names.to_vec();
     let details = details();
     let mut last: Option<ProfileRow> = None;
@@ -193,6 +199,15 @@ pub fn naming() -> bool {
 /// down (only while [`naming`]), and whether anything at all is. True when the title must get
 /// none of it.
 pub fn input(down: &[Key], typed: &[char], anything: bool) -> bool {
+    if crate::icons::asking() {
+        let bits = down.iter().fold(0, |all, k| all | 1 << *k as u32);
+        // What answers it is no press for the profiles or the title: ours until every key is up.
+        let mut k = keys();
+        (k.down, k.swallow) = (bits, true);
+        drop(k);
+        crate::icons::input(bits);
+        return true;
+    }
     let shown = ON.load(Ordering::Acquire);
     let (blocked, act) = {
         let mut k = keys();
@@ -255,9 +270,10 @@ pub fn starting() -> bool {
     on
 }
 
-/// Whether the profiles show: the mouse is free then, and its buttons are ours.
+/// Whether the profiles show, or the question before them: the mouse is free then, and its
+/// buttons are ours.
 pub fn shown() -> bool {
-    ON.load(Ordering::Acquire)
+    ON.load(Ordering::Acquire) || crate::icons::asking()
 }
 
 /// Whether the mouse was moved while the profiles showed: its pointer is seen from then on.
@@ -277,6 +293,10 @@ pub fn mouse_moved(window: usize, at: (f32, f32)) {
     if last.is_some_and(|l| l != at) {
         WINDOW.store(window, Ordering::Relaxed);
         POINTER.store(true, Ordering::Release);
+        if crate::icons::asking() {
+            crate::icons::mouse_moved(at);
+            return;
+        }
         let mut k = keys();
         let hit = k.hit(at);
         k.over(hit);
@@ -284,6 +304,12 @@ pub fn mouse_moved(window: usize, at: (f32, f32)) {
 }
 
 pub fn mouse_pressed(at: (f32, f32), right: bool) {
+    if crate::icons::asking() {
+        if !right {
+            crate::icons::mouse_pressed(at);
+        }
+        return;
+    }
     let act = {
         let mut k = keys();
         let hit = k.hit(at);

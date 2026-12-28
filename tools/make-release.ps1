@@ -20,7 +20,7 @@
     Ecrit amertune-v<Version>-Win64.zip et SHA256SUMS.txt dans -OutDir.
 
 .EXAMPLE
-    .\tools\make-release.ps1 -AmerDir D:\assemblage -NativeDir D:\livraison-native -Version 1.5.0
+    .\tools\make-release.ps1 -AmerDir D:\assemblage -NativeDir D:\livraison-native -Version 1.5.1
 #>
 [CmdletBinding()]
 param(

@@ -55,7 +55,7 @@ const WHITE: [u8; 3] = [255, 255, 255];
 const SOFT: [u8; 3] = [206, 200, 212];
 
 /// A filled rounded rectangle, `colour` by the place across it (0 to 1).
-fn plate(c: &mut Canvas, (x0, y0, x1, y1): (f32, f32, f32, f32), r: f32, alpha: f32, colour: impl Fn(f32) -> [f32; 3]) {
+pub(super) fn plate(c: &mut Canvas, (x0, y0, x1, y1): (f32, f32, f32, f32), r: f32, alpha: f32, colour: impl Fn(f32) -> [f32; 3]) {
     let (cx, cy, hx, hy) = ((x0 + x1) * 0.5, (y0 + y1) * 0.5, (x1 - x0) * 0.5, (y1 - y0) * 0.5);
     for y in y0.floor() as i32..=y1.ceil() as i32 {
         for x in x0.floor() as i32..=x1.ceil() as i32 {
@@ -67,7 +67,7 @@ fn plate(c: &mut Canvas, (x0, y0, x1, y1): (f32, f32, f32, f32), r: f32, alpha: 
     }
 }
 
-fn border(t: f32) -> [f32; 3] {
+pub(super) fn border(t: f32) -> [f32; 3] {
     std::array::from_fn(|j| BORDER_LEFT[j] + (BORDER_RIGHT[j] - BORDER_LEFT[j]) * t)
 }
 
@@ -125,7 +125,7 @@ fn sample(p: &[u8], u: f32, v: f32, d: f32) -> [f32; 3] {
 }
 
 /// `colour` at `cover` over the premultiplied pixel at `(x, y)`.
-fn over(c: &mut Canvas, x: i32, y: i32, colour: [f32; 3], cover: f32) {
+pub(super) fn over(c: &mut Canvas, x: i32, y: i32, colour: [f32; 3], cover: f32) {
     if cover <= 0.0 || x < 0 || y < 0 || x >= c.w as i32 || y >= c.h as i32 {
         return;
     }
@@ -137,14 +137,19 @@ fn over(c: &mut Canvas, x: i32, y: i32, colour: [f32; 3], cover: f32) {
     c.px[i + 3] = (255.0 * cover.min(1.0) + f32::from(c.px[i + 3]) * keep).round() as u8;
 }
 
-/// `text` with its middle at `cx`.
+/// `text` with its middle at `cx`, in a portrait's width.
 fn centred(c: &mut Canvas, cx: f32, y: f32, size: f32, weight: i32, colour: [u8; 3], alpha: f32, text: &str) {
+    centred_in(c, cx, y, size, weight, colour, alpha, text, (TILE + GAP - 8.0) * c.k);
+}
+
+/// `text` with its middle at `cx`, its letters made smaller where it is wider than `room` pixels.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn centred_in(c: &mut Canvas, cx: f32, y: f32, size: f32, weight: i32, colour: [u8; 3], alpha: f32, text: &str, room: f32) {
     let mut trial = Canvas::new(1, 1);
     trial.k = c.k;
     let measure = |trial: &mut Canvas, size| trial.text(0.0, 0.0, size, weight, colour, 0.0, Align::Left, text);
     let mut w = measure(&mut trial, size);
     // A long name gets smaller letters, never its neighbour's place.
-    let room = (TILE + GAP - 8.0) * c.k;
     let (mut size, mut y) = (size, y);
     // (Twice at least: the canvas draws small bold letters larger than asked.)
     for _ in 0..4 {

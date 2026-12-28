@@ -14,7 +14,9 @@ mod fov;
 mod game;
 mod hook;
 mod physics;
-mod probe;
+pub mod probe;
+
+pub use game::{PlayerSeat, player_seat};
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufWriter, Write};
