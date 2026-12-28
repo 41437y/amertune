@@ -29,6 +29,7 @@ use crate::scripthook::{self, Native};
 mod camera;
 
 mod direct;
+mod map;
 mod more;
 pub(crate) mod rows;
 mod tracker;
@@ -1302,6 +1303,7 @@ pub fn hold_controls(controls: &[u32]) {
     if controls.is_empty() && held.0.is_empty() {
         return;
     }
+    map::held(controls_to_hold(&held, Instant::now()), controls);
     held.0.clear();
     held.0.extend_from_slice(controls);
     held.1 = Some(Instant::now());
@@ -1317,8 +1319,9 @@ fn controls_to_hold(held: &(Vec<u32>, Option<Instant>), now: Instant) -> &[u32] 
 
 /// Holds each control a key holds for the next frame (on the script thread).
 fn held_controls_tick() {
+    map::tick();
     let held = HELD_CONTROLS.lock().unwrap_or_else(|e| e.into_inner());
-    for &c in controls_to_hold(&held, Instant::now()) {
+    for &c in controls_to_hold(&held, Instant::now()).iter().filter(|&&c| c != map::CONTROL || map::by_control()) {
         call(N::SetControlValueNextFrame, &[0, u64::from(c), f(1.0)]);
     }
 }

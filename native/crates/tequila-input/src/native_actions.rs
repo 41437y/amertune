@@ -20,6 +20,7 @@
 //!    - `QuickThrow` (`G`) -> `INPUT_QUICK_THROW_AIM`, `INPUT_DETONATE`, `INPUT_SCOPED_DETONATE`
 //!    - `SwitchShoulder` (`X`) -> `INPUT_SWITCH_SHOULDER`
 //!    - `Dive` (`Ctrl`) -> `INPUT_DIVE`
+//!    - `Weapon1`..`Weapon6` (`1`..`6`) -> the title's own equip function ([`crate::weaponkeys`])
 //!    - `VehicleAim` (`Mouse2`) -> `INPUT_VEH_CAR_AIM`, `INPUT_VEH_BOAT_AIM`
 //!
 //! Every mapping patch clones its own source set (and per-entry `states` array for
@@ -681,6 +682,8 @@ pub(super) unsafe fn install(base: usize) {
             return;
         }
     }
+    // SAFETY: the mapped title.
+    unsafe { crate::weaponkeys::prepare(base) };
     BASE.store(base, Ordering::Release);
     // SAFETY: prologue verified above; `INPUT_UPDATE` runs on the title's input-update thread.
     match unsafe { callhook::hook_entry(base + INPUT_UPDATE, &INPUT_UPDATE_PROLOGUE, input_update) } {
@@ -731,6 +734,9 @@ unsafe extern "C" fn input_update(_regs: *mut Regs) {
 
         let subscribed = KBM_SUBSCRIBED.load(Ordering::Acquire);
         let due_scan = FORCE_RESCAN.swap(false, Ordering::AcqRel) || frame.is_multiple_of(SCAN_CADENCE);
+
+        let weapon = weapon_pressed(&cfg, on_foot);
+        let mut free_to_act = false;
 
         // SAFETY: acquires the control system's own lock around control/source-map reads & patches.
         unsafe {
@@ -798,8 +804,15 @@ unsafe extern "C" fn input_update(_regs: *mut Regs) {
             if patch_native {
                 sync_created_mappings(base, &st);
             }
+            if weapon.is_some() {
+                free_to_act = can_jump(base, &st);
+            }
             drop(st);
             unlock(base + SYSTEM_LOCK);
+        }
+        if let Some(key) = weapon.filter(|_| free_to_act) {
+            // SAFETY: on the title's input-update thread, its lock let go, the player on foot and free to act.
+            unsafe { crate::weaponkeys::press(base, key) };
         }
 
         if subscribed {
@@ -1666,11 +1679,50 @@ unsafe fn sync_created_mappings(base: usize, st: &EngineState) {
     let Some((count, cptr)) = (unsafe { controls_header(base as u64) }) else {
         return;
     };
-    let jump_idx = usize::from(jump_ctl);
-    if jump_idx >= count {
+    if usize::from(jump_ctl) >= count {
         return;
     }
+    let jump_active = unsafe { jump_mapped(base, cptr, jump_ctl) };
 
+    let set_active: extern "win64" fn(usize, u8) = unsafe { std::mem::transmute(base + MAPPING_SET_ACTIVE) };
+    let find_insert: extern "win64" fn(usize, *mut u8, *const u32) -> usize =
+        unsafe { std::mem::transmute(base + MAP_FIND_INSERT) };
+    let append: extern "win64" fn(usize, usize, usize) = unsafe { std::mem::transmute(base + LIST_APPEND) };
+
+    for cm in &st.created {
+        if !ptr_ok(cm.mapping) {
+            continue;
+        }
+        let active = unsafe { ((cm.mapping + 0x41) as *const u8).read() } == 1;
+        if active != jump_active {
+            set_active(cm.mapping as usize, u8::from(jump_active));
+            tracing::trace!(action = cm.label, active = jump_active, "native actions: synced created mapping");
+        }
+        if jump_active {
+            let src = button_src(cm.slot);
+            if let Some(val) = unsafe { record_value(find_insert, base, src) }
+                && unsafe { !list_has(val, cm.mapping) }
+            {
+                append(val as usize, val as usize, cm.mapping as usize);
+            }
+        }
+    }
+}
+
+/// The player may jump: on foot and free to act, no scene or menu of the title's in the way.
+unsafe fn can_jump(base: usize, st: &EngineState) -> bool {
+    let Some(jump_ctl) = st.jump_ctl else { return false };
+    // SAFETY: as the caller of [`sync_created_mappings`], with the lock held.
+    unsafe {
+        controls_header(base as u64).is_some_and(|(count, cptr)| {
+            usize::from(jump_ctl) < count && control_enabled(cptr, count, jump_ctl) && jump_mapped(base, cptr, jump_ctl)
+        })
+    }
+}
+
+/// Whether a mapping of `INPUT_JUMP`, one of the controls at `cptr`, is active.
+unsafe fn jump_mapped(base: usize, cptr: u64, jump_ctl: u16) -> bool {
+    let jump_idx = usize::from(jump_ctl);
     // Check INPUT_JUMP's own mapping list first (fast path); if none there is active,
     // also inspect active pad-source records in case an active context mapping lives only there.
     let mut jump_active = false;
@@ -1723,30 +1775,21 @@ unsafe fn sync_created_mappings(base: usize, st: &EngineState) {
             }
         }
     }
+    jump_active
+}
 
-    let set_active: extern "win64" fn(usize, u8) = unsafe { std::mem::transmute(base + MAPPING_SET_ACTIVE) };
-    let find_insert: extern "win64" fn(usize, *mut u8, *const u32) -> usize =
-        unsafe { std::mem::transmute(base + MAP_FIND_INSERT) };
-    let append: extern "win64" fn(usize, usize, usize) = unsafe { std::mem::transmute(base + LIST_APPEND) };
-
-    for cm in &st.created {
-        if !ptr_ok(cm.mapping) {
-            continue;
-        }
-        let active = unsafe { ((cm.mapping + 0x41) as *const u8).read() } == 1;
-        if active != jump_active {
-            set_active(cm.mapping as usize, u8::from(jump_active));
-            tracing::trace!(action = cm.label, active = jump_active, "native actions: synced created mapping");
-        }
-        if jump_active {
-            let src = button_src(cm.slot);
-            if let Some(val) = unsafe { record_value(find_insert, base, src) }
-                && unsafe { !list_has(val, cm.mapping) }
-            {
-                append(val as usize, val as usize, cm.mapping as usize);
-            }
-        }
+/// The weapon key (1 to 6) that went down with this frame, where it may do something.
+fn weapon_pressed(cfg: &mnk::NativeActionSettings, on_foot: bool) -> Option<u8> {
+    static HELD: AtomicU8 = AtomicU8::new(0);
+    if !crate::weaponkeys::ready() {
+        return None;
     }
+    let down = cfg.weapons.iter().enumerate().fold(0, |all, (at, &vk)| all | (u8::from(vk != 0 && vk_down(vk)) << at));
+    let new = down & !HELD.swap(down, Ordering::Relaxed);
+    let lives = new != 0 && on_foot && cfg.enabled && crate::frame::is_the_games() && !mnk::user_unlocked() && !crate::mouselook::radial_wheel_active();
+    let at = lives.then(|| new.trailing_zeros() as usize)?;
+    // (As a line of `bindings.ini` it gives way to the game's own actions.)
+    (!crate::actions::has_on_foot(cfg.weapons[at])).then_some(at as u8 + 1)
 }
 
 // ---------------------------------------------------------------------------

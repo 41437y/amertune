@@ -12,6 +12,7 @@
 //! whose values between them would not fit a mesh program's output if the mesh program handed on all it can: there the usual mesh program
 //! hands on its positions alone (what the depth passes want), and the joined one the values the pixel program reads. A joined program
 //! reads the same bindings as its usual form, so the file has none beside it. [`super::joined`] says which are whose.
+//! In the place of the usual form run a program of a swap folder, else one of [`super::lighter`], else form 83, else form 0.
 //! Forms 80 to 95 are whole programs with bindings of their own, for a setting that wants a program otherwise ([`Pack::second`]).
 use std::cmp::Ordering;
 use std::fs::File;
@@ -29,6 +30,7 @@ use windows::Win32::System::Threading::GetCurrentProcess;
 
 use super::bindings::Bindings;
 use super::desc::Stage;
+use super::lighter::Lighters;
 use super::theirs;
 
 const TAG: &[u8; 8] = b"HUSTLER2";
@@ -119,19 +121,24 @@ impl Entry {
     }
 }
 
-/// The code of a program: a DXIL container in the mapped file.
+/// The code of a program: a DXIL container in the mapped file, or one of this program's own.
 #[derive(Clone)]
-pub struct Code {
-    map: Arc<Map>,
-    at: usize,
-    len: usize,
+pub struct Code(Source);
+
+#[derive(Clone)]
+enum Source {
+    Mapped { map: Arc<Map>, at: usize, len: usize },
+    Ours(&'static [u8]),
 }
 
 impl Deref for Code {
     type Target = [u8];
 
     fn deref(&self) -> &[u8] {
-        &self.map.bytes()[self.at..self.at + self.len]
+        match &self.0 {
+            Source::Mapped { map, at, len } => &map.bytes()[*at..*at + *len],
+            Source::Ours(code) => code,
+        }
     }
 }
 
@@ -148,6 +155,7 @@ pub struct Pack {
     programs: Vec<Entry>,
     /// See [`Self::with_others`].
     others: Option<PathBuf>,
+    lighters: Lighters,
 }
 
 impl Pack {
@@ -168,7 +176,7 @@ impl Pack {
     pub fn open(path: &Path) -> Result<Self, String> {
         let map = Map::of(path)?;
         let programs = index(map.bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
-        Ok(Self { map: Arc::new(map), programs, others: None })
+        Ok(Self { map: Arc::new(map), programs, others: None, lighters: Lighters::asked() })
     }
 
     /// Programs of a folder run in the place of the pack's, for tests: the code of `<hash>.<stage>.dxil`, with the bindings of the one it
@@ -181,7 +189,7 @@ impl Pack {
         let file = self.others.as_ref()?.join(format!("{hash:016x}.{}{form}.dxil", name(stage).replace(' ', "-")));
         let map = Map::of(&file).ok()?;
         tracing::warn!(file = %file.display(), "PC renderer: a program of a folder runs in the place of the pack's");
-        Some(Code { at: 0, len: map.len, map: Arc::new(map) })
+        Some(Code(Source::Mapped { at: 0, len: map.len, map: Arc::new(map) }))
     }
 
     /// Whether it has a finished program `hash` of `stage`.
@@ -205,8 +213,18 @@ impl Pack {
         }
         let entry = self.entry((hash, stage, USUAL)).ok_or_else(|| format!("no finished {} program {hash:016x} in the pack", name(stage)))?;
         let bindings = self.bindings(entry)?;
-        let code = self.other(hash, stage, "").or_else(|| self.native(hash, stage, NATIVE)).unwrap_or_else(|| self.code(entry));
+        let code = self
+            .other(hash, stage, "")
+            .or_else(|| self.lighter(hash, stage, &self.lighters))
+            .or_else(|| self.native(hash, stage, NATIVE))
+            .unwrap_or_else(|| self.code(entry));
         Ok(Program { code, bindings })
+    }
+
+    /// One of `lighters` for the place of the usual form, where it was written for the bindings that has here.
+    pub(super) fn lighter(&self, hash: u64, stage: Stage, lighters: &Lighters) -> Option<Code> {
+        let entry = self.entry((hash, stage, USUAL))?;
+        lighters.find(hash, stage, &self.map.bytes()[entry.at..entry.at + entry.bindings]).map(|code| Code(Source::Ours(code)))
     }
 
     /// Ours for the place of the usual or the packed form, which binds and hands on what that does.
@@ -248,7 +266,7 @@ impl Pack {
     }
 
     fn code(&self, entry: &Entry) -> Code {
-        Code { map: self.map.clone(), at: entry.at + entry.bindings, len: entry.code }
+        Code(Source::Mapped { map: self.map.clone(), at: entry.at + entry.bindings, len: entry.code })
     }
 
     /// The keys of its joined programs of `stage`, rising.

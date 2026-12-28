@@ -26,6 +26,7 @@ pub mod impulse;
 mod joined;
 mod keys;
 pub mod layouts;
+mod letters;
 mod linearlook;
 mod menumouse;
 pub mod mnk;
@@ -50,6 +51,7 @@ mod touchpad;
 mod vehicle;
 pub mod vibration;
 pub mod ways;
+mod weaponkeys;
 mod xbox_led;
 mod xinput;
 

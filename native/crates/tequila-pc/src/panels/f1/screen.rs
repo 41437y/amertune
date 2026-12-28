@@ -28,7 +28,7 @@ enum Place {
 
 fn place(control: &str) -> Place {
     const VEHICLE: &[&str] = &["handbrake", "horn", "nitrous", "headlights", "headlight_mode", "auto_drive", "cinematic_camera", "exit_vehicle"];
-    const MENUS: &[&str] = &["view", "look_behind", "right_stick_mouse", "menu", "map_key", "confirm", "cancel", "phone", "screenshot", "skip_cutscene"];
+    const MENUS: &[&str] = &["view", "look_behind", "right_stick_mouse", "menu", "map", "confirm", "cancel", "phone", "screenshot", "skip_cutscene"];
     let starts = |with: &[&str]| with.iter().any(|w| control.starts_with(w));
     if starts(&["flight_"]) {
         Place::Aircraft
@@ -210,7 +210,7 @@ mod tests {
     #[test]
     fn every_control_is_where_it_works() {
         let of = |key| place(key);
-        assert_eq!([of("sprint"), of("cover"), of("aim_key")], [Place::Foot; 3]);
+        assert_eq!([of("sprint"), of("cover"), of("aim_key"), of("weapon_1"), of("weapon_wheel")], [Place::Foot; 5]);
         assert_eq!([of("horn"), of("vehicle_aim"), of("radio_next"), of("indicator_left")], [Place::Vehicle; 4]);
         assert_eq!([of("flight_gear"), of("flight_fire")], [Place::Aircraft; 2]);
         assert_eq!([of("menu"), of("dpad_up"), of("screenshot")], [Place::Menus; 3]);

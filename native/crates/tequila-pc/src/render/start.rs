@@ -111,6 +111,7 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
     let pack = Arc::new(Pack::open(&places.programs)?.with_others(std::env::var_os("LARP_PC_RENDER_SWAP").map(Into::into)));
     let mapped = Instant::now();
     super::theirs::says(&pack);
+    super::lighter::Lighters::asked().says();
     // SAFETY: the caller's.
     unsafe { raw::install(base, &pack, &device) }?;
     let most = std::env::var("LARP_PC_RENDER_PIPELINES").ok().and_then(|v| v.trim().parse().ok()).unwrap_or_else(kept_here);

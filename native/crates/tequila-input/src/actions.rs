@@ -20,7 +20,7 @@ const fn action(line: &'static str, foot: u32, vehicle: u32, pilot: u32) -> Acti
     Action { line, controls: [foot, vehicle, pilot] }
 }
 
-const ACTIONS: [Action; 21] = [
+const ACTIONS: [Action; 20] = [
     action("nitrous", 0, 0x31cb_d5fd, 0),
     action("headlight_mode", 0, 0xde54_e22b, 0),
     action("vehicle_duck", 0, 0x5b36_90f2, 0),
@@ -40,10 +40,11 @@ const ACTIONS: [Action; 21] = [
     action("switch_character", 0x970e_ed9e, 0, 0),
     action("character_wheel", 0x972f_8d1e, 0, 0),
     action("special_ability", 0xcee1_2b50, 0, 0),
-    action("map_key", 0xe31c_6a41, 0xe31c_6a41, 0xe31c_6a41),
     action("skip_cutscene", 0xcdc4_e4e9, 0xcdc4_e4e9, 0xcdc4_e4e9),
 ];
 const NITROUS: usize = 0;
+/// `INPUT_MAP`, which the line `Map` of `bindings.ini` holds.
+pub(crate) const MAP: u32 = 0xe31c_6a41;
 
 /// On foot these press their button and not the control: it does the same, and answers the prompts that ask for it.
 const BUTTON_ONLY: [(&str, u32); 3] = [("jump_on_foot", A), ("crouch_on_foot", B), ("take_cover", RIGHT_SHOULDER)];
@@ -82,11 +83,21 @@ pub fn bind(get: impl Fn(&str) -> Option<String>) {
     *BOUND.write().unwrap_or_else(PoisonError::into_inner) = bound;
 }
 
+/// Whether `vk` is the key of one of the game's own actions on foot: no line of `bindings.ini` sees it then.
+pub(crate) fn has_on_foot(vk: u8) -> bool {
+    let bound = BOUND.read().unwrap_or_else(PoisonError::into_inner);
+    let mine = crate::mnk::key_sides(vk);
+    let same = |key: &u8| crate::mnk::key_sides(*key).iter().any(|side| mine.contains(side));
+    ACTIONS.iter().zip(&bound.actions).any(|(action, keys)| action.controls[0] != 0 && keys.iter().any(same))
+}
+
 /// What these keys do in a frame.
 #[derive(Default)]
 pub(crate) struct Taken {
     /// Keys and buttons of the mouse that nothing else is given.
     pub claimed: Keys,
+    /// The game's controls to hold ([`crate::Host::hold`]).
+    pub controls: Vec<u32>,
     buttons: u32,
     nitrous: bool,
     /// RT and LT, and the left stick to the side, of a pilot.
@@ -104,7 +115,6 @@ pub(crate) fn drags(held: impl Fn(u8) -> bool) -> [bool; 2] {
 pub(crate) fn poll(held: impl Fn(u8) -> bool, seat: Seat, world: bool, wheel: bool) -> Taken {
     let mut taken = Taken::default();
     if !world {
-        crate::hold(&[]);
         return taken;
     }
     let bound = BOUND.read().unwrap_or_else(PoisonError::into_inner);
@@ -158,8 +168,7 @@ pub(crate) fn poll(held: impl Fn(u8) -> bool, seat: Seat, world: bool, wheel: bo
             }
         }
     }
-    crate::hold(&controls);
-    Taken { buttons, nitrous, ..taken }
+    Taken { controls, buttons, nitrous, ..taken }
 }
 
 impl Taken {
@@ -185,11 +194,12 @@ mod tests {
 
     #[test]
     fn controls_are_the_hashes_of_their_names() {
-        let names = [("nitrous", 1, "INPUT_VEH_CAR_BOOST"), ("vehicle_duck", 1, "INPUT_VEH_DUCK"), ("map_key", 0, "INPUT_MAP"), ("phone", 0, "INPUT_PHONE")];
+        let names = [("nitrous", 1, "INPUT_VEH_CAR_BOOST"), ("vehicle_duck", 1, "INPUT_VEH_DUCK"), ("phone", 0, "INPUT_PHONE")];
         for (line, place, name) in names {
             let of = ACTIONS.iter().find(|a| a.line == line).unwrap();
             assert_eq!(of.controls[place], crate::native_actions::joaat(name), "{line}");
         }
+        assert_eq!(MAP, crate::native_actions::joaat("INPUT_MAP"));
         assert!(poll(|_| true, Seat::None, false, false).claimed.is_empty());
     }
 }

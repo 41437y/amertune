@@ -87,16 +87,46 @@ fn load_int8(modes: [&str; 2]) -> Result<PathBuf, String> {
 /// The unlocker's own settings, beside the program that runs.
 const UNLOCKER_SETTINGS: &str = "RTX40MFG-UI.ini";
 
-/// Keeps the unlocker's panel closed until the player asks for it. At its first start in a folder it opens by itself over the profiles and keeps the
-/// keyboard, so Enter does nothing; it writes here that it did. Said before it looks, and only where it has no settings yet: a file that is there is
-/// never touched. True: the file was made. (As amertune's classic version, `apps/larp/src/mods.rs`.)
+/// What is said there in a new file. At its first start in a folder the panel opens by itself over the profiles and keeps the keyboard, so Enter does
+/// nothing; it writes here that it did.
+const GREETED: &str = "[Overlay]\r\nToggleKey=45\r\nFirstLaunchMenuShown=1\r\n";
+/// Insert, by its virtual key. The unlocker's own is Backspace, which goes back in the game's menus.
+const TOGGLE: &str = "ToggleKey=45";
+
+/// `text` with a key for the panel, where it says none. None: it says one, or cannot be told.
+fn with_a_key(text: &str) -> Option<String> {
+    let says = |line: &str| line.split_once('=').is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case("ToggleKey"));
+    if text.lines().any(says) {
+        return None;
+    }
+    let eol = if text.contains("\r\n") || !text.contains('\n') { "\r\n" } else { "\n" };
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        at += line.len();
+        if line.trim_start_matches('\u{FEFF}').trim().eq_ignore_ascii_case("[Overlay]") {
+            let before = if line.ends_with('\n') { "" } else { eol };
+            return Some(format!("{}{before}{TOGGLE}{eol}{}", &text[..at], &text[at..]));
+        }
+    }
+    let before = if text.is_empty() || text.ends_with('\n') { "" } else { eol };
+    Some(format!("{text}{before}[Overlay]{eol}{TOGGLE}{eol}"))
+}
+
+/// Says before the unlocker looks that its panel stays closed until it is asked for, and that Insert opens it. Every line that is there stays, a key
+/// the player chose above all. True: something was written. (As amertune's classic version, `apps/larp/src/mods.rs`.)
 fn greeted(dir: &Path) -> std::io::Result<bool> {
     use std::io::Write;
-    match std::fs::OpenOptions::new().write(true).create_new(true).open(dir.join(UNLOCKER_SETTINGS)) {
-        Ok(mut file) => file.write_all(b"[Overlay]\r\nFirstLaunchMenuShown=1\r\n").map(|()| true),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
-        Err(e) => Err(e),
+    let path = dir.join(UNLOCKER_SETTINGS);
+    match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+        Ok(mut file) => return file.write_all(GREETED.as_bytes()).map(|()| true),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e),
     }
+    // (One that is no text of ours to read is an error, and stays.)
+    let Some(text) = with_a_key(&std::fs::read_to_string(&path)?) else { return Ok(false) };
+    let new = path.with_extension("ini.new");
+    std::fs::write(&new, text)?;
+    std::fs::rename(&new, &path).map(|()| true)
 }
 
 /// Loads what the player asks for. To be called before there is a device on a card of NVIDIA's, once.
@@ -109,8 +139,8 @@ pub(super) fn before_the_device() {
         } else {
             let folder = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.to_owned()));
             match folder.map(|folder| greeted(&folder)) {
-                Some(Ok(true)) => tracing::info!("MFG Unlocker: its panel stays closed until it is asked for ({UNLOCKER_SETTINGS})"),
-                Some(Err(why)) => tracing::warn!("MFG Unlocker: its panel may open by itself: {UNLOCKER_SETTINGS}: {why}"),
+                Some(Ok(true)) => tracing::info!("MFG Unlocker: its panel stays closed until Insert is pressed ({UNLOCKER_SETTINGS})"),
+                Some(Err(why)) => tracing::warn!("MFG Unlocker: its panel may open by itself, and with Backspace: {UNLOCKER_SETTINGS}: {why}"),
                 _ => {}
             }
             match load(&path) {
@@ -151,18 +181,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_unlockers_settings_are_made_only_where_there_are_none() {
+    fn the_unlockers_panel_gets_a_key_only_where_it_has_none() {
         let dir = std::env::temp_dir().join(format!("amertune-unlocker-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join(UNLOCKER_SETTINGS);
         assert!(greeted(&dir).unwrap());
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "[Overlay]\r\nFirstLaunchMenuShown=1\r\n");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), GREETED);
+        assert!(!greeted(&dir).unwrap(), "once");
+        std::fs::write(&file, "[Overlay]\r\nFirstLaunchMenuShown=1\r\n").unwrap();
+        assert!(greeted(&dir).unwrap());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), GREETED, "a file from before");
         let own = "[Overlay]\r\nToggleKey=135\r\nFirstLaunchMenuShown=0\r\n";
         std::fs::write(&file, own).unwrap();
         assert!(!greeted(&dir).unwrap());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), own, "the player's own is never touched");
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(greeted(&dir).is_err(), "no folder: said, not fatal");
+    }
+
+    #[test]
+    fn a_key_is_added_and_nothing_else_changes() {
+        assert_eq!(with_a_key("[Overlay]\nTogglekey = 8\n"), None, "one the player chose, whatever it is");
+        assert_eq!(with_a_key("; mine\n[Other]\nA=1\n[overlay]\nScale=2\n").unwrap(), "; mine\n[Other]\nA=1\n[overlay]\nToggleKey=45\nScale=2\n");
+        assert_eq!(with_a_key("[Other]\r\nA=1").unwrap(), "[Other]\r\nA=1\r\n[Overlay]\r\nToggleKey=45\r\n");
+        assert_eq!(with_a_key("[Overlay]").unwrap(), "[Overlay]\r\nToggleKey=45\r\n");
+        assert_eq!(with_a_key("").unwrap(), "[Overlay]\r\nToggleKey=45\r\n");
     }
 
     /// Alone in its process, with `LARP_STREAMLINE_DIR` for the folder with NVIDIA's file, and any of the options above.

@@ -1,7 +1,7 @@
 //! Combinations of a pad's buttons that ask something of the program around the game (Darner's `hotkeys.rs`).
 //!
 //! `LARP_PAD_HOTKEYS` is a list of `action=button+button`, split by `,` or `;`: `first_person=create+touchpad, settings=lb+rb+view`. Without it there
-//! is the one of Create held and the touchpad clicked, for first or third person; `none` turns all of them off. Actions: `first_person` (as F7),
+//! is the one of Create held and the touchpad clicked, for first or third person; `none` turns all of them off. Actions: `first_person`,
 //! `settings` (as F1). The buttons' names are those of [`crate::pad_bindings`].
 //!
 //! A combination counts once, when its last button goes down. Until its buttons are let go the game does not see them.

@@ -11,7 +11,8 @@
 //! With the mode on the tick is held by us as a rule and not by the driver ([`super::tickhold`]), whose own mode is off then: its sleep has no margin,
 //! and with it on a present stands until the card is nearly done. The markers go on. The driver has the ticks where the screen's refresh holds the
 //! presents, where more than one picture is generated to a frame, and where the hold gave up ([`own_hold`]). `LARP_SL_REFLEX_SLEEP`: `1` the driver
-//! always, `hold` always the hold, `0` nobody. The rules are those of Tequila's `crates/larp-gpu/src/reflex.rs`.
+//! always, `hold` always the hold, `0` nobody; without it nobody either where a player's unlocker has Streamline make the pictures ([`nobody`]).
+//! The other rules are those of Tequila's `crates/larp-gpu/src/reflex.rs`.
 //!
 //! Where NVIDIA's Streamline is set up ([`super::streamline`]) the mode, the sleeps and the markers go through it, which passes them on to the driver: its
 //! frame generation goes by them. The pictures it makes it also shows, and paces them by the driver's sleep: that comes before every tick then, for one
@@ -141,6 +142,19 @@ fn held_by(value: &str) -> Holder {
         "0" | "off" | "false" => Holder::Nobody,
         "hold" => Holder::Hold,
         _ => Holder::Auto,
+    }
+}
+
+/// Whether nobody's sleep comes before a tick, in the mode `given`. By itself where Streamline makes pictures through a player's unlocker
+/// ([`super::unlock`]): the driver's sleep then waits for pictures that come late, and the frames come unevenly. On an RTX 3060 with three times the
+/// pictures, the same minute twice: 24.3 frames a second, the slowest hundredth at 14.4 and 18 long frames with it; 26.2, 19.9 and one without. The
+/// rule is that of amertune's `crates/larp-gpu/src/reflex.rs` (`should_sl_sleep`, after VODKA 0.8.0, skuza-oss/vodka 12b4397 and 2f8e90c,
+/// GPL-3.0-or-later).
+fn nobody(holder: Holder, given: u8, unlocker: bool) -> bool {
+    match holder {
+        Holder::Nobody => true,
+        Holder::Auto => unlocker && given & GENERATES != 0,
+        Holder::Driver | Holder::Hold => false,
     }
 }
 
@@ -391,6 +405,7 @@ fn give(wanted: u8, least: u32) {
             (_, true, _) => "; we hold the ticks",
             (.., true) => "; nobody holds the ticks, the processor is the limit (LARP_REFLEX_CPU_SLEEP)",
             _ if holder() == Holder::Nobody => "; nobody holds the ticks (LARP_SL_REFLEX_SLEEP)",
+            _ if nobody(holder(), wanted, super::unlock::loaded()) => "; nobody holds the ticks, the pictures come through an unlocker (LARP_SL_REFLEX_SLEEP=1: the driver does)",
             _ => "; the driver holds the ticks",
         };
         let through = match wanted & (STREAMLINE | GENERATES) {
@@ -531,7 +546,7 @@ fn tick_begins() {
     // (Before the sleep: Streamline's is that of the frame the tick makes.)
     let frame = number();
     let mut slept = 0;
-    if !own && given & PAUSED == 0 && holder() != Holder::Nobody {
+    if !own && given & PAUSED == 0 && !nobody(holder(), given, super::unlock::loaded()) {
         let began = Instant::now();
         let taken = match to {
             // SAFETY: the renderer's device.
@@ -758,6 +773,15 @@ pub(super) mod tests {
         assert!(!auto(1, false, false, false) && !auto(3, true, false, false) && !auto(0, true, true, false) && !auto(0, true, false, true));
         assert_eq!(["", "1", "0", "hold", "what"].map(held_by), [Holder::Auto, Holder::Driver, Holder::Nobody, Holder::Hold, Holder::Auto]);
         assert!(own_hold(Holder::Hold, 3, false, false, false, false) && !own_hold(Holder::Driver, 0, true, false, false, false));
+    }
+
+    #[test]
+    fn nobody_sleeps_where_an_unlocker_has_streamline_make_the_pictures() {
+        let makes = ON | STREAMLINE | GENERATES;
+        assert!(nobody(Holder::Auto, makes, true) && nobody(Holder::Auto, BOOST | STREAMLINE | GENERATES, true));
+        assert!(!nobody(Holder::Auto, makes, false), "a card that is offered them: the driver paces");
+        assert!(!nobody(Holder::Auto, ON | STREAMLINE, true) && !nobody(Holder::Auto, ON, true), "nothing is generated");
+        assert!(!nobody(Holder::Driver, makes, true) && !nobody(Holder::Hold, makes, true) && nobody(Holder::Nobody, ON, false), "what is asked for counts");
     }
 
     #[test]

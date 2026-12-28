@@ -1196,8 +1196,19 @@ const MAP_UPDATE_STALE_US: u64 = 250_000;
 /// Map drag: Darner's default 2.5, at which the map follows the cursor 1:1.
 const MAP_DRAG_SENS: f32 = 2.5;
 
-const UI_SCREENS_LOOP: usize = 0x022b_f310;
-const UI_SCREENS_LOOP_PROLOGUE: [u8; 7] = [0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x20];
+/// The update of the title's pages, each frame, on the thread that opens and moves them (Tequila
+/// looks where a layer of screens opens, `0x22bf310`, which is once, before the mouse moves in it).
+const PAGES_UPDATE: usize = 0x00ca_b350;
+const PAGES_UPDATE_PROLOGUE: [u8; 9] = [0x56, 0x57, 0x48, 0x83, 0xec, 0x28, 0x48, 0x89, 0xce];
+/// The pages by their keys: groups of 16, a mark for each of a group's places first.
+const PAGES: usize = 0x074e_2c58;
+const PAGES_LOCK: usize = PAGES + 0x1420;
+const LOCK: usize = 0x4b40;
+const UNLOCK: usize = 0x04d9_dab0;
+const LOCK_CHECK: [u8; 12] = [0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x28];
+const UNLOCK_CHECK: [u8; 10] = [0x48, 0x8b, 0x01, 0xff, 0x49, 0x10, 0x75, 0x2a, 0x49, 0xb8];
+/// The controller of a page that has layers of screens, by its table of functions.
+const LAYERS_VTABLE: usize = 0x0619_e180;
 const FWUI_GET_BOUNDS: usize = 0x0108_abf0;
 const FWUI_GET_BOUNDS_PROLOGUE: [u8; 8] = [0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x40, 0x48];
 const FWUI_IS_FOCUSABLE_1: usize = 0x0232_f250;
@@ -1208,6 +1219,20 @@ const FWUI_DYN_LIST_WIDGET: usize = 0x008e_84e0;
 const FWUI_DYN_LIST_WIDGET_PROLOGUE: [u8; 8] = [0x56, 0x57, 0x48, 0x83, 0xec, 0x28, 0x48, 0x8d];
 const FWUI_LIST_ITEM_ID0: usize = 0x02a2_bc50;
 const FWUI_LIST_ITEM_ID0_PROLOGUE: [u8; 8] = [0x56, 0x57, 0x48, 0x83, 0xec, 0x28, 0x89, 0xd6];
+/// Whether a widget can be selected: what the title asks of each of a group's as the stick moves.
+const FWUI_SELECTABLE: usize = 0x00c8_0b90;
+const FWUI_SELECTABLE_PROLOGUE: [u8; 10] = [0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x30, 0x48, 0x89, 0xce];
+/// Where a widget is in its group, as the stick's selection (`0x232ed00`) asks it: place, part and
+/// the two ids of a [`HitTarget`].
+const FWUI_PLACE_IN_GROUP: usize = 0x02a2_94d0;
+const FWUI_PLACE_IN_GROUP_PROLOGUE: [u8; 13] = [0x48, 0x8b, 0x01, 0x48, 0x8b, 0x80, 0xd0, 0x02, 0x00, 0x00, 0x48, 0xff, 0xe0];
+/// The root a focus node's widget is under, by its holder, and the widget a node has selected (a
+/// count and ids kept by the node), as the title compares it before it selects another.
+const FWUI_ROOT_OF: usize = 0x0160_1b90;
+const FWUI_ROOT_OF_PROLOGUE: [u8; 5] = [0x48, 0x83, 0xec, 0x28, 0xe8];
+const FWUI_SELECTED: usize = 0x01a3_f1e0;
+const FWUI_SELECTED_PROLOGUE: [u8; 16] =
+    [0x56, 0x57, 0x48, 0x83, 0xec, 0x28, 0x48, 0x8d, 0x7c, 0x24, 0x20, 0x4c, 0x89, 0xc6, 0x49, 0x89];
 const FWUI_CTRL_PROCESS_FOCUS: usize = 0x0232_e580;
 const FWUI_CTRL_PROCESS_FOCUS_PROLOGUE: [u8; 8] = [0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57];
 const FWUI_CTRL_SET_TARGET: usize = 0x0232_f300;
@@ -1216,6 +1241,23 @@ const FWUI_MGR_PROCESS_FOCUS: usize = 0x02a2_8670;
 const FWUI_MGR_PROCESS_FOCUS_PROLOGUE: [u8; 8] = [0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53];
 const FWUI_MGR_SET_TARGET: usize = 0x02a2_8820;
 const FWUI_MGR_SET_TARGET_PROLOGUE: [u8; 8] = [0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57];
+/// Tells a focus node that a child of its has the focus; goes on to the top by itself.
+const FWUI_CTRL_CHILD_FOCUSED: usize = 0x0232_e720;
+const FWUI_CTRL_CHILD_FOCUSED_PROLOGUE: [u8; 30] = [
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x48, 0x48, 0x89, 0xd7, 0x48, 0x89,
+    0xce, 0x0f, 0xb7, 0x56, 0x68, 0x48, 0x8b, 0x49, 0x60,
+];
+const FWUI_MGR_CHILD_FOCUSED: usize = 0x02a2_8a30;
+const FWUI_MGR_CHILD_FOCUSED_PROLOGUE: [u8; 30] = [
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x48, 0x48, 0x89, 0xd7, 0x48, 0x89,
+    0xce, 0x0f, 0xb7, 0x56, 0x60, 0x48, 0x8b, 0x49, 0x58,
+];
+/// The child of a focus node that has the focus, if any.
+const FWUI_CTRL_FOCUSED_CHILD: usize = 0x01a3_f180;
+const FWUI_CTRL_FOCUSED_CHILD_PROLOGUE: [u8; 14] =
+    [0x56, 0x57, 0x48, 0x83, 0xec, 0x28, 0x48, 0x89, 0xce, 0x48, 0x8b, 0x49, 0x30, 0xe8];
+const FWUI_MGR_FOCUSED_CHILD: usize = 0x02a2_7e70;
+const FWUI_MGR_FOCUSED_CHILD_PROLOGUE: [u8; 14] = FWUI_CTRL_FOCUSED_CHILD_PROLOGUE;
 
 static MAP_CAM_AFTER: AtomicUsize = AtomicUsize::new(0);
 static LIVE_MAP_HANDLER: AtomicUsize = AtomicUsize::new(0);
@@ -1668,7 +1710,9 @@ enum Hover {
     /// A focus controller's (`mgr == false`) or a focus manager's widget.
     Widget { mgr: bool, root: u64, widget: u64 },
     /// An item of a list.
-    ListItem { mgr: bool, root: u64, list: u64, list_widget: u64, id0: i32 },
+    ListItem { mgr: bool, list: u64, id0: i32 },
+    /// A button of a plain group: the pause menu's pages.
+    Button { mgr: bool, node: u64, group: u64, button: u64 },
 }
 
 /// The smallest under the cursor wins.
@@ -1772,6 +1816,33 @@ unsafe fn hovered_list_item(
     }
 }
 
+/// The button of a plain group (no list) under the point, and its area.
+unsafe fn hovered_button(base: usize, group: u64, px: f32, py: f32, clip: Option<[f32; 4]>) -> Option<(u64, f32)> {
+    // SAFETY: a live, visible widget; the functions checked.
+    unsafe {
+        let count = ((group + 0x16c) as *const i32).read_unaligned();
+        let children = ((group + 0x170) as *const u64).read_unaligned();
+        if !(1..=512).contains(&count) || !ptr_ok(children) {
+            return None;
+        }
+        let dyn_list: unsafe extern "C" fn(u64) -> u64 = std::mem::transmute(base + FWUI_DYN_LIST_WIDGET);
+        let selectable: unsafe extern "C" fn(u64) -> u8 = std::mem::transmute(base + FWUI_SELECTABLE);
+        if dyn_list(group) != 0 {
+            return None;
+        }
+        (0..count as u64)
+            .filter_map(|i| {
+                let button = ((children + i * 8) as *const u64).read_unaligned();
+                if !widget_visible(button) || selectable(button) == 0 {
+                    return None;
+                }
+                let bounds = widget_bounds(base, button).filter(|b| rect_inside(*b, clip))?;
+                rect_area_at(bounds, px, py).map(|area| (button, area))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+}
+
 /// Walks a focus controller's (`mgr == false`) or a sibling focus
 /// manager's tree for what is under the cursor; their layouts differ by a
 /// few offsets.
@@ -1793,6 +1864,7 @@ unsafe fn walk_focus(
         if depth > 6 || !focus_input_active(node) {
             return;
         }
+        // Asked of a node's widget, as the title does, never of the node.
         let focusable: unsafe extern "C" fn(u64) -> u8 = std::mem::transmute(focusable);
         let count = ((node + count_at) as *const u16).read_unaligned() as usize;
         let children = ((node + children_at) as *const u64).read_unaligned();
@@ -1810,13 +1882,15 @@ unsafe fn walk_focus(
                 if sub > 0 {
                     walk_focus(base, mgr, root, child, px, py, depth + 1, best);
                 }
-                if focusable(child) == 0 {
+                if focusable(w) == 0 {
                     continue;
                 }
                 if ((child + list_at) as *const u32).read_unaligned() != 0 {
                     let clip = widget_bounds(base, w);
                     if let Some((id0, area)) = hovered_list_item(base, w, px, py, 0, clip) {
-                        consider(best, area, Hover::ListItem { mgr, root, list: child, list_widget: w, id0 });
+                        consider(best, area, Hover::ListItem { mgr, list: child, id0 });
+                    } else if let Some((button, area)) = hovered_button(base, w, px, py, clip) {
+                        consider(best, area, Hover::Button { mgr, node: child, group: w, button });
                     }
                 } else if sub == 0
                     && let Some(bounds) = widget_bounds(base, w)
@@ -1826,37 +1900,179 @@ unsafe fn walk_focus(
                 }
             }
         } else if ((node + list_at) as *const u32).read_unaligned() != 0
-            && focusable(node) != 0
             && let Some(w) = widget_from_holder(((node + 0x30) as *const u64).read_unaligned())
-            && let Some((id0, area)) = hovered_list_item(base, w, px, py, 0, widget_bounds(base, w))
+            && widget_visible(w)
+            && focusable(w) != 0
         {
-            consider(best, area, Hover::ListItem { mgr, root, list: node, list_widget: w, id0 });
+            let clip = widget_bounds(base, w);
+            if let Some((id0, area)) = hovered_list_item(base, w, px, py, 0, clip) {
+                consider(best, area, Hover::ListItem { mgr, list: node, id0 });
+            } else if let Some((button, area)) = hovered_button(base, w, px, py, clip) {
+                consider(best, area, Hover::Button { mgr, node, group: w, button });
+            }
         }
     }
 }
 
-/// The title's screens take their focus (`0x1422bf310`, `ecx` the count,
-/// `rdx` the screens): first, what the cursor moved onto is selected.
-unsafe extern "C" fn ui_screens_before(regs: *mut Regs) {
-    if ui_mode() != UiMode::Menu {
+/// The widget `node` has selected, if any (0).
+///
+/// # Safety
+/// A live focus node of the kind `mgr` says, on the thread of the title's interface, the functions
+/// checked.
+unsafe fn selected(base: usize, mgr: bool, node: u64) -> u64 {
+    let at = node + if mgr { 0x70 } else { 0x78 };
+    // SAFETY: the caller's promise; as `0x14232f300` and `0x142a28820` read it.
+    unsafe {
+        let root_of: unsafe extern "C" fn(u64) -> u64 = std::mem::transmute(base + FWUI_ROOT_OF);
+        let selected: unsafe extern "C" fn(u64, u64, u64) -> u64 = std::mem::transmute(base + FWUI_SELECTED);
+        let root = root_of(((node + 0x30) as *const u64).read_unaligned());
+        selected((at as *const u64).read_unaligned(), ((at + 8) as *const u64).read_unaligned(), root)
+    }
+}
+
+/// The groups above `node` learn that it has the focus, as the title does it: the first that has
+/// another child of its focused is told, and tells those above it. Whether one was.
+///
+/// (Not where `node` is the focused one already: told again, it would lose the focus first.)
+///
+/// # Safety
+/// A live focus node of the kind `mgr` says (those above it are of the same), on the thread of the
+/// title's interface, the functions checked.
+unsafe fn tell_groups(base: usize, mgr: bool, mut node: u64) -> bool {
+    let (parent_at, child_at, tell_at) = if mgr {
+        (0x68, FWUI_MGR_FOCUSED_CHILD, FWUI_MGR_CHILD_FOCUSED)
+    } else {
+        (0x70, FWUI_CTRL_FOCUSED_CHILD, FWUI_CTRL_CHILD_FOCUSED)
+    };
+    // SAFETY: the caller's promise.
+    unsafe {
+        let focused_child: unsafe extern "C" fn(u64) -> u64 = std::mem::transmute(base + child_at);
+        let tell: unsafe extern "C" fn(u64, u64) = std::mem::transmute(base + tell_at);
+        for _ in 0..16 {
+            let parent = ((node + parent_at) as *const u64).read_unaligned();
+            if !ptr_ok(parent) || parent == node {
+                break;
+            }
+            if focused_child(parent) != node {
+                tell(parent, node);
+                return true;
+            }
+            node = parent;
+        }
+    }
+    false
+}
+
+/// The title's lock of its pages, held while it gives them their focus too (the same thread may take
+/// it again); let go when dropped.
+struct PagesLock(usize);
+
+impl PagesLock {
+    /// # Safety
+    /// The known build's image, its two functions checked, on a thread of the title's.
+    unsafe fn take(base: usize) -> Self {
+        // SAFETY: the caller's promise.
+        unsafe {
+            let lock: unsafe extern "C" fn(usize) = std::mem::transmute(base + LOCK);
+            lock(base + PAGES_LOCK);
+        }
+        Self(base)
+    }
+}
+
+impl Drop for PagesLock {
+    fn drop(&mut self) {
+        // SAFETY: taken by `take`, on this thread.
+        unsafe {
+            let unlock: unsafe extern "C" fn(usize) = std::mem::transmute(self.0 + UNLOCK);
+            unlock(self.0 + PAGES_LOCK);
+        }
+    }
+}
+
+/// The controllers of the pages, each page's key first, the last of each: the title gives a page's
+/// events to that one.
+///
+/// # Safety
+/// The known build's image, on the thread of its interface, the lock of its pages held.
+unsafe fn controllers(base: usize) -> Vec<(u32, u64)> {
+    let mut out = Vec::new();
+    // SAFETY: the title's own table, its lock held; every pointer is checked before it is read
+    // through.
+    unsafe {
+        let groups = ((base + PAGES + 8) as *const u32).read_unaligned() as usize;
+        let table = ((base + PAGES + 0x10) as *const u64).read_unaligned();
+        if groups <= 64 && ptr_ok(table) {
+            for at in 0..groups * 16 {
+                let group = table + (at / 16 * 0x110) as u64;
+                let place = (at % 16) as u64;
+                if ((group + place) as *const u8).read() >= 0x80 {
+                    continue;
+                }
+                let page = ((group + 0x18 + place * 0x10) as *const u64).read_unaligned();
+                if !ptr_ok(page) {
+                    continue;
+                }
+                let list = ((page + 0x228) as *const u64).read_unaligned();
+                let count = u64::from(((page + 0x230) as *const u16).read_unaligned());
+                if !(1..=64).contains(&count) || !ptr_ok(list) {
+                    continue;
+                }
+                let last = ((list + (count - 1) * 8) as *const u64).read_unaligned();
+                if ptr_ok(last) && (last as *const u64).read_unaligned() == (base + LAYERS_VTABLE) as u64 {
+                    out.push((((group + 0x10 + place * 0x10) as *const u32).read_unaligned(), last));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The screens of a controller's layer on top: where, and how many.
+unsafe fn top_screens(controller: u64) -> Option<(u64, usize)> {
+    // SAFETY: a controller of [`controllers`]', on the thread that changes its layers.
+    unsafe {
+        let layers = ((controller + 0x5c) as *const u32).read_unaligned();
+        let list = ((controller + 0x60) as *const u64).read_unaligned();
+        if !(1..=64).contains(&layers) || !ptr_ok(list) {
+            return None;
+        }
+        let top = ((list + u64::from(layers - 1) * 8) as *const u64).read_unaligned();
+        if !ptr_ok(top) {
+            return None;
+        }
+        let count = ((top + 0x2c) as *const u32).read_unaligned() as usize;
+        let screens = ((top + 0x30) as *const u64).read_unaligned();
+        ((1..=64).contains(&count) && ptr_ok(screens)).then_some((screens, count))
+    }
+}
+
+/// The title's pages are updated: first, what the cursor moved onto is selected.
+unsafe extern "C" fn pages_before(_regs: *mut Regs) {
+    // (The settings, over the pause menu, are a menu too: the game is paused.)
+    if !mm::hover_wanted() || ui_mode() != UiMode::Menu {
         return;
     }
-    let Some([nx, ny]) = mm::take_hover_if_moved() else { return };
     let base = BASE.load(Ordering::Acquire);
-    // SAFETY: `callhook`'s saved registers.
-    let regs = unsafe { &*regs };
-    let count = regs.rcx as u32 as usize;
-    let screens = regs.rdx;
-    if base == 0 || !(1..=64).contains(&count) || !ptr_ok(screens) {
+    if base == 0 {
         return;
     }
+    // SAFETY: the hook's place: the known build, its interface's thread.
+    let _lock = unsafe { PagesLock::take(base) };
+    // SAFETY: as above, the lock held.
+    let screens: Vec<(u64, usize)> = unsafe { controllers(base).into_iter().filter_map(|(_, c)| top_screens(c)).collect() };
+    if screens.is_empty() {
+        return;
+    }
+    mm::hover_looked();
+    let [nx, ny] = mm::cursor_norm();
     let _ = std::panic::catch_unwind(|| {
-        // SAFETY: the screens' live focus objects, checked as read; every
-        // function called had its prologue checked at install.
+        // SAFETY: the screens' live focus objects, checked as read; every function called had its
+        // first bytes checked by `install_menus`.
         unsafe {
             let mut best = None;
-            for i in 0..count {
-                let wrapper = ((screens + (i * 8) as u64) as *const u64).read_unaligned();
+            for at in screens.iter().flat_map(|&(list, count)| (0..count as u64).map(move |i| list + i * 8)) {
+                let wrapper = (at as *const u64).read_unaligned();
                 if !ptr_ok(wrapper) {
                     continue;
                 }
@@ -1877,19 +2093,37 @@ unsafe extern "C" fn ui_screens_before(regs: *mut Regs) {
                 };
                 walk_focus(base, kind == 1, obj, obj, px, py, 0, &mut best);
             }
+            static SAID: [std::sync::Once; 2] = [const { std::sync::Once::new() }; 2];
+            SAID[usize::from(best.is_some())].call_once(|| {
+                tracing::info!(layers = screens.len(), found = best.is_some(), x = nx, y = ny, "menu mouse: looked under the cursor");
+            });
             let Some((_, hover)) = best else { return };
-            let set_target = |mgr: bool, root: u64, widget: u64| {
+            mm::hover_found();
+            let set_target = |mgr: bool, root: u64, target: HitTarget| {
                 let (at, how) = if mgr { (FWUI_MGR_SET_TARGET, 2) } else { (FWUI_CTRL_SET_TARGET, 3) };
                 let f: unsafe extern "C" fn(u64, *const HitTarget, u32) = std::mem::transmute(base + at);
-                let target = HitTarget::widget(widget);
                 f(root, &target, how);
             };
             match hover {
-                Hover::Widget { mgr, root, widget } => set_target(mgr, root, widget),
-                Hover::ListItem { mgr, root, list, list_widget, id0 } => {
-                    if list != root {
-                        set_target(mgr, root, list_widget);
+                Hover::Widget { mgr, root, widget } => set_target(mgr, root, HitTarget::widget(widget)),
+                Hover::Button { mgr, node, group, button } => {
+                    let place: unsafe extern "C" fn(u64, u64, *mut i32, *mut i32, *mut i32, *mut i32) =
+                        std::mem::transmute(base + FWUI_PLACE_IN_GROUP);
+                    let mut t = HitTarget::widget(button);
+                    place(group, button, &mut t.slot_idx, &mut t.sub_idx, &mut t.item_id0, &mut t.item_id1);
+                    if t.slot_idx < 0 {
+                        return;
                     }
+                    let at = t.slot_idx;
+                    // (Selected already: neither its sound nor its movement again.)
+                    if selected(base, mgr, node) != button {
+                        set_target(mgr, node, t);
+                    }
+                    let told = tell_groups(base, mgr, node);
+                    static SAID: std::sync::Once = std::sync::Once::new();
+                    SAID.call_once(|| tracing::info!(mgr, at, told, "menu mouse: a button selected"));
+                }
+                Hover::ListItem { mgr, list, id0 } => {
                     let (current, wanted, how, process) =
                         if mgr { (0x190, 0x178, 2, FWUI_MGR_PROCESS_FOCUS) } else { (0x19c, 0x180, 3, FWUI_CTRL_PROCESS_FOCUS) };
                     if ((list + current) as *const i32).read_unaligned() != id0 {
@@ -1898,6 +2132,9 @@ unsafe extern "C" fn ui_screens_before(regs: *mut Regs) {
                         let f: unsafe extern "C" fn(u64, u32, u8) = std::mem::transmute(base + process);
                         f(list, how, 1);
                     }
+                    let told = tell_groups(base, mgr, list);
+                    static SAID: [std::sync::Once; 2] = [const { std::sync::Once::new() }; 2];
+                    SAID[usize::from(mgr)].call_once(|| tracing::info!(mgr, id0, told, "menu mouse: an item selected"));
                 }
             }
         }
@@ -1975,19 +2212,31 @@ unsafe fn install_menus(base: usize) {
             Err(e) => tracing::warn!("menu mouse: no map drag (no return stub: {e})"),
         }
     }
-    let fwui = same(FWUI_GET_BOUNDS, &FWUI_GET_BOUNDS_PROLOGUE)
-        && same(FWUI_IS_FOCUSABLE_1, &FWUI_IS_FOCUSABLE_1_PROLOGUE)
-        && same(FWUI_IS_FOCUSABLE_2, &FWUI_IS_FOCUSABLE_2_PROLOGUE)
-        && same(FWUI_DYN_LIST_WIDGET, &FWUI_DYN_LIST_WIDGET_PROLOGUE)
-        && same(FWUI_LIST_ITEM_ID0, &FWUI_LIST_ITEM_ID0_PROLOGUE)
-        && same(FWUI_CTRL_PROCESS_FOCUS, &FWUI_CTRL_PROCESS_FOCUS_PROLOGUE)
-        && same(FWUI_CTRL_SET_TARGET, &FWUI_CTRL_SET_TARGET_PROLOGUE)
-        && same(FWUI_MGR_PROCESS_FOCUS, &FWUI_MGR_PROCESS_FOCUS_PROLOGUE)
-        && same(FWUI_MGR_SET_TARGET, &FWUI_MGR_SET_TARGET_PROLOGUE);
-    if !fwui {
-        tracing::warn!("menu mouse: no hover-to-select (the menus' code is not as expected)");
+    let fwui: [(usize, &[u8]); 19] = [
+        (LOCK, &LOCK_CHECK),
+        (UNLOCK, &UNLOCK_CHECK),
+        (FWUI_GET_BOUNDS, &FWUI_GET_BOUNDS_PROLOGUE),
+        (FWUI_IS_FOCUSABLE_1, &FWUI_IS_FOCUSABLE_1_PROLOGUE),
+        (FWUI_IS_FOCUSABLE_2, &FWUI_IS_FOCUSABLE_2_PROLOGUE),
+        (FWUI_DYN_LIST_WIDGET, &FWUI_DYN_LIST_WIDGET_PROLOGUE),
+        (FWUI_LIST_ITEM_ID0, &FWUI_LIST_ITEM_ID0_PROLOGUE),
+        (FWUI_SELECTABLE, &FWUI_SELECTABLE_PROLOGUE),
+        (FWUI_PLACE_IN_GROUP, &FWUI_PLACE_IN_GROUP_PROLOGUE),
+        (FWUI_ROOT_OF, &FWUI_ROOT_OF_PROLOGUE),
+        (FWUI_SELECTED, &FWUI_SELECTED_PROLOGUE),
+        (FWUI_CTRL_PROCESS_FOCUS, &FWUI_CTRL_PROCESS_FOCUS_PROLOGUE),
+        (FWUI_CTRL_SET_TARGET, &FWUI_CTRL_SET_TARGET_PROLOGUE),
+        (FWUI_MGR_PROCESS_FOCUS, &FWUI_MGR_PROCESS_FOCUS_PROLOGUE),
+        (FWUI_MGR_SET_TARGET, &FWUI_MGR_SET_TARGET_PROLOGUE),
+        (FWUI_CTRL_CHILD_FOCUSED, &FWUI_CTRL_CHILD_FOCUSED_PROLOGUE),
+        (FWUI_MGR_CHILD_FOCUSED, &FWUI_MGR_CHILD_FOCUSED_PROLOGUE),
+        (FWUI_CTRL_FOCUSED_CHILD, &FWUI_CTRL_FOCUSED_CHILD_PROLOGUE),
+        (FWUI_MGR_FOCUSED_CHILD, &FWUI_MGR_FOCUSED_CHILD_PROLOGUE),
+    ];
+    if let Some((at, _)) = fwui.iter().find(|(at, bytes)| !same(*at, bytes)) {
+        tracing::warn!("menu mouse: no hover-to-select (the menus' code at {at:#x} is not as expected)");
     } else {
-        match unsafe { callhook::hook_entry(base + UI_SCREENS_LOOP, &UI_SCREENS_LOOP_PROLOGUE, ui_screens_before) } {
+        match unsafe { callhook::hook_entry(base + PAGES_UPDATE, &PAGES_UPDATE_PROLOGUE, pages_before) } {
             Ok(()) => tracing::info!("menu mouse: hover-to-select on the title's menus hooked"),
             Err(e) => tracing::warn!("menu mouse: no hover-to-select ({e})"),
         }

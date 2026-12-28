@@ -309,6 +309,8 @@ pub(crate) struct NativeActionSettings {
     pub switch_shoulder: u8,
     pub dive: u8,
     pub vehicle_aim: u8,
+    /// The keys of [`crate::weaponkeys`], 1 to 6 (0: none).
+    pub weapons: [u8; 6],
 }
 
 impl Default for NativeActionSettings {
@@ -323,6 +325,7 @@ impl Default for NativeActionSettings {
             switch_shoulder: b'X',
             dive: 0x11, // Ctrl
             vehicle_aim: 2, // Mouse2
+            weapons: *b"123456",
         }
     }
 }
@@ -356,7 +359,8 @@ pub const CONTROLS: &[ControlMeta] = &[
     ControlMeta { key: "RS", aliases: &[], label: "Look Behind (RS)", about: "Xbox Right Stick click.", default_text: "C, Mouse3" },
     ControlMeta { key: "Focus", aliases: &[], label: "Focus / Special (LS+RS)", about: "1-button LS + RS press simultaneously.", default_text: "CapsLock, Mouse4" },
     ControlMeta { key: "Menu", aliases: &[], label: "Pause / Menu (Start)", about: "Open pause menu.", default_text: "Esc" },
-    ControlMeta { key: "View", aliases: &[], label: "Map / View", about: "Sends the View button to open the map. For Quick Navigation, hold D-Pad Down and press Space to cycle cameras. Press F7 for first-person view.", default_text: "V" },
+    ControlMeta { key: "View", aliases: &[], label: "Change View", about: "Tap: the next camera. Hold: the pad's View button, for the prompts that ask to hold it. Where the game does not listen to a key for it, always that button, which its options give the camera or the map.", default_text: "V" },
+    ControlMeta { key: "Map", aliases: &[], label: "Map", about: "Opens the map, and closes it (the pad's View button).", default_text: "M" },
     ControlMeta { key: "DpadUp", aliases: &[], label: "D-Pad Up (Phone)", about: "D-Pad Up / Cellphone.", default_text: "Up" },
     ControlMeta { key: "DpadDown", aliases: &[], label: "D-Pad Down", about: "Hold for Quick Navigation. Press Space while holding to cycle cameras.", default_text: "Down" },
     ControlMeta { key: "DpadLeft", aliases: &[], label: "D-Pad Left", about: "D-Pad Left / Vehicle Menu.", default_text: "Left" },
@@ -373,6 +377,12 @@ pub const CONTROLS: &[ControlMeta] = &[
     ControlMeta { key: "SwitchShoulder", aliases: &["switch_shoulder"], label: "Switch Shoulder (Aiming)", about: "Native PC camera shoulder swap while aiming on foot without jumping (requires NativeActions=1).", default_text: "X" },
     ControlMeta { key: "Dive", aliases: &["dive"], label: "Swim Dive (Native)", about: "Native PC underwater dive key while swimming (requires NativeActions=1).", default_text: "Ctrl" },
     ControlMeta { key: "VehicleAim", aliases: &["vehicle_aim"], label: "Vehicle Drive-By Aim", about: "Native PC car/boat drive-by aim without braking or opening Weapon Wheel (requires NativeActions=1).", default_text: "Mouse2" },
+    ControlMeta { key: "Weapon1", aliases: &["weapon_1"], label: "Weapon 1: bare hands", about: "On foot: puts the weapon away (requires NativeActions=1).", default_text: "1" },
+    ControlMeta { key: "Weapon2", aliases: &["weapon_2"], label: "Weapon 2: melee", about: "On foot: takes a melee weapon in hand; again for the next one (requires NativeActions=1).", default_text: "2" },
+    ControlMeta { key: "Weapon3", aliases: &["weapon_3"], label: "Weapon 3: handguns", about: "On foot: takes a handgun in hand; again for the next one (requires NativeActions=1).", default_text: "3" },
+    ControlMeta { key: "Weapon4", aliases: &["weapon_4"], label: "Weapon 4: tools", about: "On foot: takes a tool in hand (binoculars, flashlight, fishing rod); again for the next one (requires NativeActions=1).", default_text: "4" },
+    ControlMeta { key: "Weapon5", aliases: &["weapon_5"], label: "Weapon 5: long guns", about: "On foot: takes a long gun in hand; again for the next one (requires NativeActions=1).", default_text: "5" },
+    ControlMeta { key: "Weapon6", aliases: &["weapon_6"], label: "Weapon 6: throwables and others", about: "On foot: takes a throwable or another weapon in hand; again for the next one (requires NativeActions=1).", default_text: "6" },
     ControlMeta { key: "RightStickMouse", aliases: &["right_stick_mouse"], label: "Mouse -> Right Stick", about: "Hold under NativeAim=1 for a steady 360-degree Right Stick with mouse (hotwiring/lockpicking/fishing).", default_text: "Alt" },
     ControlMeta { key: "LookUp", aliases: &[], label: "Right Stick Up (Minigame)", about: "Keyboard Right Stick up fallback. Hold the mouse right-stick modifier (default Alt) for full WASD in vehicles.", default_text: "I" },
     ControlMeta { key: "LookDown", aliases: &[], label: "Right Stick Down (Minigame)", about: "Keyboard Right Stick down fallback (hotwiring/lockpicking).", default_text: "K" },
@@ -407,6 +417,12 @@ QuickThrow = G
 SwitchShoulder = X
 Dive = Ctrl
 VehicleAim = Mouse2
+Weapon1 = 1
+Weapon2 = 2
+Weapon3 = 3
+Weapon4 = 4
+Weapon5 = 5
+Weapon6 = 6
 Horn = N
 Handbrake = Space
 AircraftYawLeft = Q
@@ -434,6 +450,7 @@ LS = Ctrl
 RS = C, Mouse3
 Menu = Esc
 View = V
+Map = M
 DpadUp = Up
 DpadDown = Down
 DpadLeft = Left
@@ -479,6 +496,14 @@ fn flag(input: &str) -> Option<bool> {
     }
 }
 
+/// Which of the weapon keys a line `Weapon1` (or `weapon_1`) to `Weapon6` is.
+fn weapon_line(name: &str) -> Option<usize> {
+    let name = name.to_ascii_lowercase();
+    let digit = name.strip_prefix("weapon")?;
+    let at: usize = digit.strip_prefix('_').unwrap_or(digit).parse().ok()?;
+    (1..=6).contains(&at).then(|| at - 1)
+}
+
 fn is_unbound(input: &str) -> bool {
     matches!(input.trim().to_ascii_lowercase().as_str(), "" | "none" | "unbound" | "off")
 }
@@ -493,6 +518,8 @@ struct Bindings {
     /// Optional auto-sprint keys, independent of the direct A binding.
     sprint: Vec<u8>,
     sprint_mode: SprintMode,
+    /// Opens the map (0: none).
+    map: u8,
     /// Held on foot: the left stick no further than `walk_scale`.
     walk: Vec<u8>,
     walk_scale: f32,
@@ -890,7 +917,7 @@ impl Bindings {
         let single = |b: &Self| [
             b.horn, b.handbrake, b.aircraft_yaw_left, b.aircraft_yaw_right, b.aircraft_gear,
             b.right_stick_mouse, b.native_actions.headlights, b.native_actions.quick_throw,
-            b.native_actions.switch_shoulder, b.native_actions.dive, b.native_actions.vehicle_aim,
+            b.native_actions.switch_shoulder, b.native_actions.dive, b.native_actions.vehicle_aim, b.map,
         ];
         fn unique(keys: impl Iterator<Item = u8>) -> impl Iterator<Item = u8> {
             let mut seen = [false; 256];
@@ -900,6 +927,7 @@ impl Bindings {
             b.buttons.iter().filter_map(move |&(vk, mask)| (bit == mask).then_some(vk))
         }
         single(self) == single(stock)
+            && self.native_actions.weapons == stock.native_actions.weapons
             && unique(self.focus.iter().copied()).eq(stock.focus.iter().copied())
             && unique(self.sprint.iter().copied()).eq(stock.sprint.iter().copied())
             && unique(self.walk.iter().copied()).eq(stock.walk.iter().copied())
@@ -937,7 +965,28 @@ struct Decoded {
     wrong: Vec<String>,
 }
 
+/// Files from before the map had a key of its own (`Map`) give `M` to the pad's View button in the Classic layout, and to Menu in the Modern one:
+/// there it is the map's now. Any other choice stays.
+fn split_map_key(text: &str) -> std::borrow::Cow<'_, str> {
+    let keys = |name: &str| -> Vec<u8> {
+        let lines = text.trim_start_matches('\u{FEFF}').lines().filter_map(|line| line.split('#').next()?.split_once('='));
+        lines.filter(|(of, _)| of.trim().eq_ignore_ascii_case(name)).flat_map(|(_, value)| keys_of(value).0).collect()
+    };
+    if has_line(text, "Map") {
+        return text.into();
+    }
+    let (line, rest) = if keys("View") == *b"VM" {
+        ("View", "V")
+    } else if keys("Menu") == [0x1b, b'P', b'M'] {
+        ("Menu", "Esc, P")
+    } else {
+        return text.into();
+    };
+    upsert_ini_key(&upsert_ini_key(text, line, &[], rest), "Map", &[], "M").into()
+}
+
 fn decode_bindings(file: &str) -> Decoded {
+    let file = &*split_map_key(file);
     let mut has_actions = false;
     let mut explicit_layout = false;
     let mut wrong = Vec::new();
@@ -949,6 +998,7 @@ fn decode_bindings(file: &str) -> Decoded {
         sensitivity: 0.045,
         sprint: Vec::new(),
         sprint_mode: SprintMode::default(),
+        map: b'M',
         walk: Vec::new(),
         walk_scale: WALK_SCALE,
         aim: AimSettings::default(),
@@ -971,6 +1021,8 @@ fn decode_bindings(file: &str) -> Decoded {
     };
     let mut focus_explicit = false;
     let mut horn_explicit = false;
+    let mut map_explicit = false;
+    let mut weapons_explicit = [false; 6];
     let mut pitch_explicit = false;
     for (i, line) in file.trim_start_matches('\u{FEFF}').lines().enumerate() {
         let mut read = || -> Result<(), String> {
@@ -1075,6 +1127,16 @@ fn decode_bindings(file: &str) -> Decoded {
                 b.native_actions.vehicle_aim = single()?;
                 return Ok(());
             }
+            if out.eq_ignore_ascii_case("Map") {
+                b.map = single()?;
+                map_explicit = true;
+                return Ok(());
+            }
+            if let Some(at) = weapon_line(out) {
+                b.native_actions.weapons[at] = single()?;
+                weapons_explicit[at] = true;
+                return Ok(());
+            }
             if out.eq_ignore_ascii_case("Focus") {
                 has_actions = true;
                 if !focus_explicit {
@@ -1165,12 +1227,26 @@ fn decode_bindings(file: &str) -> Decoded {
     };
     // Older files do not declare Horn. Never take N from another action
     // (especially Y, which exits the vehicle). Honour an explicit choice.
-    if !horn_explicit && occupied(b'N') {
+    if !horn_explicit && (occupied(b'N') || (map_explicit && b.map == b'N') || b.native_actions.weapons.contains(&b'N')) {
         b.horn = 0;
+    }
+    // Nor do they declare the map's. (It had a line in `controls.ini`, without a key as it came.)
+    if !map_explicit {
+        let older = crate::controls_ini::kept("map_key").and_then(|value| keys_of(&value).0.first().copied());
+        let free = !occupied(b.map) && b.map != b.horn && !b.walk.contains(&b.map) && !b.native_actions.weapons.contains(&b.map);
+        b.map = older.unwrap_or(if free { b.map } else { 0 });
+    }
+    // Nor do they declare the weapon keys: a digit that already does something keeps doing only that.
+    for (at, explicit) in weapons_explicit.into_iter().enumerate() {
+        let key = b.native_actions.weapons[at];
+        let elsewhere = b.native_actions.weapons.iter().enumerate().any(|(other, vk)| weapons_explicit[other] && *vk == key);
+        if !explicit && (occupied(key) || key == b.horn || key == b.map || b.walk.contains(&key) || elsewhere) {
+            b.native_actions.weapons[at] = 0;
+        }
     }
     // Leave explicitly disabled triggers and custom bindings alone.
     let light_key = |axis: usize, key| {
-        if b.axes[axis].is_empty() || key == b.horn || occupied(key) { 0 } else { key }
+        if b.axes[axis].is_empty() || key == b.horn || key == b.map || b.native_actions.weapons.contains(&key) || occupied(key) { 0 } else { key }
     };
     b.light_triggers = [light_key(0, b'U'), light_key(1, b'O')];
     b.trigger_trim = [
@@ -1701,7 +1777,7 @@ fn bound_keys_of(b: &Bindings) -> Vec<(larp_core::pad::PadControl, Vec<u8>)> {
     }
     vec![
         (C::Menu, btn(MENU)),
-        (C::View, btn(VIEW)),
+        (C::View, dedup(btn(VIEW).into_iter().chain((b.map != 0).then_some(b.map)).collect())),
         (C::A, a_keys),
         (C::B, btn(B)),
         (C::X, btn(X)),
@@ -1880,6 +1956,12 @@ pub fn format_binding(control_key: &str) -> String {
     if control_key.eq_ignore_ascii_case("VehicleAim") {
         return fmt_one(b.native_actions.vehicle_aim);
     }
+    if control_key.eq_ignore_ascii_case("Map") {
+        return fmt_one(b.map);
+    }
+    if let Some(at) = weapon_line(control_key) {
+        return fmt_one(b.native_actions.weapons[at]);
+    }
     if control_key.eq_ignore_ascii_case("RightStickMouse") {
         return fmt_one(b.right_stick_mouse);
     }
@@ -1899,6 +1981,7 @@ pub fn format_binding(control_key: &str) -> String {
 /// written down then, and only then.
 fn save_binding(key: &str, aliases: &[&str], value: &str) -> Result<PathBuf, String> {
     save_edit(|text| {
+        let text = &*split_map_key(text);
         let auto = understood(text, true)?.0.auto_pad_layout;
         let edited = upsert_ini_key(text, key, aliases, value);
         if understood(&edited, true)?.0.auto_pad_layout != auto {
@@ -1956,7 +2039,8 @@ pub(crate) fn has_the_keys_of(text: &str) -> bool {
 pub fn reset_defaults() -> Result<PathBuf, String> {
     let live = store().ok_or("bindings.ini not active")?;
     keep_old(&live.path).map_err(|e| format!("what bindings.ini says now cannot be kept: {e}"))?;
-    change(|_, _, _| Ok(DEFAULT_BINDINGS_INI.to_owned()))
+    let usual = crate::letters::Letters::now().file(DEFAULT_BINDINGS_INI);
+    change(|_, _, _| Ok(usual))
 }
 
 /// The cursor is hidden: mouse and keyboard on, no panel of ours open, not unlocked
@@ -2594,6 +2678,7 @@ pub(super) fn sample(window: Option<HWND>, lost: bool, mut keys: Keys, physical:
         *m = Mouse::default();
         *wheel() = Wheel::default();
         crate::native_actions::clear_wheel();
+        *map_owner() = Owner::Nobody;
         return Some(Sample { pad: PadState::default(), retain_taps: false });
     };
     m.sync_window(hwnd as usize, lost);
@@ -2652,7 +2737,33 @@ pub(super) fn sample(window: Option<HWND>, lost: bool, mut keys: Keys, physical:
     let actual_seat = if in_world { crate::vehicle::seat() } else { Seat::None };
     let context = crate::native_actions::right_stick_context(|| actual_seat);
     // Keys of the game's own actions are nobody else's where these exist.
-    let took = crate::actions::poll(held, actual_seat, in_world, radial_wheel);
+    let mut took = crate::actions::poll(held, actual_seat, in_world, radial_wheel);
+    let play = in_world && !radial_wheel;
+    let map_button = {
+        let mine = |vk: u8| {
+            let vk = if in_world && actual_seat == Seat::AircraftPilot { b.flight.remaining(vk) } else { vk };
+            vk != 0 && !took.claimed.has(vk) && held(vk)
+        };
+        let mut owner = map_owner();
+        *owner = owner.next(mine(b.map), play && crate::controls_ready(), ui == UiMode::Map);
+        let map = *owner;
+        if matches!(map, Owner::Title | Owner::Map | Owner::Done) {
+            if map == Owner::Title {
+                took.controls.push(crate::actions::MAP);
+            }
+            took.claimed.insert(b.map);
+            key_sides(b.map).into_iter().for_each(|side| took.claimed.insert(side));
+        }
+        match map {
+            Owner::Pad => VIEW,
+            Owner::Map if ui == UiMode::Map => B,
+            _ => 0,
+        }
+    };
+    if b.native_actions.enabled && crate::weaponkeys::ready() {
+        weapon_digits(&b.native_actions.weapons).for_each(|vk| took.claimed.insert(vk));
+    }
+    crate::hold(&took.controls);
     let (all, keys) = (held, keys.without(took.claimed));
     let held = |vk: u8| {
         !took.claimed.has(vk) && if is_mouse_button(vk) || matches!(vk, WHEEL_UP | WHEEL_DOWN) { all(vk) } else { key_held(keys, vk) }
@@ -2788,10 +2899,49 @@ pub(super) fn sample(window: Option<HWND>, lost: bool, mut keys: Keys, physical:
         [pad.left_x, pad.left_y] = m.stick;
     }
     pad = took.over(pad);
+    pad.buttons |= map_button;
     if ui != UiMode::None || crate::mouselook::menu_or_paused().is_some() {
         slowed_in_menus(&mut pad, key_stick_menu());
     }
     Some(m.triggers.finish(pad, on_foot && !unlocked))
+}
+
+/// A weapon's digit is never the pad's cross as well, where it takes no weapon either (a menu, a car). Its other keys do what else they are bound to.
+fn weapon_digits(weapons: &[u8; 6]) -> impl Iterator<Item = u8> + '_ {
+    weapons.iter().copied().filter(u8::is_ascii_digit)
+}
+
+/// Whose the map's key is while it is down, from its press to its release. (`M` opens the map: still down there, it must not press the button that closes it,
+/// nor the other way round.)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Owner {
+    Nobody,
+    /// It opens the map.
+    Title,
+    /// It opened the map or something else came up: nothing more until it is let go.
+    Done,
+    /// Pressed on the map, which it leaves.
+    Map,
+    Pad,
+}
+
+impl Owner {
+    fn next(self, down: bool, titles: bool, map: bool) -> Self {
+        match (down, self) {
+            (false, _) => Self::Nobody,
+            (true, Self::Nobody) if map => Self::Map,
+            (true, Self::Nobody) if titles => Self::Title,
+            (true, Self::Title) if !titles => Self::Done,
+            (true, Self::Nobody) => Self::Pad,
+            (true, was) => was,
+        }
+    }
+}
+
+/// Whose the map's key is now.
+fn map_owner() -> MutexGuard<'static, Owner> {
+    static OWNER: Mutex<Owner> = Mutex::new(Owner::Nobody);
+    OWNER.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// A frame has Shift, Ctrl and Alt by side only (`0xA0`..=`0xA5`).
@@ -3401,7 +3551,7 @@ mod tests {
         set_binding("Horn", Some(b'Q')).unwrap();
         let mine = std::fs::read_to_string(&ini).unwrap();
         reset_defaults().unwrap();
-        assert_eq!((forward(), std::fs::read_to_string(ini.with_extension("ini.old")).unwrap()), (vec![b'W'], mine));
+        assert_eq!((forward(), std::fs::read_to_string(ini.with_extension("ini.old")).unwrap()), (crate::letters::Letters::now().keys("W").into_bytes(), mine));
     }
 
     #[test]
@@ -3409,7 +3559,12 @@ mod tests {
         let Some(path) = alone_with_bindings(concat!(module_path!(), "::watch_external_saves"), true) else { return };
         save_atomic(&path, "MoveUp = W\n").unwrap();
         let forward = || load_bindings().unwrap().axes[5].clone();
-        assert_eq!(forward(), vec![b'W']);
+        // (The file made first has this keyboard's own key there: Z on AZERTY.)
+        let start = Instant::now();
+        while forward() != vec![b'W'] {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(50));
+        }
         std::fs::write(&path, "MoveUp = bogus\n").unwrap();
         std::thread::sleep(Duration::from_millis(800));
         assert_eq!(forward(), vec![b'W']);
@@ -5315,6 +5470,54 @@ mod tests {
     }
 
     #[test]
+    fn a_key_keeps_its_owner_until_it_is_let_go() {
+        use Owner::*;
+        assert_eq!((Nobody.next(true, true, false), Title.next(true, true, false)), (Title, Title));
+        // The map is open now, the key still down, and once it closed again.
+        assert_eq!((Title.next(true, false, true), Done.next(true, true, false), Done.next(false, false, true)), (Done, Done, Nobody));
+        // Pressed on the map, down still once it closed: neither the map again nor another button.
+        assert_eq!((Nobody.next(true, false, true), Map.next(true, true, false)), (Map, Map));
+        // No map to be had: the pad's button.
+        assert_eq!((Nobody.next(true, false, false), Pad.next(true, true, false)), (Pad, Pad));
+    }
+
+    #[test]
+    fn the_map_and_the_camera_have_a_key_each() {
+        let of = |text: &str| {
+            let b = parse(text).unwrap();
+            let on = |bit| b.buttons.iter().filter(|key| key.1 == bit).map(|key| key.0).collect::<Vec<_>>();
+            (b.map, on(VIEW), on(MENU))
+        };
+        assert_eq!(of(DEFAULT_BINDINGS_INI), (b'M', vec![b'V'], vec![0x1b]));
+        assert_eq!(of("View = V\nMenu = Esc"), (b'M', vec![b'V'], vec![0x1b]), "a file from before");
+        assert_eq!(of("View = V, M\nMenu = Esc, P"), (b'M', vec![b'V'], vec![0x1b, b'P']), "the Classic layout's");
+        assert_eq!(of("View = V\nMenu = Esc, P, M"), (b'M', vec![b'V'], vec![0x1b, b'P']), "the Modern layout's");
+        assert_eq!(of("View = V, M\nMap = K").0, b'K', "what is said counts");
+        assert_eq!(of("View = V, M\nMap = K").1, [b'V', b'M']);
+        assert_eq!(of("View = C\nDpadUp = M").0, 0, "a key in use stays as it is");
+        assert_eq!(of("Map = none\nView = V").0, 0);
+        assert_eq!(split_map_key("View = V, M # mine\r\nY = F\r\n"), "View = V\r\nY = F\r\nMap = M\r\n");
+        assert_eq!(split_map_key("View = V\nY = F\n"), "View = V\nY = F\n");
+    }
+
+    #[test]
+    fn only_a_weapons_digit_is_kept_from_the_cross() {
+        assert_eq!(weapon_digits(&[b'1', 0, b'X', 0x05, b'9', b'2']).collect::<Vec<_>>(), [b'1', b'9', b'2']);
+        assert_eq!(weapon_digits(&[0; 6]).count(), 0, "the digits stay the cross of a file that has them there");
+    }
+
+    #[test]
+    fn weapon_keys_leave_older_files_as_they_were() {
+        let weapons = |text: &str| parse(text).unwrap().native_actions.weapons;
+        assert_eq!(weapons("MoveUp = W"), *b"123456", "a file from before them");
+        assert_eq!(weapons("DpadUp = 1\nDpadDown = 2, Down\nWalk = 3"), [0, 0, 0, b'4', b'5', b'6'], "digits in use stay as they are");
+        assert_eq!(weapons("DpadUp = 1\nWeapon1 = 1\nweapon_2 = none\nWeapon3 = 4"), [b'1', 0, b'4', 0, b'5', b'6'], "what is said counts");
+        let b = parse("Weapon6 = 7\nMoveUp = W").unwrap();
+        assert_eq!((b.native_actions.weapons[5], b.trigger_trim[0]), (b'7', [0, 0]), "one key, one thing");
+        assert_eq!(["Weapon0", "Weapon7", "WeaponWheel", "Weapon"].map(weapon_line), [None; 4]);
+    }
+
+    #[test]
     fn switch_shoulder_suppresses_x_only_while_aiming_on_foot_and_native_actions_parse() {
         let b = parse(DEFAULT_BINDINGS_INI).expect("default bindings parse");
         assert!(b.native_actions.enabled);
@@ -5324,6 +5527,7 @@ mod tests {
         assert_eq!(b.native_actions.switch_shoulder, b'X');
         assert_eq!(b.native_actions.dive, 0x11);
         assert_eq!(b.native_actions.vehicle_aim, 2);
+        assert_eq!(b.native_actions.weapons, *b"123456");
 
         // Aiming on foot (Mouse2 + X): X is suppressed from Xbox X so only native shoulder swap fires.
         let aim_x = eval_pad(

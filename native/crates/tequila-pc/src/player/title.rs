@@ -28,9 +28,6 @@ macro_rules! portrait {
 }
 pub(crate) static PORTRAITS: [&[u8]; profiles::COUNT] = [portrait!("1"), portrait!("2"), portrait!("3"), portrait!("4"), portrait!("5")];
 
-/// Time from the title's own settings being read to the row: its grey screen is well there by
-/// then. Until the row shows, the keys and the mouse are the title's ([`ON`]).
-const AFTER_SETTINGS: Duration = Duration::from_millis(5500);
 /// Time from the title's first frame to [`start_later`]'s start, past the usual query.
 const FIRST_FRAME: Duration = Duration::from_secs(8);
 const TICK: Duration = Duration::from_millis(33);
@@ -40,8 +37,11 @@ const LOADS: Duration = Duration::from_secs(180);
 static ON: AtomicBool = AtomicBool::new(false);
 /// Play was asked for with the mouse ([`starting`]).
 static START: AtomicBool = AtomicBool::new(false);
-/// How long the play button is held for it.
+/// How long the play button is held for it, and how often: the row is there as soon as the title draws, which may not take a press yet. It is pressed
+/// again until the title lists its saves.
 const PRESS: Duration = Duration::from_millis(150);
+const AGAIN: Duration = Duration::from_secs(1);
+const PRESSES_FOR: Duration = Duration::from_secs(15);
 /// A name changed since the row was last made.
 static RENAMED: AtomicBool = AtomicBool::new(false);
 
@@ -129,9 +129,11 @@ fn paint(row: Option<ProfileRow>) {
 }
 
 fn show() {
-    let began = Instant::now();
     let portraits = pictures::portraits(PORTRAITS);
-    std::thread::sleep(AFTER_SETTINGS.saturating_sub(began.elapsed()));
+    // (No other wait, as the classic version needs one: this one draws the title's first screens at once.)
+    while render::frames::now() == 0 {
+        std::thread::sleep(TICK);
+    }
     let mut names = profiles::load().names.to_vec();
     let details = details();
     let mut last: Option<ProfileRow> = None;
@@ -276,6 +278,7 @@ fn perform(act: Act) {
             START.store(true, Ordering::Release);
         }
         Act::Choose(profile) => {
+            START.store(false, Ordering::Release);
             profiles::switch(profile);
         }
         Act::Name(profile, name) => {
@@ -427,20 +430,29 @@ pub(crate) fn message(window: HWND, message: u32, lparam: isize) -> bool {
     }
 }
 
-/// Whether the title is to get its play button now: for [`PRESS`] from the first poll that asks
-/// after a click on the profile in use.
+/// Whether the title is to get its play button now: after a click on the profile in use, as [`pressed_at`] has it, from the first poll that asks.
 fn starting() -> bool {
     static SINCE: Mutex<Option<Instant>> = Mutex::new(None);
+    let mut since = SINCE.lock().unwrap_or_else(|e| e.into_inner());
     if !START.load(Ordering::Acquire) {
+        *since = None;
         return false;
     }
-    let mut since = SINCE.lock().unwrap_or_else(|e| e.into_inner());
-    let on = since.get_or_insert_with(Instant::now).elapsed() < PRESS;
-    if !on {
+    let on = pressed_at(since.get_or_insert_with(Instant::now).elapsed(), profiles::can_switch() && !naming());
+    if on.is_none() {
         *since = None;
         START.store(false, Ordering::Release);
     }
-    on
+    on == Some(true)
+}
+
+/// Whether the play button is down `after` it was asked for, while the title waits for it or not; none: it is let go for good. The first press is a
+/// whole one whatever the title does.
+fn pressed_at(after: Duration, waits: bool) -> Option<bool> {
+    if after >= PRESS && (!waits || after >= PRESSES_FOR) {
+        return None;
+    }
+    Some(after.as_millis() % AGAIN.as_millis() < PRESS.as_millis())
 }
 
 /// Whether the profiles show: the mouse is free then, and its buttons are ours.
@@ -618,6 +630,14 @@ mod tests {
 
     fn fresh() -> Keys {
         Keys::new()
+    }
+
+    #[test]
+    fn play_is_pressed_until_the_title_lists_its_saves() {
+        let at = |ms, waits| pressed_at(Duration::from_millis(ms), waits);
+        assert_eq!([0, 149, 150, 999, 1000, 1149, 1150].map(|ms| at(ms, true)), [true, true, false, false, true, true, false].map(Some));
+        assert_eq!([at(0, false), at(149, false), at(150, false), at(1000, false)], [Some(true), Some(true), None, None], "one whole press, and no more");
+        assert_eq!(at(15_000, true), None, "a title that never takes it");
     }
 
     #[test]

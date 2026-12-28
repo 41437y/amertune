@@ -1,6 +1,7 @@
 //! The engine's lookup of a text by its number, which three parts of ours answer for their own: the pause menu's entries
 //! ([`crate::achievements::pause`]), our settings in the game's Settings screen ([`crate::native_settings`]) and the music station's name and songs
-//! ([`crate::radio`]). A function can be taken once, so this is the one place that takes it, whoever of them comes first.
+//! ([`crate::radio`]). A function can be taken once, so
+//! this is the one place that takes it, whoever of them comes first.
 use std::ffi::{c_char, c_void};
 use std::sync::atomic::{AtomicUsize, Ordering::*};
 use std::sync::{Mutex, PoisonError};

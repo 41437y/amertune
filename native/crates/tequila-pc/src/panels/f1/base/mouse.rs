@@ -210,9 +210,16 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
     ControlMeta {
         key: "view",
         aliases: &["back", "select"],
-        label: "Map / View (Back)",
-        about: "Tap: open the map. Hold: the prompts that ask to hold it, such as showing a new marker on the map.",
+        label: "Change view",
+        about: "Tap: the next camera. Hold: the pad's View button (Back), for the prompts that ask to hold it, such as showing a new marker on the map. Where the game does not listen to a key for the camera, always that button, which the game's options give the camera or the map.",
         default_text: "V",
+    },
+    ControlMeta {
+        key: "map",
+        aliases: &[],
+        label: "Map",
+        about: "Opens the map, and closes it. Opening it by its own action needs build 1.0.2.1 (script hook); else the key is the pad's View button.",
+        default_text: "M",
     },
     ControlMeta {
         key: "dpad_up",
@@ -448,13 +455,6 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
         default_text: "none",
     },
     ControlMeta {
-        key: "map_key",
-        aliases: &[],
-        label: "Map",
-        about: "Opens the map (MAP) anywhere, without the pause menu. Needs build 1.0.2.1 (script hook). The key does nothing else. Unbound by default.",
-        default_text: "none",
-    },
-    ControlMeta {
         key: "skip_cutscene",
         aliases: &[],
         label: "Skip cutscene",
@@ -614,6 +614,48 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
         label: "Aim from a vehicle",
         about: "Hold to aim a weapon out of a vehicle.",
         default_text: "Mouse2",
+    },
+    ControlMeta {
+        key: "weapon_1",
+        aliases: &[],
+        label: "Weapon 1: bare hands",
+        about: "On foot: puts the weapon away.",
+        default_text: "1",
+    },
+    ControlMeta {
+        key: "weapon_2",
+        aliases: &[],
+        label: "Weapon 2: melee",
+        about: "On foot: takes a melee weapon in hand; again for the next one.",
+        default_text: "2",
+    },
+    ControlMeta {
+        key: "weapon_3",
+        aliases: &[],
+        label: "Weapon 3: handguns",
+        about: "On foot: takes a handgun in hand; again for the next one.",
+        default_text: "3",
+    },
+    ControlMeta {
+        key: "weapon_4",
+        aliases: &[],
+        label: "Weapon 4: tools",
+        about: "On foot: takes a tool in hand (binoculars, flashlight, fishing rod); again for the next one.",
+        default_text: "4",
+    },
+    ControlMeta {
+        key: "weapon_5",
+        aliases: &[],
+        label: "Weapon 5: long guns",
+        about: "On foot: takes a long gun in hand; again for the next one.",
+        default_text: "5",
+    },
+    ControlMeta {
+        key: "weapon_6",
+        aliases: &[],
+        label: "Weapon 6: throwables and others",
+        about: "On foot: takes a throwable or another weapon in hand; again for the next one.",
+        default_text: "6",
     },
 ];
 pub(crate) fn parse_vk(name: &str) -> Option<u8> {
@@ -879,6 +921,7 @@ const LINES: &[(&str, &[&str])] = &[
     ("LT", &["aim_key"]),
     ("Menu", &["menu"]),
     ("View", &["view"]),
+    ("Map", &["map"]),
     ("DpadUp", &["dpad_up"]),
     ("DpadDown", &["dpad_down"]),
     ("DpadLeft", &["dpad_left"]),
@@ -894,6 +937,12 @@ const LINES: &[(&str, &[&str])] = &[
     ("SwitchShoulder", &["switch_shoulder"]),
     ("Dive", &["dive"]),
     ("VehicleAim", &["vehicle_aim"]),
+    ("Weapon1", &["weapon_1"]),
+    ("Weapon2", &["weapon_2"]),
+    ("Weapon3", &["weapon_3"]),
+    ("Weapon4", &["weapon_4"]),
+    ("Weapon5", &["weapon_5"]),
+    ("Weapon6", &["weapon_6"]),
     ("AircraftGear", &["flight_gear"]),
     ("AircraftYawLeft", &["flight_yaw_left"]),
     ("AircraftYawRight", &["flight_yaw_right"]),
@@ -907,7 +956,8 @@ const DARNERS: &[&str] =
 
 /// The lines that take one key only.
 const ONE_KEY: &[&str] =
-    &["Horn", "Handbrake", "AircraftYawLeft", "AircraftYawRight", "AircraftGear", "Headlights", "QuickThrow", "SwitchShoulder", "Dive", "VehicleAim", "RightStickMouse"];
+    &["Horn", "Handbrake", "AircraftYawLeft", "AircraftYawRight", "AircraftGear", "Headlights", "QuickThrow", "SwitchShoulder", "Dive", "VehicleAim", "RightStickMouse",
+      "Map", "Weapon1", "Weapon2", "Weapon3", "Weapon4", "Weapon5", "Weapon6"];
 
 /// Rows that are lines of Darner's own file: those, and the keys of the game's own actions.
 fn is_darners(row: &str) -> bool {
@@ -1009,26 +1059,81 @@ pub(crate) fn binding_text(row: &str) -> Option<String> {
     CONTROLS.iter().any(|m| m.key == row).then(|| joined(&keys_of(row)))
 }
 
-/// `vk` in the place of the row's first key.
+/// Where a row's key does something, a bit each: on foot, at the wheel, in the pilot's seat, under water, in menus.
+fn used_in(row: &str) -> u8 {
+    const FOOT: u8 = 1;
+    const WHEEL: u8 = 2;
+    const PILOT: u8 = 4;
+    const WATER: u8 = 8;
+    const MENUS: u8 = 16;
+    match row {
+        "confirm" | "cancel" => MENUS,
+        "dive" => WATER,
+        "handbrake" | "horn" | "headlights" | "vehicle_aim" => WHEEL,
+        "sprint" => FOOT | WATER,
+        "reload" | "jump" | "interact" | "cover" | "crouch" | "walk" | "sprint_on_foot" | "quick_throw" | "switch_shoulder" => FOOT,
+        _ if row.starts_with("weapon_") && row != "weapon_wheel" => FOOT,
+        _ if row.starts_with("flight_") => PILOT,
+        "aim_key" | "shoot_key" | "weapon_wheel" => FOOT | WHEEL | PILOT,
+        _ => FOOT | WHEEL | PILOT | WATER,
+    }
+}
+
+/// Whether two rows can have one key: they are never asked at once, or the layouts have them so.
+fn can_share(a: &str, b: &str) -> bool {
+    const TOGETHER: [[&str; 2]; 2] = [["jump", "switch_shoulder"], ["aim_key", "vehicle_aim"]];
+    // (The game's own actions take their key from every other row where they exist.)
+    used_in(a) & used_in(b) == 0 || TOGETHER.iter().any(|pair| pair.contains(&a) && pair.contains(&b)) || [a, b].into_iter().any(tequila_input::actions::is)
+}
+
+/// `keys` without `new`, which another row has now: `old`, the key that row gave up for it, is in its place.
+fn swapped(keys: &[String], new: &str, old: Option<&str>) -> Option<Vec<String>> {
+    let is = |a: &str, b: &str| match (parse_vk(a), parse_vk(b)) {
+        (Some(a), Some(b)) => normalize_rebind_vk(a) == normalize_rebind_vk(b),
+        _ => false,
+    };
+    let at = keys.iter().position(|key| is(key, new))?;
+    let mut left: Vec<String> = keys.iter().filter(|key| !is(key, new)).cloned().collect();
+    if let Some(old) = old.filter(|old| !left.iter().any(|key| is(key, old))) {
+        left.insert(at.min(left.len()), old.to_owned());
+    }
+    Some(left)
+}
+
+/// `row` got the key `new` for `old`: the rows that had it, and cannot share it, get `old`.
+fn swap_with_others(row: &str, new: &str, old: Option<&str>) -> Result<(), String> {
+    for other in CONTROLS.iter().filter(|m| m.key != row && there_is(m.key) && !can_share(row, m.key)) {
+        if let Some(keys) = swapped(&keys_of(other.key), new, old) {
+            write(other.key, &keys)?;
+            tracing::info!("controls       {new} is {row}'s now: {} -> {}", other.key, joined(&keys));
+        }
+    }
+    Ok(())
+}
+
+/// `vk` in the place of the row's first key. A row that had it gets that key instead.
 pub(crate) fn rebind_control(row: &str, vk: u8) -> Result<(String, PathBuf), String> {
     let (new, mut keys) = (vk_name(normalize_rebind_vk(vk)), keys_of(row));
+    let mut old = None;
     if !keys.contains(&new) {
-        if keys.is_empty() { keys.push(new) } else { keys[0] = new }
+        if keys.is_empty() { keys.push(new.clone()) } else { old = Some(std::mem::replace(&mut keys[0], new.clone())) }
     }
     let path = write(row, &keys)?;
+    swap_with_others(row, &new, old.as_deref())?;
     Ok((joined(&keys), path))
 }
 
-/// `vk` besides the keys the row has.
+/// `vk` besides the keys the row has; no longer any other row's that cannot share it.
 pub(crate) fn add_control_key(row: &str, vk: u8) -> Result<(String, PathBuf), String> {
     let (new, mut keys) = (vk_name(normalize_rebind_vk(vk)), keys_of(row));
     if line_of(row).is_some_and(|(line, _)| ONE_KEY.contains(&line)) {
         keys.clear();
     }
     if !keys.contains(&new) {
-        keys.push(new);
+        keys.push(new.clone());
     }
     let path = write(row, &keys)?;
+    swap_with_others(row, &new, None)?;
     Ok((joined(&keys), path))
 }
 
@@ -1055,7 +1160,12 @@ pub(crate) fn supports_binding(_: Profile, _: &str) -> bool {
     true
 }
 
+/// A layout of the page: its letters by their place on the player's keyboard.
 pub(crate) fn set_profile(to: Profile) -> Result<PathBuf, String> {
+    put_profile(to, layouts::set_layout)
+}
+
+fn put_profile(to: Profile, put: fn(Layout) -> Result<PathBuf, String>) -> Result<PathBuf, String> {
     let to = match to {
         Profile::Darner => Layout::Usual,
         Profile::Classic => Layout::Classic,
@@ -1063,13 +1173,13 @@ pub(crate) fn set_profile(to: Profile) -> Result<PathBuf, String> {
         Profile::Custom => return path(),
     };
     SECOND.lock().unwrap_or_else(PoisonError::into_inner).clear();
-    layouts::set_layout(to)
+    put(to)
 }
 
 /// A layout and what differs from it, as a preset has them.
 pub(crate) fn apply_keybind_preset(to: Profile, binds: &[(&'static str, String)]) -> Result<(Profile, PathBuf), String> {
     if to != Profile::Custom {
-        set_profile(to)?;
+        put_profile(to, layouts::set_layout_as_named)?;
     }
     let path = take_over(binds)?;
     Ok((profile(), path))
@@ -1084,7 +1194,7 @@ fn take_over(binds: &[(&'static str, String)]) -> Result<PathBuf, String> {
 
 pub(crate) fn import_controls(c: &ControlsImport) -> Result<PathBuf, String> {
     if let Some(to) = c.profile {
-        set_profile(to)?;
+        put_profile(to, layouts::set_layout_as_named)?;
     }
     if let Some(to) = c.sensitivity {
         set_sensitivity(to)?;
@@ -1322,5 +1432,38 @@ impl ControlsImport {
         .count()
             + self.binds.len()
             + self.vibration.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_taken_from_another_row_is_swapped() {
+        let row = |text: &str| names(text);
+        // Z to the gas, which had W: the aim's key, if that was Z, is W now.
+        assert_eq!(swapped(&row("Mouse2, Z"), "Z", Some("W")), Some(row("Mouse2, W")));
+        assert_eq!(swapped(&row("Z"), "Z", None), Some(Vec::new()), "nothing was given up for it");
+        assert_eq!(swapped(&row("Z, W"), "Z", Some("W")), Some(row("W")));
+        assert_eq!(swapped(&row("Shift"), "LShift", Some("K")), Some(row("K")), "either side is the same key");
+        assert_eq!(swapped(&row("Mouse2, X"), "Z", Some("W")), None);
+    }
+
+    #[test]
+    fn rows_that_are_never_asked_at_once_share_a_key() {
+        for (a, b) in [("move_up", "aim_key"), ("map", "view"), ("weapon_1", "cover"), ("jump", "reload"), ("horn", "move_left")] {
+            assert!(!can_share(a, b) && !can_share(b, a), "{a}, {b}");
+        }
+        for (a, b) in [("jump", "handbrake"), ("jump", "switch_shoulder"), ("cover", "flight_yaw_left"), ("crouch", "dive"), ("reload", "cancel"), ("aim_key", "vehicle_aim")] {
+            assert!(can_share(a, b) && can_share(b, a), "{a}, {b}");
+        }
+        // What the usual keys share they may.
+        for (i, a) in CONTROLS.iter().enumerate() {
+            for b in &CONTROLS[i + 1..] {
+                let both = names(a.default_text).iter().any(|key| names(b.default_text).contains(key));
+                assert!(!both || can_share(a.key, b.key), "{} and {}", a.key, b.key);
+            }
+        }
     }
 }

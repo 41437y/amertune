@@ -1,4 +1,4 @@
-//! The engine's own view through the player's eyes, which none of its controls reaches: the setting `first_person`, or F7.
+//! The engine's own view through the player's eyes, which none of its controls reaches: the setting `first_person`.
 //!
 //! Its camera is chosen anew every frame, and one of the choices is made when the mode of the view is 2. While the setting is on the mode is held at
 //! 2 from right before that choice; when it goes off, the engine has the mode back that was there.

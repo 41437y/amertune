@@ -14,7 +14,7 @@ use windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
 use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
 
 use crate::system::{self, Game};
-use crate::{achievements, advice, away, bench, discord, engine, impulse, memwatch, mods, native_settings, panels, pause_exit, player, radio, render, rows, scale, scene, scripthook, session, settings, title, trainer};
+use crate::{achievements, advice, away, bench, discord, engine, impulse, memwatch, mods, native_settings, panels, pause_exit, player, radio, render, rows, scale, scene, scripthook, session, settings, title, trainer, version_line};
 
 /// Everything of ours is in place when this comes back: with where the thread goes on, at the engine's own entry point. If the game cannot start, the
 /// process ends here and says why.
@@ -250,6 +250,7 @@ fn set_up() -> Result<Option<usize>, String> {
         achievements::pause::install(base, image.info().size_of_image as usize);
         native_settings::install(base, image.info().size_of_image as usize);
         pause_exit::install(base, image.info().size_of_image as usize);
+        version_line::install(base, image.info().size_of_image as usize);
         radio::install(base, image.info().size_of_image as usize, &at.cache.cache_dir.join("radio"));
         // (Only with `LARP_SCENE`: a test's.)
         scene::install(base, image.info(), &game.temporary);

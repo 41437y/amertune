@@ -144,7 +144,7 @@ pub enum Action {
     Menu,
     /// Shows or hides the F3 panel (as F3).
     StatsPanel,
-    /// First / third person (as F7).
+    /// First / third person.
     FirstPerson,
     /// Saves a screenshot, as the screenshot key.
     Screenshot,

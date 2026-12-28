@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use crate::controls_ini::{keys, no_key};
+use crate::letters::Letters;
 use crate::mnk::{CONTROLS, DEFAULT_BINDINGS_INI, has_the_keys_of, key, rewrite, with_lines};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,7 +38,7 @@ const CLASSIC: Rows = &[
     ("look_up", "I"), ("look_down", "K"), ("look_left", "J"), ("look_right", "L"),
     ("walk", "G"), ("sprint", "Shift"), ("jump", "Space, B"), ("crouch", "Ctrl"), ("reload", "Backspace"),
     ("enter_vehicle", "F, E"), ("interact", "none"), ("weapon_wheel", "Tab"), ("cover", "Q, Mouse3"), ("look_behind", "C"),
-    ("focus", "CapsLock"), ("confirm", "Enter"), ("cancel", "Backspace"), ("view", "V, M"), ("menu", "Esc"), ("pause", "P"), ("map", "none"),
+    ("focus", "CapsLock"), ("confirm", "Enter"), ("cancel", "Backspace"), ("view", "V"), ("menu", "Esc"), ("pause", "P"), ("map", "M"),
     ("dpad_up", "Up, T"), ("dpad_down", "Down"), ("dpad_left", "Left"), ("dpad_right", "Right"),
     ("aim_key", "Z"), ("shoot_key", "X"), ("handbrake", "Space"), ("right_stick_mouse", "Alt"), ("horn", "G"), ("headlights", "H"),
     ("flight_yaw_left", "A, Num7"), ("flight_yaw_right", "D, Num9"), ("flight_pitch_down", "Num8, I"), ("flight_pitch_up", "Num5, K"),
@@ -73,8 +74,9 @@ const MADE_OF: &[(&str, &[Names])] = &[
     ("RS", &[&["look_behind", "rs"]]),
     ("LT", &[&["aim_key", "lt"]]),
     ("RT", &[&["shoot_key", "rt"]]),
-    ("Menu", &[&["menu", "start"], &["pause"], &["map"]]),
+    ("Menu", &[&["menu", "start"], &["pause"]]),
     ("View", &[&["view", "back", "select"]]),
+    ("Map", &[&["map"]]),
     ("DpadUp", &[&["dpad_up", "dpadup"]]),
     ("DpadDown", &[&["dpad_down", "dpaddown"]]),
     ("DpadLeft", &[&["dpad_left", "dpadleft"]]),
@@ -97,7 +99,7 @@ const MADE_OF: &[(&str, &[Names])] = &[
 ];
 
 /// The lines that take one key.
-const ONE_KEY: &[&str] = &["Handbrake", "RightStickMouse", "Horn", "Headlights", "AircraftGear", "AircraftYawLeft", "AircraftYawRight"];
+const ONE_KEY: &[&str] = &["Map", "Handbrake", "RightStickMouse", "Horn", "Headlights", "AircraftGear", "AircraftYawLeft", "AircraftYawRight"];
 
 /// Darner's file, as `controls_ini` reads one.
 type Said = HashMap<String, String>;
@@ -155,9 +157,34 @@ fn usual(line: &str) -> &'static str {
     CONTROLS.iter().find(|m| m.key == line).map_or("none", |m| m.default_text)
 }
 
+/// `said` as it would be written now: files from before the map and the camera had a key each give both to `view` (`V, M`), and Tequila's say the map's
+/// key as `map_key`.
+fn with_the_maps_key(said: &Said) -> Said {
+    let mut said = said.clone();
+    let on = |said: &Said, names: Names| said_of(said, names).unwrap_or_default().into_iter().map(str::to_owned).collect::<Vec<_>>();
+    let is = |on: &[String], what: &[&str]| on.len() == what.len() && on.iter().zip(what).all(|(on, what)| key(on) == key(what));
+    let own = on(&said, &["map_key"]);
+    let map = on(&said, &["map"]);
+    if !own.is_empty() {
+        said.insert("map".into(), own.join(", "));
+    } else if is(&on(&said, &["view", "back", "select"]), &["V", "M"]) && (map.is_empty() || is(&map, &["M"])) {
+        said.insert("view".into(), "V".into());
+        said.insert("map".into(), "M".into());
+    }
+    said
+}
+
+/// Whether the file names a key for anything: then its keys are the player's.
+pub(crate) fn says_a_key(said: &Said) -> bool {
+    MADE_OF.iter().flat_map(|(_, parts)| *parts).copied().flatten().any(|&name| said.contains_key(name))
+        || said.contains_key("map_key")
+        || CONTROLS.iter().flat_map(|m| m.aliases).any(|name| said.contains_key(&name.to_ascii_lowercase()))
+}
+
 /// The lines that Darner's file makes different from the usual `bindings.ini` (or the same: who writes them looks). Which layout the file is for is
 /// told as Darner tells it: by its `profile`; without one, no keys at all are the usual layout.
 pub(crate) fn rows(said: &Said) -> Vec<(&'static str, String)> {
+    let said = &with_the_maps_key(said);
     let any = MADE_OF.iter().flat_map(|(_, parts)| *parts).any(|names| said_of(said, names).is_some());
     match said.get("profile").and_then(|name| Layout::parse(name)) {
         Some(Layout::Usual) => {
@@ -221,16 +248,31 @@ impl Layout {
 
 /// The layout the keys in use are of.
 pub fn layout() -> Layout {
-    let is = |layout: &Layout| has_the_keys_of(&with_lines(DEFAULT_BINDINGS_INI, layout.lines()));
+    let letters = Letters::now();
+    let is = |layout: &Layout| {
+        let text = with_lines(DEFAULT_BINDINGS_INI, layout.lines());
+        // (By their place, or as the files from before that have them.)
+        has_the_keys_of(&letters.file(&text)) || letters != Letters::US && has_the_keys_of(&text)
+    };
     [Layout::Usual, Layout::Classic, Layout::Modern].into_iter().find(is).unwrap_or(Layout::Custom)
 }
 
-/// Every key as `layout` has it, at once; other options stay. What the file said before stays beside it. (`Custom` is what there is.)
+/// Every key as `layout` has it, at once, by its place on the player's keyboard; other options stay. What the file said before stays beside it.
+/// (`Custom` is what there is.)
 pub fn set_layout(layout: Layout) -> Result<PathBuf, String> {
+    put(layout, Letters::now())
+}
+
+/// The same with the letters as they are named, for a preset or a file that says what differs from them.
+pub fn set_layout_as_named(layout: Layout) -> Result<PathBuf, String> {
+    put(layout, Letters::US)
+}
+
+fn put(layout: Layout, letters: Letters) -> Result<PathBuf, String> {
     if layout == Layout::Custom {
         return crate::mnk::bindings_path().ok_or_else(|| "bindings.ini not active".into());
     }
-    let path = rewrite(|now| with_lines(now, layout.lines()))?;
+    let path = rewrite(|now| with_lines(now, layout.lines().into_iter().map(|(line, value)| (line, letters.keys(&value)))))?;
     tracing::info!(layout = layout.as_str(), "mouse and keyboard: another layout");
     Ok(path)
 }
@@ -272,7 +314,8 @@ mod tests {
     fn the_classic_layout() {
         let is = |line| of(Layout::Classic, line);
         assert_eq!(["A", "B", "X", "Y"].map(is), ["Shift, Enter", "Backspace", "Space, B", "F, E"]);
-        assert_eq!(["LT", "RT", "Menu", "View", "RB"].map(is), ["Mouse2, Z", "Mouse1, X", "Esc, P", "V, M", "Q, Mouse3"]);
+        assert_eq!(["LT", "RT", "Menu", "View", "RB"].map(is), ["Mouse2, Z", "Mouse1, X", "Esc, P", "V", "Q, Mouse3"]);
+        assert_eq!((is("Map"), of(Layout::Modern, "Map"), of(Layout::Usual, "Map")), ("M".into(), "M".into(), "M".into()));
         assert_eq!(["Horn", "Walk", "QuickThrow", "SwitchShoulder", "AutoPadLayout"].map(is), ["G", "G", "none", "none", "0"]);
         assert_eq!(["AircraftYawLeft", "AircraftYawRight", "AircraftPitchForward", "Dive"].map(is), ["Num7", "Num9", "Num8, I", "Ctrl"]);
     }
@@ -280,7 +323,19 @@ mod tests {
     #[test]
     fn the_modern_layout() {
         let is = |line| of(Layout::Modern, line);
-        assert_eq!(["B", "DpadRight", "Menu", "RS", "Walk", "Horn", "QuickThrow"].map(is), ["R, Backspace", "E, Right", "Esc, P, M", "C", "none", "N", "G"]);
+        assert_eq!(["B", "DpadRight", "Menu", "RS", "Walk", "Horn", "QuickThrow"].map(is), ["R, Backspace", "E, Right", "Esc, P", "C", "none", "N", "G"]);
+    }
+
+    #[test]
+    fn older_files_say_the_maps_key_too() {
+        let of = |file: &[(&str, &str)]| {
+            let lines = rows(&file.iter().map(|&(name, value)| (name.to_owned(), value.to_owned())).collect());
+            ["View", "Map"].map(|line| lines.iter().find(|(name, _)| *name == line).map(|(_, value)| value.clone()).unwrap_or_default())
+        };
+        assert_eq!(of(&[("profile", "custom"), ("view", "V, M"), ("map", "none")]), ["V", "M"]);
+        assert_eq!(of(&[("profile", "custom"), ("view", "V, M"), ("map", "K")]), ["V, M", "K"]);
+        assert_eq!(of(&[("profile", "classic"), ("map_key", "J")]), ["V", "J"]);
+        assert_eq!(of(&[("profile", "classic"), ("map_key", "none")]), ["V", "M"]);
     }
 
     #[test]

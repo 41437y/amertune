@@ -330,7 +330,7 @@ pub(super) fn before_play(device: &ID3D12Device, places: &Places) -> Came {
     let Ok(head) = compiled::card(device) else { return Came::Unknown };
     let Ok(program) = std::env::current_exe() else { return Came::Unknown };
     let seconds = seconds();
-    let ready = Ready::new(&folder, &program, &[&head[..], OFTEN, seconds.as_bytes(), theirs::named().as_bytes()].concat(), &depends(places));
+    let ready = Ready::new(&folder, &program, &[&head[..], OFTEN, seconds.as_bytes(), theirs::named().as_bytes(), &super::lighter::Lighters::asked().named().to_le_bytes()].concat(), &depends(places));
     if ready.is() {
         return Came::Whole;
     }

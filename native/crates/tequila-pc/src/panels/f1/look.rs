@@ -576,7 +576,7 @@ fn hotkey_name(h: Hotkey) -> String {
 }
 
 /// Darner's own keys: the menus and panels they open, never a trainer key.
-const DARNERS_KEYS: [u8; 6] = [0x1B, 0x70, 0x72, 0x76, 0x79, 0x7A];
+const DARNERS_KEYS: [u8; 5] = [0x1B, 0x70, 0x72, 0x79, 0x7A];
 
 /// Who has `h` now, but option `i` (a locale-ready name), or why it cannot be had (`Err`).
 fn hotkey_owner(h: Hotkey, i: usize) -> Result<Option<String>, String> {

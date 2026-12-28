@@ -1,8 +1,8 @@
 //! The mouse on the title's menus and map, ported from Darner's
 //! `gameinput.rs` (v2026.12.04.01): the system cursor shows and points.
 //!
-//! On a menu the item under the cursor is selected (`mouselook`'s screen
-//! hook), left click is A, right click B, the wheel the d-pad's up and
+//! On a menu the item under the cursor is selected (`mouselook`'s hook
+//! of the pages' update), left click is A, right click B, the wheel the d-pad's up and
 //! down, the side buttons the shoulders. On the map the cursor is the map's
 //! own: dragging with the left (or middle) button pans it 1:1, the wheel
 //! zooms about the cursor, a left click (no drag) is A (a waypoint), right
@@ -12,7 +12,7 @@
 //! it makes (`pad`), the title's map and menu threads take the cursor, drag
 //! and zoom (`mouselook`).
 
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -60,8 +60,9 @@ pub struct DragStep {
 
 static CURSOR_X: AtomicU32 = AtomicU32::new(0x3f00_0000);
 static CURSOR_Y: AtomicU32 = AtomicU32::new(0x3f00_0000);
-static HOVER_SEQ: AtomicU64 = AtomicU64::new(0);
-static HOVER_TAKEN: AtomicU64 = AtomicU64::new(0);
+/// How many more times a menu looks for what the cursor moved onto: a list still moving under it has it a few frames later.
+static HOVER_LOOKS: AtomicU32 = AtomicU32::new(0);
+const LOOKS_A_MOVE: u32 = 8;
 static MAP_CURSOR_ACTIVE: AtomicBool = AtomicBool::new(false);
 static ZOOM_WHEEL: AtomicI32 = AtomicI32::new(0);
 static DRAG: Mutex<Option<DragStep>> = Mutex::new(None);
@@ -75,10 +76,19 @@ pub fn cursor_norm() -> [f32; 2] {
     [f32::from_bits(CURSOR_X.load(Ordering::Relaxed)), f32::from_bits(CURSOR_Y.load(Ordering::Relaxed))]
 }
 
-/// The cursor, if it moved since a menu last took it.
-pub fn take_hover_if_moved() -> Option<[f32; 2]> {
-    let seq = HOVER_SEQ.load(Ordering::Acquire);
-    (HOVER_TAKEN.swap(seq, Ordering::AcqRel) != seq).then(cursor_norm)
+/// The cursor moved, and nothing was found under it yet.
+pub fn hover_wanted() -> bool {
+    HOVER_LOOKS.load(Ordering::Acquire) != 0
+}
+
+/// A menu has looked under it.
+pub fn hover_looked() {
+    let _ = HOVER_LOOKS.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1));
+}
+
+/// ... and found something, or it is no matter any more.
+pub fn hover_found() {
+    HOVER_LOOKS.store(0, Ordering::Release);
 }
 
 /// The map's cursor follows the mouse (it moved, clicked or scrolled on the map).
@@ -109,7 +119,7 @@ fn clear_map_inputs() {
 pub(super) fn cancel() {
     lock(&UI).sync(UiMode::None);
     // A hover waiting for the title's next frame belongs to the old menu.
-    HOVER_TAKEN.store(HOVER_SEQ.load(Ordering::Acquire), Ordering::Release);
+    hover_found();
 }
 
 /// Real host gamepad input arrived: yield the map cursor back to the controller
@@ -284,6 +294,7 @@ impl Ui {
         if self.mode != mode {
             *self = Ui { mode, ..Default::default() };
             clear_map_inputs();
+            hover_found();
             if mode != UiMode::Map {
                 set_map_cursor_active(false);
             }
@@ -348,7 +359,7 @@ pub(super) fn window_message(mode: UiMode, hwnd: *mut std::ffi::c_void, message:
         CURSOR_X.store(norm[0].to_bits(), Ordering::Relaxed);
         CURSOR_Y.store(norm[1].to_bits(), Ordering::Relaxed);
         if moved {
-            HOVER_SEQ.fetch_add(1, Ordering::AcqRel);
+            HOVER_LOOKS.store(LOOKS_A_MOVE, Ordering::Release);
         }
     };
     let map = mode == UiMode::Map;

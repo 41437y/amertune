@@ -116,6 +116,14 @@ pub(super) extern "system" fn language(out: *mut u16, room: i32) -> i32 {
     }
 }
 
+/// Whether the game starts in the language `tag` ("fr"), by the same answer.
+pub(crate) fn speaks(tag: &str) -> bool {
+    let mut name = [0u16; 85];
+    let n = language(name.as_mut_ptr(), name.len() as i32).clamp(0, name.len() as i32) as usize;
+    let name = String::from_utf16_lossy(&name[..n.saturating_sub(1)]);
+    name.split(['-', '_']).next().is_some_and(|own| own.eq_ignore_ascii_case(tag))
+}
+
 /// A language by its name; nothing: the system's.
 fn language_of(wish: &str) -> Option<String> {
     let wish = wish.trim();

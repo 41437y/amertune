@@ -108,10 +108,17 @@ pub fn take_over(darner: &str) -> Result<PathBuf, String> {
     rewrite(|now| taken_over(darner, &with_lines(now, crate::layouts::Layout::Usual.lines())).0)
 }
 
+/// [`taken_over`]. Where Darner's file says no key at all, nobody chose one: they go by their place on the player's keyboard.
+fn first_of(darner: &str, usual: &str, letters: crate::letters::Letters) -> (String, usize) {
+    let (text, changed) = taken_over(darner, usual);
+    (if crate::layouts::says_a_key(&lines(darner)) { text } else { letters.file(&text) }, changed)
+}
+
 /// The first `bindings.ini` of a player: `usual`, with the keys they have in Darner.
 pub(crate) fn first_bindings(usual: &str) -> String {
-    let Some((path, darner)) = file() else { return usual.to_owned() };
-    let (text, changed) = taken_over(&darner, usual);
+    let letters = crate::letters::Letters::now();
+    let Some((path, darner)) = file() else { return letters.file(usual) };
+    let (text, changed) = first_of(&darner, usual, letters);
     tracing::info!(file = %path.display(), changed, "mouse and keyboard: Tequila's keys are taken over into the new bindings.ini");
     text
 }
@@ -157,10 +164,21 @@ mod tests {
         let darner = "\u{FEFF}; mine\n[keys]\nsprint = LShift ; run\nmelee = Mouse4\nenter_vehicle=G\nPAUSE = P\nshoot_key = X\ncover = none\nhorn = nonsense\n\
             sensitivity = 2\ninvert_y = 1\nkeyboard_driving = 0\nvehicle_auto_center = 0\nwalk = LAlt\nwalk_scale = 0.3\n";
         let (text, _) = taken_over(darner, USUAL);
-        assert_eq!(["A", "X", "Y", "Menu", "RT", "RB", "Walk"].map(|n| line(&text, n)), ["LShift, Enter", "Space, Mouse4", "G", "Esc, P, M", "Mouse1, X", "none", "LAlt"]);
+        assert_eq!(["A", "X", "Y", "Menu", "RT", "RB", "Walk"].map(|n| line(&text, n)), ["LShift, Enter", "Space, Mouse4", "G", "Esc, P", "Mouse1, X", "none", "LAlt"]);
         assert_eq!(["Horn", "MoveUp", "B"].map(|n| line(&text, n)), ["N", "W", "R, Backspace"], "what it does not say, or not so that it is known");
         assert_eq!(["AimSensitivity", "InvertY", "KeyboardDriving", "VehicleAutoCenter", "AutoPadLayout", "WalkScale"].map(|n| line(&text, n)), ["0.00300", "1", "0", "off", "0", "0.3"]);
         assert_eq!(text.lines().count(), USUAL.lines().count() + 2, "Walk and WalkScale have no line in the usual file");
+    }
+
+    #[test]
+    fn keys_nobody_chose_go_by_their_place() {
+        let of = |darner: &str| {
+            let text = first_of(darner, USUAL, crate::letters::tests::azerty()).0;
+            ["MoveUp", "MoveLeft", "RB", "Map"].map(|name| line(&text, name).to_owned())
+        };
+        assert_eq!(of("vibrate_game = 0\nsensitivity = 2\n"), ["Z", "Q", "A, Mouse5", "M"]);
+        assert_eq!(of("profile = modern\n"), ["Z", "Q", "A", "M"]);
+        assert_eq!(of("move_left = A\n"), ["W", "A", "Q", "M"], "the player's keys stay, and nothing comes between them");
     }
 
     #[test]

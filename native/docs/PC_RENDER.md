@@ -807,7 +807,7 @@ how often and how long the driver slept, and how many presents had a tick's numb
 even if the saved choice is Off. That choice takes effect again when generation stops.
 
 `tickhold.rs`: with no generated pictures or one a frame, and presents the screen does not hold, we hold the tick ourselves instead (`LARP_SL_REFLEX_SLEEP`:
-`1` leaves it to the driver). It follows on a fence when the card is done with each submission, and lets a tick begin just so early that its lists come as the card runs out of work.
+`1` leaves it to the driver). Where a player's unlocker has Streamline make the pictures, nobody holds it unless that variable says otherwise. It follows on a fence when the card is done with each submission, and lets a tick begin just so early that its lists come as the card runs out of work.
 `LARP_TICK_HOLD_...` are Tequila's switches for trying.
 What the player wants of the finished picture stands in `laid.rs`, and the same draw does it. `exposure` multiplies the light of the engine's picture, on a
 screen in HDR in nits, on another one with a gamma of 2.2; the interface and the panels stay as they are. `hud_scale` and `hud_placement` are for the radar: the

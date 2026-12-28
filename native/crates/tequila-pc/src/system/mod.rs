@@ -55,6 +55,7 @@ pub(crate) use larp_core::patience::Patience;
 pub(crate) use saves::{roomy, settle as saves_settle};
 pub(crate) use skip::skip_films;
 pub(crate) use threads::hold_render_threads;
+pub(crate) use title::speaks;
 pub use window::Messages;
 
 /// In [`Game::owned`]: whatever the game asks about.
