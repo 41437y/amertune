@@ -29,16 +29,29 @@ Stock `larp` only supported keyboard-as-gamepad buttons with no mouse input. Our
 | **Weapon / Item Wheel** | Hold `Tab` | Left Bumper (`LB`) |
 | **Next Inventory Panel** | Middle click while holding `Tab` | `LB` + `RB` |
 | **Take Cover** | `Q` or middle click | Right Bumper (`RB`) |
-| **Cycle Weapons / D-Pad Left-Right** | **Mouse Scroll Wheel** | D-Pad Left / Right |
+| **Next / Previous Weapon** (on foot; items in the open wheel) | **Mouse Scroll Wheel** | — |
+| **Bare Hands / Melee / Handguns / Tools / Long Guns / Throwables and Others** (on foot; again for the next one) | `1` / `2` / `3` / `4` / `5` / `6` | — |
+| **Switch Shoulder** (while aiming with the mouse) | `X` | — |
+| **Quick Throw / Detonate** | `N` | — |
+| **Dive** (while swimming) | `Ctrl` | — |
+| **Aim from a Vehicle** (without braking) | **Right Mouse Button** | — |
+| **D-Pad Left-Right** (elsewhere) | **Mouse Scroll Wheel** | D-Pad Left / Right |
 | **Look Behind** | `C` | Right Stick Click (`R3`) |
 | **Focus / Special** | `CapsLock` *(default; configurable as `focus` in `controls.ini`)* | Left + Right Stick Click (`LS+RS`) |
 | **Phone / D-Pad** | `T` for phone, arrow keys for D-pad | D-Pad Up / Down / Left / Right |
-| **Map** | `M` or `V` | View |
+| **Map** | `M` | View, by the game's options |
+| **Change View** | `V` | View, by the game's options |
 | **Pause** | `Esc` or `P` | Menu |
 | **Larp Settings Menu** | **`F10`** | — |
 | **Larp Performance Overlay** | **`F9`** | — |
 | **Analog Trigger Keys (minigames)** | **`F11`** | — |
 | **Borderless Window Toggle** | **`Alt + Enter`** | — |
+
+### The game's own keyboard and mouse actions
+On build 1.0.2.1, with keyboard and mouse on and the direct mouse camera, the actions without an Xbox button above reach the game's own controls instead of a made-up pad. They wake at the first use of the keyboard or mouse in play: with a controller alone nothing changes. `LARP_PC_ACTIONS=0` turns them off, and the wheel and the keys `1` to `4` are the D-pad again.
+
+### Mouse in the menus
+In the game's menus the mouse selects what it points at. A left click confirms (A), a right click goes back (B), the wheel moves up and down, and the side buttons are LB and RB. The cursor shows once the mouse moves. `LARP_MENU_MOUSE=0` turns it off. The world map keeps its own mouse controls.
 
 ### Controls profiles
 `F10` → Controls starts with a **Controls profile** row. **Classic PC** is the default above and uses the game's **Default** controller scheme. **Modern PC** is the previous built-in layout. Picking a preset replaces the bindings and keeps the mouse options. Editing a binding saves the layout as **Custom**.
@@ -52,7 +65,7 @@ Use `profile = classic`, `profile = modern` or `profile = custom` in `controls.i
 - **Keyboard driving** (on by default in Classic PC, configurable with `keyboard_driving` in `controls.ini`). At the wheel, `W` / `S` are gas / brake, `A` / `D` steer, `Space` is the handbrake, and `Shift` / `Ctrl` lean.
 - **No vehicle camera auto-center** (`vehicle_auto_center = 0`, or `LARP_VEHICLE_AUTO_CENTER=0`): in a vehicle the camera stays where you left it.
 
-- **Horn / radio / headlights** (Classic PC binds `G`, `Q` and `H`). With keyboard driving enabled, these keys sound the horn, open the radio / vehicle menu, and toggle headlights.
+- **Horn / radio / headlights** (Classic PC binds `G`, `Q` and `H`). With keyboard driving enabled, these keys sound the horn, open the radio / vehicle menu, and toggle headlights. The headlights key does only that: it no longer ducks when held.
 
 - **Pilot-seat flight keys** (Classic PC, configurable with the flight bindings in `controls.ini`). Hold `W` to accelerate or climb in a helicopter and `S` to brake or descend. `A` / `D` work the rudder. To take off in a plane, build speed with `W` and keep it held while pulling the nose up with `Num5` or `K`. `Num8` / `I` lower the nose. `Num4` / `J` and `Num6` / `L` roll left and right. `Num+` / `Num-` are alternate throttle keys and `Num7` / `Num9` are alternate rudder keys. `Space` / `Num0` fire and `G` toggles the landing gear. Turn NumLock on to use the numpad. Mouse buttons keep their trigger inputs unless a flight binding claims them. Set `flight_mouse = 1` (or `LARP_FLIGHT_MOUSE=1`) to control pitch and roll with the mouse in the pilot seat.
 
@@ -79,7 +92,7 @@ Every key below can be changed in the game's own Settings screen, on its **Keybo
 2. Edit any key or sensitivity value and restart the game.
 
 ### Showing PC Key-Cap Button Prompts In-Game
-The button icons are the player's choice: **keyboard and mouse**, **Xbox** or **PlayStation**. A window asks for it once, at the first start, before the save profiles. It can be changed at any time in **`F10 → Controls`** or on the game's Settings page, and the icons change at once. The choice is only about the icons: with `LARP_CONTROLS=auto` or `mnk`, keyboard, mouse and controller all work whatever it is.
+The button icons are the player's choice: **keyboard and mouse**, **Xbox** or **PlayStation**. A window asks for it once, at the first start, before the save profiles. It can be changed at any time in **`F10 → Controls`** or on the game's Settings page, and the icons change at once. After keyboard and mouse, a second window says where the keys are changed. The choice is only about the icons: with `LARP_CONTROLS=auto` or `mnk`, keyboard, mouse and controller all work whatever it is.
 
 To force a style for a whole session instead, set in `Larp\bin\launch.ps1`:
 ```powershell

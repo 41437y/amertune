@@ -225,6 +225,10 @@ pub fn run(
             Ok(()) => println!("pause menu     Exit Game ends the game (LARP_EXIT_GAME=0 leaves it to the title)"),
             Err(why) => tracing::warn!(why, "pause menu: installation skipped"),
         }
+        // SAFETY: the recognized title image is mapped and has not started yet.
+        if let Err(why) = unsafe { larp_hle::version_text::install(&image) } {
+            tracing::warn!(why, "the game's version text is left as it is");
+        }
         // The F10 menu's settings in the game's Settings screen (from rdtg's Native Settings).
         // SAFETY: the recognized title image is mapped and has not started yet.
         match unsafe { larp_hle::native_settings::install(&image) } {

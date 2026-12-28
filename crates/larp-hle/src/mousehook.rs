@@ -38,6 +38,7 @@ const MENU_PAUSE: usize = 0x0abb_e2e1;
 const SYS_PAUSE: usize = 0x0744_6278;
 const LOCAL_PLAYER: usize = 0x0ab5_6e38;
 const UI_HUD_MGR: usize = 0x0999_abd8;
+const UI_MODAL_MGR: usize = 0x09e2_4df8;
 const HUD_STD_STATE_VFN: usize = 0x04df_8430;
 
 const HUD_QUICK_SELECT: u32 = 0x2c79_0e9c; // joaat("hud_quick_select"): weapon / equipment / radio wheel
@@ -278,6 +279,13 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
 /// Whether the HUD component `hash` is shown, from the HUD manager's sorted
 /// table (`count` entries at `entries`).
 unsafe fn hud_comp_visible(base: usize, entries: u64, count: usize, hash: u32) -> bool {
+    // SAFETY: as the caller promises for `hud_comp`.
+    unsafe { hud_comp(base, entries, count, hash) }
+        .is_some_and(|(state, covers, vis)| state == 2 && covers == 0 && ((vis & 2) != 0 || (vis & 1) == 0))
+}
+
+/// The state, the covers and the visibility of the HUD component `hash`.
+unsafe fn hud_comp(base: usize, entries: u64, count: usize, hash: u32) -> Option<(u8, u16, u32)> {
     let (mut lo, mut hi) = (0usize, count);
     while lo < hi {
         let mid = lo + (hi - lo) / 2;
@@ -292,27 +300,25 @@ unsafe fn hud_comp_visible(base: usize, entries: u64, count: usize, hash: u32) -
                 unsafe {
                     let comp = ((entry + 8) as *const u64).read_unaligned();
                     if !ptr_ok(comp) {
-                        return false;
+                        return None;
                     }
                     let vtbl = (comp as *const u64).read_unaligned();
                     if !ptr_ok(vtbl)
                         || ((vtbl + 0x28) as *const u64).read_unaligned()
                             != (base + HUD_STD_STATE_VFN) as u64
                     {
-                        return false;
+                        return None;
                     }
-                    if ((comp + 0x3a) as *const u8).read() != 2
-                        || ((comp + 0x38) as *const u16).read_unaligned() != 0
-                    {
-                        return false;
-                    }
-                    let vis = ((comp + 0x34) as *const u32).read_unaligned();
-                    return (vis & 2) != 0 || (vis & 1) == 0;
+                    return Some((
+                        ((comp + 0x3a) as *const u8).read(),
+                        ((comp + 0x38) as *const u16).read_unaligned(),
+                        ((comp + 0x34) as *const u32).read_unaligned(),
+                    ));
                 }
             }
         }
     }
-    false
+    None
 }
 
 /// The HUD table, when it is there: `(entries, count)`.
@@ -380,6 +386,53 @@ fn query_hud_state() -> (bool, HudMenuState) {
             (wheel, menu_or_shop)
         });
         resolve_hud_state(true, false, true, table_result)
+    }
+}
+
+/// Whether the title is paused by one of its menus.
+///
+/// # Safety
+/// `base` is the known build's image, mapped.
+pub(crate) unsafe fn menus_pause(base: usize) -> bool {
+    // SAFETY: as this function's contract.
+    unsafe { *((base + SYS_PAUSE) as *const u8) != 0 }
+}
+
+/// The pause menu, of whose component `state` and `covers` are read, is under the settings: as they
+/// open, the title counts one more cover on it, and it no longer passes for shown.
+fn under_settings(paused: bool, state: u8, covers: u16, settings_open: bool) -> bool {
+    paused && settings_open && state == 2 && covers != 0
+}
+
+/// Whether the title shows a menu the mouse can point at: its front end, the pause or a shop's menu,
+/// the settings over the pause menu (`settings_open`: their page is), a question.
+///
+/// # Safety
+/// `base` is the known build's image, mapped.
+pub(crate) unsafe fn menu_shown(base: usize, settings_open: bool) -> bool {
+    // SAFETY: as this function's contract; pointers are checked before they are read through.
+    unsafe {
+        if [UI_FRONTEND_ACTIVE, USER_PAUSE, MENU_PAUSE].iter().any(|&at| *((base + at) as *const u8) != 0)
+            || ((base + LOCAL_PLAYER) as *const u64).read_unaligned() == 0
+        {
+            return true;
+        }
+        if let Some((entries, count)) = hud_table(base) {
+            let visible = |hash| hud_comp_visible(base, entries, count, hash);
+            if visible(HUD_PAUSE_MENU) || visible(HUD_SHOP_MENU) {
+                return true;
+            }
+            if hud_comp(base, entries, count, HUD_PAUSE_MENU)
+                .is_some_and(|(state, covers, _)| under_settings(menus_pause(base), state, covers, settings_open))
+            {
+                return true;
+            }
+            if visible(HUD_QUICK_SELECT) {
+                return false;
+            }
+        }
+        let modal = ((base + UI_MODAL_MGR) as *const u64).read_unaligned();
+        ptr_ok(modal) && ((modal + 0x14) as *const u32).read_unaligned() != 0
     }
 }
 
@@ -499,5 +552,17 @@ mod tests {
             resolve_hud_state(true, false, true, Some((false, false))),
             (false, HudMenuState::Closed)
         );
+    }
+
+    #[test]
+    fn only_the_settings_over_the_pause_menu_are_a_menu() {
+        use super::under_settings;
+        // As read in the title: in play, the pause menu, its page to save, the settings, and the
+        // settings about to open.
+        for (at, menu) in [((false, 1, 0, false), false), ((true, 2, 0, false), false), ((true, 2, 1, true), true), ((true, 2, 1, false), false)] {
+            assert_eq!(under_settings(at.0, at.1, at.2, at.3), menu, "{at:?}");
+        }
+        // Never in play, whatever the page was last seen as.
+        assert!(!under_settings(false, 2, 1, true) && !under_settings(true, 1, 1, true));
     }
 }

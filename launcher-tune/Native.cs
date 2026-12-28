@@ -293,6 +293,15 @@ namespace Amertune
             return Settings(root, game, env);
         }
 
+        /// Un passage du benchmark en natif, avec les réglages `cfg` : comme une partie.
+        internal static void Measured(string root, string game, Config cfg, out Dictionary<string, string> env, out List<string> args)
+        {
+            Config mine = cfg.Copy();
+            if (SmallCard) mine.VramLock = "6"; // le seul réglage prévu pour ces cartes en natif
+            LauncherForm.BuildCommand(root, mine, GameProgram(root), game, LauncherForm.Generator(mine), out env, out args);
+            env = Settings(root, game, env);
+        }
+
         internal static Dictionary<string, string> Block(string root, string game)
         {
             List<string> args;

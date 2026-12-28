@@ -68,6 +68,15 @@ static LIST: &[Action] = &[
     a(Foot, "cover", "Se couvrir (RB)", "Take cover (RB)"),
     a(Foot, "aim_key", "Viser au clavier (LT)", "Aim with a key (LT)"),
     a(Foot, "shoot_key", "Tirer au clavier (RT)", "Shoot with a key (RT)"),
+    a(Foot, "weapon_1", "Arme 1 : mains nues", "Weapon 1: bare hands"),
+    a(Foot, "weapon_2", "Arme 2 : corps à corps", "Weapon 2: melee"),
+    a(Foot, "weapon_3", "Arme 3 : armes de poing", "Weapon 3: handguns"),
+    a(Foot, "weapon_4", "Arme 4 : outils", "Weapon 4: tools"),
+    a(Foot, "weapon_5", "Arme 5 : armes longues", "Weapon 5: long guns"),
+    a(Foot, "weapon_6", "Arme 6 : projectiles et autres", "Weapon 6: throwables and others"),
+    a(Foot, "quick_throw", "Lancer rapide / Détoner", "Quick throw / Detonate"),
+    a(Foot, "switch_shoulder", "Changer d'épaule (en visant)", "Switch shoulder (while aiming)"),
+    a(Foot, "dive", "Plonger (en nageant)", "Dive (while swimming)"),
     a(Foot, "focus", "Capacité spéciale (L3 + R3)", "Special ability (L3 + R3)"),
     a(Foot, "left_stick_drag", "Énigme : stick gauche à la souris", "Puzzle: left stick with the mouse"),
     a(Foot, "right_stick_drag", "Énigme : stick droit à la souris", "Puzzle: right stick with the mouse"),
@@ -75,6 +84,7 @@ static LIST: &[Action] = &[
     a(Vehicle, "horn", "Klaxon (L3)", "Horn (L3)"),
     a(Vehicle, "radio_wheel", "Radio / Menu du véhicule (croix gauche)", "Radio / Vehicle menu (D-pad left)"),
     a(Vehicle, "headlights", "Phares (X)", "Headlights (X)"),
+    a(Vehicle, "vehicle_aim", "Viser sans freiner", "Aim without braking"),
     a(Aircraft, "flight_throttle_up", "Accélérer / Monter (RT)", "Throttle up / Climb (RT)"),
     a(Aircraft, "flight_throttle_down", "Freiner / Descendre (LT)", "Throttle down / Descend (LT)"),
     a(Aircraft, "flight_yaw_left", "Pivoter à gauche (X)", "Yaw left (X)"),
@@ -85,12 +95,12 @@ static LIST: &[Action] = &[
     a(Aircraft, "flight_roll_right", "Rouler à droite (stick gauche)", "Roll right (left stick)"),
     a(Aircraft, "flight_fire", "Tirer (RB)", "Fire (RB)"),
     a(Aircraft, "flight_gear", "Train d'atterrissage (L3)", "Landing gear (L3)"),
-    a(Menus, "view", "Changer de vue (View)", "Change view (View)"),
+    a(Menus, "view", "Changer de vue", "Change view"),
     a(Menus, "look_behind", "Regarder derrière (R3)", "Look behind (R3)"),
     a(Menus, "right_stick_mouse", "Souris en stick droit (maintenir)", "Mouse as right stick (hold)"),
     a(Menus, "menu", "Menu pause (Menu)", "Pause menu (Menu)"),
     a(Menus, "pause", "Menu pause, autre touche (Menu)", "Pause menu, another key (Menu)"),
-    a(Menus, "map", "Carte (Menu)", "Map (Menu)"),
+    a(Menus, "map", "Carte", "Map"),
     a(Menus, "confirm", "Confirmer, autre touche (A)", "Confirm, another key (A)"),
     a(Menus, "cancel", "Retour, autre touche (B)", "Back, another key (B)"),
     a(Menus, "dpad_up", "Téléphone / Haut (croix haut)", "Phone / Up (D-pad up)"),
@@ -132,6 +142,8 @@ fn shown(key: &str) -> &str {
         "Down" => "Flèche bas",
         "Left" => "Flèche gauche",
         "Right" => "Flèche droite",
+        "Mouse1" => "Clic gauche",
+        "Mouse2" => "Clic droit",
         "Mouse3" => "Clic molette",
         "Mouse4" => "Souris 4",
         "Mouse5" => "Souris 5",
@@ -139,17 +151,36 @@ fn shown(key: &str) -> &str {
     }
 }
 
-/// The keys of an action, the digits the layer always gives the D-pad included.
+const WEAPONS: [&str; 6] = ["weapon_1", "weapon_2", "weapon_3", "weapon_4", "weapon_5", "weapon_6"];
+
+/// The keys of an action, with the digits the layer gives the D-pad: in play too when no weapon is
+/// on them.
 fn keys_of(action: &Action, vks: &impl Fn(&str) -> Vec<u8>) -> Vec<u8> {
     let mut keys = vks(action.key);
-    match action.key {
-        "dpad_up" => keys.push(b'1'),
-        "dpad_down" => keys.push(b'2'),
-        "dpad_left" => keys.push(b'3'),
-        "dpad_right" => keys.push(b'4'),
-        _ => {}
+    let digit = match action.key {
+        "dpad_up" => b'1',
+        "dpad_down" => b'2',
+        "dpad_left" => b'3',
+        "dpad_right" => b'4',
+        _ => return keys,
+    };
+    if !WEAPONS.iter().any(|key| vks(key).contains(&digit)) {
+        keys.push(digit);
     }
     keys
+}
+
+/// Two actions one key can do, each in its moment: the shoulder only while the right button aims,
+/// the dive only in the water.
+fn apart(a: &str, b: &str) -> bool {
+    [("switch_shoulder", "shoot_key"), ("dive", "reload")].iter().any(|&(x, y)| (a, b) == (x, y) || (a, b) == (y, x))
+}
+
+/// Whether two actions on one key get in each other's way: those of one place, and the keys to move
+/// and shoot, which steer, drive and brake too, with those of a vehicle.
+fn clash(a: &Action, b: &Action) -> bool {
+    let drives = |x: &Action| x.key.starts_with("move_") || matches!(x.key, "aim_key" | "shoot_key");
+    a.place.meets(b.place) || (drives(a) && b.place == Place::Vehicle) || (drives(b) && a.place == Place::Vehicle)
 }
 
 /// The other actions that share a key with `LIST[at]` where it works.
@@ -158,9 +189,36 @@ fn shared(at: usize, vks: impl Fn(&str) -> Vec<u8>) -> Vec<&'static Action> {
     LIST.iter()
         .enumerate()
         .filter(|(i, other)| {
-            *i != at && other.place.meets(LIST[at].place) && keys_of(other, &vks).iter().any(|k| mine.contains(k))
+            *i != at
+                && clash(other, &LIST[at])
+                && !apart(other.key, LIST[at].key)
+                && keys_of(other, &vks).iter().any(|k| mine.contains(k))
         })
         .map(|(_, other)| other)
+        .collect()
+}
+
+/// What the other actions become when `LIST[at]` takes the key `vk`: one that had it gets the key
+/// `LIST[at]` had (none if that is another's too), so that no key does two things at once.
+fn exchanged(at: usize, vk: u8, vks: impl Fn(&str) -> Vec<u8>) -> Vec<(&'static str, Vec<u8>)> {
+    let old = vks(LIST[at].key).first().copied().filter(|&old| old != vk);
+    LIST.iter()
+        .enumerate()
+        .filter(|(i, o)| *i != at && o.key != "menu" && clash(o, &LIST[at]) && !apart(o.key, LIST[at].key))
+        .filter_map(|(i, o)| {
+            let mut keys = vks(o.key);
+            let place = keys.iter().position(|&k| k == vk)?;
+            let taken = |old: &u8| {
+                LIST.iter().enumerate().any(|(n, x)| n != at && n != i && clash(x, o) && vks(x.key).contains(old))
+            };
+            match old.filter(|old| !taken(old)) {
+                Some(old) => keys[place] = old,
+                None => {
+                    keys.remove(place);
+                }
+            }
+            Some((o.key, keys))
+        })
         .collect()
 }
 
@@ -203,8 +261,8 @@ pub(super) fn sections() -> Vec<(String, Vec<(usize, View)>)> {
                 view(
                     say("Remettre toutes les touches par défaut", "Reset every key").to_owned(),
                     help(say(
-                        "Flèche droite : revenir à la disposition Classique. Les touches 1, 2, 3 et 4 servent toujours de croix pour arriver ici.",
-                        "Right: back to the Classic layout. The keys 1, 2, 3 and 4 always work as the D-pad to get here.",
+                        "Flèche droite : revenir à la disposition Classique. Dans les menus, les touches 1, 2, 3 et 4 servent toujours de croix.",
+                        "Right: back to the Classic layout. In the menus, the keys 1, 2, 3 and 4 always work as the D-pad.",
                     )),
                     0,
                     1,
@@ -395,7 +453,15 @@ pub(crate) fn input(pad_buttons: u32, keys: &[u8]) -> bool {
         mouse::set_capturing_rebind(false);
         let key = LIST[at].key;
         match answer {
-            Answer::Key(vk) => kept(key, mouse::set_binding(key, &text_for(key, Some(vk))).map(|_| ())),
+            Answer::Key(vk) => {
+                let vk = mouse::same_key(vk);
+                for (other, keys) in exchanged(at, vk, mouse::binding_vks) {
+                    let names: Vec<_> = keys.into_iter().map(mouse::key_name).collect();
+                    let text = if names.is_empty() { "none".to_owned() } else { names.join(", ") };
+                    kept(other, mouse::set_binding(other, &text).map(|_| ()));
+                }
+                kept(key, mouse::set_binding(key, &text_for(key, Some(vk))).map(|_| ()));
+            }
             Answer::Remove => kept(key, mouse::set_binding(key, &text_for(key, None)).map(|_| ())),
             Answer::Cancel => {}
         }
@@ -505,6 +571,24 @@ mod tests {
         assert_eq!(names("crouch"), ["confirm"]);
         assert!(names("horn").is_empty());
         assert_eq!(names("walk"), ["dpad_up"]);
+        // A weapon's digit is no longer the cross's in play.
+        let vks = |key: &str| if key == "weapon_1" { vec![b'1'] } else { vec![] };
+        assert!(shared(at("weapon_1"), vks).is_empty());
+    }
+
+    #[test]
+    fn a_key_taken_from_another_action_gives_it_the_old_one() {
+        let at = |key: &str| LIST.iter().position(|a| a.key == key).unwrap();
+        let classic = mouse::preset_vks(Profile::Classic);
+        // Z for W, as on a French keyboard: the brake that was on Z does not come with the gas.
+        assert_eq!(exchanged(at("move_up"), b'Z', &classic), [("aim_key", vec![b'W'])]);
+        // Only that one of its keys.
+        assert_eq!(
+            exchanged(at("move_left"), b'Q', &classic),
+            [("cover", vec![b'A', 0x04]), ("radio_wheel", vec![b'A'])]
+        );
+        assert!(exchanged(at("move_up"), b'W', &classic).is_empty());
+        assert!(exchanged(at("move_up"), 0x60, &classic).is_empty());
     }
 
     #[test]

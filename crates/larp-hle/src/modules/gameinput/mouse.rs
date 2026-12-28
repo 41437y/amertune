@@ -458,6 +458,76 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
         default_text: "none",
     },
     ControlMeta {
+        key: "quick_throw",
+        aliases: &[],
+        label: "Quick throw / Detonate",
+        about: "On foot: throws a grenade without opening the weapon wheel, and sets off explosives. Unbound by default (Classic PC profile: N).",
+        default_text: "none",
+    },
+    ControlMeta {
+        key: "switch_shoulder",
+        aliases: &[],
+        label: "Switch shoulder (while aiming)",
+        about: "On foot: moves the camera to the other shoulder. On the same key as Shoot fallback it does so only while RMB aims. Unbound by default (Classic PC profile: X).",
+        default_text: "none",
+    },
+    ControlMeta {
+        key: "dive",
+        aliases: &[],
+        label: "Dive (while swimming)",
+        about: "Goes under water while swimming. Unbound by default (Classic PC profile: Ctrl).",
+        default_text: "none",
+    },
+    ControlMeta {
+        key: "vehicle_aim",
+        aliases: &[],
+        label: "Aim from a vehicle",
+        about: "While driving a car or a boat (keyboard_driving): aims without braking. Unbound by default (Classic PC profile: Mouse2).",
+        default_text: "none",
+    },
+    ControlMeta {
+        key: "weapon_1",
+        aliases: &[],
+        label: "Weapon 1: bare hands",
+        about: "On foot: takes nothing in hand. Unbound by default (Classic PC profile: 1).",
+        default_text: "none",
+    },
+    ControlMeta {
+        key: "weapon_2",
+        aliases: &[],
+        label: "Weapon 2: melee",
+        about: "On foot: takes a melee weapon in hand; again for the next one. Unbound by default (Classic PC profile: 2).",
+        default_text: "none",
+    },
+    ControlMeta {
+        key: "weapon_3",
+        aliases: &[],
+        label: "Weapon 3: handguns",
+        about: "On foot: takes a handgun in hand; again for the next one. Unbound by default (Classic PC profile: 3).",
+        default_text: "none",
+    },
+    ControlMeta {
+        key: "weapon_4",
+        aliases: &[],
+        label: "Weapon 4: tools",
+        about: "On foot: takes binoculars, a flashlight or a fishing rod in hand; again for the next one. Unbound by default (Classic PC profile: 4).",
+        default_text: "none",
+    },
+    ControlMeta {
+        key: "weapon_5",
+        aliases: &[],
+        label: "Weapon 5: long guns",
+        about: "On foot: takes a long gun in hand; again for the next one. Unbound by default (Classic PC profile: 5).",
+        default_text: "none",
+    },
+    ControlMeta {
+        key: "weapon_6",
+        aliases: &[],
+        label: "Weapon 6: throwables and others",
+        about: "On foot: takes a throwable or another weapon in hand; again for the next one. Unbound by default (Classic PC profile: 6).",
+        default_text: "none",
+    },
+    ControlMeta {
         key: "left_stick_drag",
         aliases: &[],
         label: "Puzzle drag: left stick (hold)",
@@ -627,6 +697,22 @@ struct Bindings {
     right_drag_vks: Vec<u8>,
     /// Pilot-seat keys. None by default.
     flight: FlightBinds,
+    /// Keys of the title's own keyboard actions. None by default.
+    pc: PcBinds,
+}
+
+/// The keys of what a pad has no button for (`crate::pcactions`).
+#[derive(Clone, Debug, Default, PartialEq)]
+struct PcBinds {
+    quick_throw: Vec<u8>,
+    switch_shoulder: Vec<u8>,
+    dive: Vec<u8>,
+    vehicle_aim: Vec<u8>,
+    /// `weapon_1` to `weapon_6`.
+    weapons: [Vec<u8>; 6],
+    /// `map` and `view`, which press the pad's buttons too where the title does not listen to them.
+    map: Vec<u8>,
+    view: Vec<u8>,
 }
 
 fn parse_vk(name: &str) -> Option<u8> {
@@ -1065,6 +1151,15 @@ fn build_bindings(custom: &HashMap<String, String>) -> Bindings {
             roll_right: optional_keys(&["flight_roll_right", "flightrollright"]),
             fire: optional_keys(&["flight_fire", "flightfire"]),
             gear: optional_keys(&["flight_gear", "flightgear"]),
+        },
+        pc: PcBinds {
+            quick_throw: optional_keys(&["quick_throw"]),
+            switch_shoulder: optional_keys(&["switch_shoulder"]),
+            dive: optional_keys(&["dive"]),
+            vehicle_aim: optional_keys(&["vehicle_aim"]),
+            weapons: ["weapon_1", "weapon_2", "weapon_3", "weapon_4", "weapon_5", "weapon_6"].map(|key| optional_keys(&[key])),
+            map: key_for(&["map"], b'M'),
+            view: key_for(&["view", "back", "select"], b'V'),
         },
     }
 }
@@ -1529,6 +1624,11 @@ pub(crate) fn key_name(vk: u8) -> String {
     vk_name(normalize_rebind_vk(vk))
 }
 
+/// A left or right modifier as either, as the file has it.
+pub(crate) fn same_key(vk: u8) -> u8 {
+    normalize_rebind_vk(vk)
+}
+
 /// An action's keys replaced by `text` (names joined by commas, or `none`), at once and in the file.
 pub(crate) fn set_binding(control_key: &str, text: &str) -> Result<PathBuf, String> {
     let (aliases, _) = action_names(control_key).ok_or_else(|| format!("unknown control: {control_key}"))?;
@@ -1740,10 +1840,65 @@ impl Profile {
     /// not list is unbound from the file, i.e. at the built-in default).
     fn preset(self) -> &'static [(&'static str, &'static str)] {
         match self {
+            Profile::Classic if azerty() => azerty_preset(),
             Profile::Classic => CLASSIC_PRESET,
             Profile::Modern | Profile::Custom => &[],
         }
     }
+}
+
+thread_local! {
+    /// The Classic layout is the one of an English keyboard for now ([`written_for_english_keys`]).
+    static ENGLISH_KEYS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether Windows' keyboard is a French one, by the keys right of Tab.
+fn azerty() -> bool {
+    static IS: OnceLock<bool> = OnceLock::new();
+    !ENGLISH_KEYS.get()
+        && *IS.get_or_init(|| {
+            if cfg!(test) {
+                return false;
+            }
+            use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, MAPVK_VSC_TO_VK, MapVirtualKeyExW};
+            // SAFETY: plain queries of the layout in use.
+            let found = unsafe {
+                let layout = GetKeyboardLayout(0);
+                [0x10, 0x11].map(|scan| MapVirtualKeyExW(scan, MAPVK_VSC_TO_VK, layout))
+            };
+            let is = found == [u32::from(b'A'), u32::from(b'Z')];
+            tracing::info!(azerty = is, "mouse & keyboard: the Classic layout follows the keyboard");
+            is
+        })
+}
+
+/// A key of the Classic layout where a French keyboard has it: ZQSD for WASD, and what was on `Q`
+/// and `Z` on `A` and `W`.
+fn on_azerty(keys: &str) -> String {
+    let moved = |key: &str| match key {
+        "W" => "Z",
+        "Z" => "W",
+        "A" => "Q",
+        "Q" => "A",
+        _ => return key.to_owned(),
+    }
+    .to_owned();
+    keys.split(", ").map(moved).collect::<Vec<_>>().join(", ")
+}
+
+fn azerty_preset() -> &'static [(&'static str, &'static str)] {
+    static PRESET: OnceLock<Vec<(&'static str, &'static str)>> = OnceLock::new();
+    PRESET.get_or_init(|| {
+        CLASSIC_PRESET.iter().map(|&(key, keys)| (key, &*Box::leak(on_azerty(keys).into_boxed_str()))).collect()
+    })
+}
+
+/// `entries` are the Classic layout as it was before it followed the keyboard.
+fn written_for_english_keys(entries: &HashMap<String, String>) -> bool {
+    ENGLISH_KEYS.set(true);
+    let classic = infer_profile(entries) == Profile::Classic;
+    ENGLISH_KEYS.set(false);
+    classic
 }
 
 /// The Classic PC layout, mapped onto the title's Default pad scheme.
@@ -1776,10 +1931,10 @@ const CLASSIC_PRESET: &[(&str, &str)] = &[
     ("focus", "CAPSLOCK"),
     ("confirm", "ENTER"),
     ("cancel", "BACKSPACE"),
-    ("view", "V, M"),
+    ("view", "V"),
     ("menu", "ESC"),
     ("pause", "P"),
-    ("map", "none"),
+    ("map", "M"),
     ("dpad_up", "UP, T"),
     ("dpad_down", "DOWN"),
     ("dpad_left", "LEFT"),
@@ -1808,6 +1963,17 @@ const CLASSIC_PRESET: &[(&str, &str)] = &[
     ("flight_roll_right", "NUM6, L"),
     ("flight_fire", "SPACE, NUM0"),
     ("flight_gear", "G"),
+    // What a pad has no button for (`crate::pcactions`). X shoots too, except while RMB aims.
+    ("quick_throw", "N"),
+    ("switch_shoulder", "X"),
+    ("dive", "CTRL"),
+    ("vehicle_aim", "MOUSE2"),
+    ("weapon_1", "1"),
+    ("weapon_2", "2"),
+    ("weapon_3", "3"),
+    ("weapon_4", "4"),
+    ("weapon_5", "5"),
+    ("weapon_6", "6"),
 ];
 
 /// Preset keys added after `profile = classic` files were already written. A
@@ -1827,6 +1993,16 @@ const PRESET_ADDITIONS: &[&str] = &[
     "flight_roll_right",
     "flight_fire",
     "flight_gear",
+    "quick_throw",
+    "switch_shoulder",
+    "dive",
+    "vehicle_aim",
+    "weapon_1",
+    "weapon_2",
+    "weapon_3",
+    "weapon_4",
+    "weapon_5",
+    "weapon_6",
 ];
 
 fn has_binding(entries: &HashMap<String, String>, key: &str) -> bool {
@@ -1960,7 +2136,23 @@ fn infer_profile(entries: &HashMap<String, String>) -> Profile {
     }
 }
 
+/// Files written before the map and the camera had a key each give both to the View button
+/// (`view = V, M`): `M` is the map's now.
+fn split_map_key(raw_text: &mut String, entries: &mut HashMap<String, String>) {
+    let keys = |key: &str| entries.get(key).map(|v| vks_of(v)).unwrap_or_default();
+    if keys("view") == [b'V', b'M'] && matches!(&keys("map")[..], [] | [b'M']) {
+        for (key, value) in [("view", "V"), ("map", "M")] {
+            entries.insert(key.to_owned(), value.to_owned());
+            *raw_text = upsert_ini_key(raw_text, key, &[], value);
+        }
+    }
+}
+
 fn load_profile(raw_text: &mut String, entries: &mut HashMap<String, String>) -> Profile {
+    split_map_key(raw_text, entries);
+    if azerty() && written_for_english_keys(entries) {
+        apply_profile_to(raw_text, entries, Profile::Classic);
+    }
     let profile = infer_profile(entries);
     if profile == Profile::Classic {
         if matches_preset(entries, profile) {
@@ -2855,6 +3047,8 @@ pub fn handle_window_message(
     };
     // The save profiles let the mouse go as the menu does, and it is taken back after them.
     let menu_open = crate::settings::is_open() || crate::profiles::screen::shown();
+    // One of the title's menus: the mouse is let go once it is used there.
+    let on_menu = !on_map && !menu_open && !REBIND_CAPTURING.load(Ordering::Relaxed) && crate::menumouse::shown();
     if menu_open {
         if owns_capture(target) {
             set_capture(hwnd, false);
@@ -2873,6 +3067,27 @@ pub fn handle_window_message(
         }
         if route.to_map && owns_window_focus(capture_hwnd(), raw_input_hwnd(), target) {
             crate::mapmouse::on_message(hwnd, message, wparam, lparam);
+            return false;
+        }
+    } else if on_menu {
+        let used = matches!(message, wm::WM_INPUT | wm::WM_MOUSEWHEEL | wm::WM_LBUTTONDOWN | wm::WM_RBUTTONDOWN | wm::WM_XBUTTONDOWN);
+        if message == wm::WM_SETCURSOR && (lparam as u16) == wm::HTCLIENT as u16 && !owns_capture(target) {
+            // SAFETY: a cursor of the system's.
+            unsafe { wm::SetCursor(wm::LoadCursorW(std::ptr::null_mut(), wm::IDC_ARROW)) };
+            return true;
+        }
+        if used && owns_capture(target) {
+            set_capture(hwnd, false);
+            MAP_RELEASED.store(true, Ordering::Relaxed);
+            tracing::info!("menu mouse: the mouse is the menu's");
+        } else if message == wm::WM_LBUTTONDOWN && super::maps_keys() {
+            // A click takes the mouse, as in play, but once the menu is left.
+            MAP_RELEASED.store(true, Ordering::Relaxed);
+        }
+        if !owns_capture(target)
+            && owns_window_focus(capture_hwnd(), raw_input_hwnd(), target)
+            && crate::menumouse::on_message(hwnd, message, wparam, lparam)
+        {
             return false;
         }
     } else if (MAP_RELEASED.load(Ordering::Relaxed)
@@ -3524,6 +3739,173 @@ fn ijkl_right_stick(keys: &[KeyState], flying: bool, flight: &FlightBinds) -> (f
     normalize_unit_circle(axis(b'L') - axis(b'J'), axis(b'I') - axis(b'K'))
 }
 
+/// Where the player is, for the title's own keyboard actions.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct PcScene {
+    /// Walking, swimming: no vehicle, no menu, no map.
+    foot: bool,
+    /// Driving with the keyboard, by the ordinary camera.
+    driving: bool,
+    /// Anywhere in play: no menu, no map, no wheel.
+    play: bool,
+    /// The weapon wheel is open.
+    wheel: bool,
+    /// The weapon keys act (the title lets the player act).
+    weapons: bool,
+    /// The actions that listen to their key (bits of `pcactions::Action::bit`).
+    bound: u32,
+    /// The map is open.
+    map: bool,
+}
+
+/// What the keys do besides the pad's buttons at a poll.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct PcHeld {
+    /// Bits of `pcactions::Action::bit`.
+    actions: u32,
+    /// Bit `n`: a key of weapon `n + 1` is down.
+    weapons: u8,
+    /// The map's key was pressed on the map.
+    leave_map: bool,
+    /// Keys that do nothing else for now.
+    taken: Vec<u8>,
+}
+
+/// The title's own actions held in `scene`. `had`: the weapon keys taken at the last poll, theirs
+/// until they are up again.
+fn pc_held(cfg: &Bindings, keys: &[KeyState], mb: u32, scene: PcScene, had: u8) -> PcHeld {
+    use crate::pcactions::Action;
+    let mut out = PcHeld::default();
+    let mut hold = |on: bool, action: Action, vks: &[u8], alone: bool| {
+        if on && scene.bound & action.bit() != 0 && any_bound_vk_held(keys, mb, vks) {
+            out.actions |= action.bit();
+            // (A side button with no use of its own is a shoulder button.)
+            out.taken.extend(vks.iter().copied().filter(|&vk| alone || is_mouse_vk(vk)));
+        }
+    };
+    let foot = scene.foot && !scene.wheel;
+    let shoots = cfg.pc.switch_shoulder.contains(&cfg.right_trigger_vk);
+    hold(foot, Action::QuickThrow, &cfg.pc.quick_throw, false);
+    hold(foot && (!shoots || mb & MB_RIGHT != 0), Action::SwitchShoulder, &cfg.pc.switch_shoulder, true);
+    // The key that crouches on foot dives in the water: it keeps its button.
+    hold(foot, Action::Dive, &cfg.pc.dive, false);
+    hold(scene.driving && !scene.wheel, Action::VehicleAim, &cfg.pc.vehicle_aim, true);
+    hold(scene.driving, Action::Headlights, &cfg.headlights_vks, true);
+    for (n, vks) in cfg.pc.weapons.iter().enumerate() {
+        if !any_bound_vk_held(keys, mb, vks) {
+            continue;
+        }
+        let acts = (foot && scene.weapons) || had & 1 << n != 0;
+        if acts {
+            out.weapons |= 1 << n;
+        }
+        // A weapon's digit is never the pad's cross as well, not where it takes no weapon either.
+        out.taken.extend(vks.iter().copied().filter(|&vk| (acts && is_mouse_vk(vk)) || vk.is_ascii_digit()));
+    }
+    out
+}
+
+/// When the title was last asked for its map by its own action (0: it answered), and how long it has.
+static MAP_ASKED_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+const MAP_WAIT_US: u64 = 4_000_000;
+
+/// Whose a key is that is down: the title's action's or the pad's, from its press to its release.
+/// (`M` opens the map: still down there, it must not press the button that closes it, nor the
+/// other way round.)
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(u8)]
+enum Holder {
+    Nobody,
+    Title,
+    /// Pressed on the map, which it leaves.
+    Map,
+    Pad,
+}
+
+fn holder(was: Holder, down: bool, titles: bool, map: bool) -> Holder {
+    match (down, was) {
+        (false, _) => Holder::Nobody,
+        (true, Holder::Nobody) if map => Holder::Map,
+        (true, Holder::Nobody) if titles => Holder::Title,
+        (true, Holder::Nobody) => Holder::Pad,
+        (true, was) => was,
+    }
+}
+
+/// `mb` without the buttons among `vks`.
+fn without_buttons(mb: u32, vks: &[u8]) -> u32 {
+    [(0x01, MB_LEFT), (0x02, MB_RIGHT), (0x04, MB_MIDDLE), (0x05, MB_X1), (0x06, MB_X2)]
+        .iter()
+        .filter(|(vk, _)| vks.contains(vk))
+        .fold(mb, |mb, (_, bit)| mb & !bit)
+}
+
+/// Gives the title's own actions what the keys and the wheel hold; the keys left for the pad, and
+/// whether the wheel was taken.
+fn pc_poll(cfg: &Bindings, keys: &[KeyState], mb: u32, scene: PcScene, wheel: i32) -> (PcHeld, bool) {
+    use crate::pcactions::{self, Action};
+    /// The weapon keys down at the last poll.
+    static WEAPONS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+    // A function key is not play.
+    let played = mb != 0 || wheel != 0 || keys.iter().any(|k| !(0x70..=0x87).contains(&k.virtual_key));
+    if (scene.foot || scene.driving) && played {
+        pcactions::wake();
+    }
+    let had = WEAPONS.load(Ordering::Relaxed);
+    let mut held = pc_held(cfg, keys, mb, scene, had);
+    // (The camera's key is the pad's View button alone.)
+    static MAP_KEY: Mutex<Holder> = Mutex::new(Holder::Nobody);
+    let live = scene.play && pcactions::map_ready();
+    let mut map_key = MAP_KEY.lock().unwrap_or_else(|e| e.into_inner());
+    let was = *map_key;
+    *map_key = holder(was, any_bound_vk_held(keys, mb, &cfg.pc.map), live, scene.map);
+    if was == Holder::Nobody && *map_key == Holder::Title {
+        pcactions::open_map();
+        MAP_ASKED_US.store(super::now(), Ordering::Relaxed);
+    }
+    // On the map, a new press of its key leaves it.
+    held.leave_map = *map_key == Holder::Map && scene.map;
+    if matches!(*map_key, Holder::Title | Holder::Map) {
+        held.taken.extend_from_slice(&cfg.pc.map);
+    }
+    drop(map_key);
+    WEAPONS.store(held.weapons, Ordering::Relaxed);
+    let pressed = held.weapons & !had;
+    if held.weapons == 0 && scene.foot && !scene.weapons && cfg.pc.weapons.iter().any(|vks| any_bound_vk_held(keys, mb, vks)) {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| tracing::info!(free = pcactions::free(), "weapon keys: pressed while the title lets the player take none"));
+    }
+    if pressed != 0 {
+        pcactions::weapon(pressed.trailing_zeros() as u8 + 1);
+    }
+    pcactions::hold(held.actions, scene.wheel);
+    let turns = if scene.wheel {
+        Action::NextItem.bit() | Action::PreviousItem.bit()
+    } else {
+        Action::NextWeapon.bit() | Action::PreviousWeapon.bit()
+    };
+    let wheel_taken = scene.foot && (scene.wheel || pcactions::free()) && scene.bound & turns == turns;
+    if wheel_taken {
+        pcactions::scroll(wheel);
+    }
+    (held, wheel_taken)
+}
+
+/// The title's menus' clicks (`crate::menumouse`), as the pad's buttons.
+pub(super) fn menu_buttons() -> u32 {
+    use crate::menumouse::Press;
+    crate::menumouse::poll().into_iter().fold(0, |all, press| {
+        all | match press {
+            Press::Confirm => A,
+            Press::Back => B,
+            Press::Left => LEFT_SHOULDER,
+            Press::Right => RIGHT_SHOULDER,
+            Press::Up => UP,
+            Press::Down => DOWN,
+        }
+    })
+}
+
 /// Builds a `PadState` from PC Mouse & Keyboard when `LARP_CONTROLS=mnk` or mouse is captured.
 pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     let cfg = load_config();
@@ -3533,6 +3915,11 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     let map_open = crate::mapmouse::is_map_active();
     MAP_OPEN_HINT.store(map_open, Ordering::Relaxed);
     LAST_MAP_POLL_US.store(super::now(), Ordering::Release);
+    let asked = MAP_ASKED_US.load(Ordering::Relaxed);
+    if map_open || (asked != 0 && super::now().saturating_sub(asked) > MAP_WAIT_US) {
+        MAP_ASKED_US.store(0, Ordering::Relaxed);
+        crate::pcactions::map_came(map_open);
+    }
     let (wheel_open, hud_menu) = crate::mousehook::refresh_hud_state_cache();
 
     let mb = if captured {
@@ -3540,14 +3927,6 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     } else {
         0
     };
-    let on_any = |vks: &[u8]| -> f32 {
-        if any_bound_vk_held(keys, mb, vks) {
-            1.0
-        } else {
-            0.0
-        }
-    };
-
     // Where the player sits, read only when a seat feature is on.
     let force_on_foot = FORCE_ON_FOOT_MODE.load(Ordering::Relaxed);
     let seat = if !force_on_foot && (crate::vehicle::keyboard_driving() || cfg.flight.any()) {
@@ -3560,6 +3939,39 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
         && cfg.flight.any()
         && seat == crate::vehicle::Seat::AircraftPilot;
     let flight_mouse = flying && captured && !map_open && FLIGHT_MOUSE.load(Ordering::Relaxed);
+    let cinematic = driving && crate::vehicle::is_cinematic_camera_active();
+
+    // The title's own keyboard and mouse actions first; the pad gets the keys they leave.
+    let wheel = WHEEL_ACCUM.swap(0, Ordering::Relaxed);
+    let (pc, wheel_taken) = if crate::pcactions::ready() && !force_on_foot {
+        let live = !map_open && !hud_menu.blocks_vehicle_overrides();
+        let scene = PcScene {
+            foot: live && crate::vehicle::on_foot_in_play(),
+            driving: live && driving && !cinematic,
+            play: live && !wheel_open && !cinematic && crate::vehicle::in_play_known(),
+            wheel: wheel_open,
+            weapons: crate::pcactions::weapon_keys_live(),
+            bound: crate::pcactions::bound(),
+            map: map_open,
+        };
+        pc_poll(&cfg, keys, mb, scene, wheel)
+    } else {
+        (PcHeld::default(), false)
+    };
+    let left_keys: Vec<KeyState>;
+    let (keys, mb) = if pc.taken.is_empty() {
+        (keys, mb)
+    } else {
+        left_keys = keys.iter().copied().filter(|k| !pc.taken.contains(&k.virtual_key)).collect();
+        (&left_keys[..], without_buttons(mb, &pc.taken))
+    };
+    let on_any = |vks: &[u8]| -> f32 {
+        if any_bound_vk_held(keys, mb, vks) {
+            1.0
+        } else {
+            0.0
+        }
+    };
 
     // Right-Stick mouse hold (default Alt) for carjacking / lockpicking / fishing
     // under `LARP_MOUSE_CAMERA=direct`: temporarily pauses direct camera look and
@@ -3596,7 +4008,6 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
         crate::mousehook::clear_motion();
     }
 
-    let cinematic = driving && crate::vehicle::is_cinematic_camera_active();
     let lb_held = cfg
         .buttons
         .iter()
@@ -3615,10 +4026,9 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
         eval_buttons(&cfg, keys, mb, driving, cinematic, yield_radio, direct_active)
     };
 
-    let wheel = WHEEL_ACCUM.swap(0, Ordering::Relaxed);
-    if wheel > 0 {
+    if wheel > 0 && !wheel_taken {
         buttons |= LEFT;
-    } else if wheel < 0 {
+    } else if wheel < 0 && !wheel_taken {
         buttons |= RIGHT;
     }
 
@@ -3684,6 +4094,11 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     }
     if map.right_trigger {
         right_trigger = 1.0;
+    }
+
+    buttons |= menu_buttons();
+    if pc.leave_map {
+        buttons |= B;
     }
 
     // Weapon-aware extras (off unless asked): unarmed LMB melee, and the
@@ -4051,6 +4466,117 @@ mod tests {
         assert_eq!(eval_buttons(&b, &[ks(b'H')], 0, true, false, false, false), X);
     }
 
+    #[test]
+    fn the_titles_own_actions_take_their_keys_where_they_act() {
+        use crate::pcactions::Action::*;
+        let cfg = build_bindings(&preset_entries(Profile::Classic));
+        let foot = PcScene { foot: true, weapons: true, bound: u32::MAX, ..Default::default() };
+        let car = PcScene { driving: true, bound: u32::MAX, ..Default::default() };
+        let held = |keys: &[KeyState], mb: u32, scene: PcScene| pc_held(&cfg, keys, mb, scene, 0);
+        // X: the shoulder only while the mouse aims, else it shoots as before.
+        assert_eq!(held(&[ks(b'X')], 0, foot), PcHeld::default());
+        let x = held(&[ks(b'X')], MB_RIGHT, foot);
+        assert_eq!((x.actions, &x.taken[..]), (SwitchShoulder.bit(), &[b'X'][..]));
+        // Ctrl keeps the button that crouches.
+        let ctrl = held(&[ks(0xA2)], 0, foot);
+        assert_eq!((ctrl.actions, ctrl.taken.len()), (Dive.bit(), 0));
+        assert_eq!(held(&[ks(b'N')], 0, foot).actions, QuickThrow.bit());
+        // At the wheel: the right button aims, H is the lights without the button that ducks.
+        assert_eq!(held(&[], MB_RIGHT, car).actions, VehicleAim.bit());
+        assert_eq!(held(&[], MB_RIGHT, PcScene { wheel: true, ..car }).actions, 0);
+        let h = held(&[ks(b'H')], 0, car);
+        assert_eq!((h.actions, &h.taken[..]), (Headlights.bit(), &[b'H'][..]));
+        // An action no mapping listens to leaves the key to the pad.
+        assert_eq!(held(&[ks(b'H')], 0, PcScene { bound: 0, ..car }), PcHeld::default());
+        // Nothing in menus, on the map, as a passenger.
+        assert_eq!(held(&[ks(b'N'), ks(b'H')], MB_RIGHT, PcScene { bound: u32::MAX, ..Default::default() }), PcHeld::default());
+        assert_eq!(without_buttons(MB_LEFT | MB_RIGHT | MB_X1, &[0x02, 0x05, b'X']), MB_LEFT);
+    }
+
+    #[test]
+    fn a_french_keyboard_has_the_classic_layout_in_the_same_places() {
+        let of = |key: &str| azerty_preset().iter().find(|(k, _)| *k == key).map(|(_, v)| *v).unwrap();
+        assert_eq!(["move_up", "move_left", "move_down", "move_right"].map(of), ["Z", "Q", "S", "D"]);
+        assert_eq!((of("cover"), of("radio_wheel"), of("aim_key")), ("A, MOUSE3", "A", "W"));
+        assert_eq!((of("flight_throttle_up"), of("map"), of("sprint")), ("Z, NUMADD", "M", "SPACE"));
+        assert_eq!(on_azerty(&on_azerty("W, A, Q, Z, NUM7")), "W, A, Q, Z, NUM7");
+        // The keys no longer collide with those of another action.
+        let all = |preset: &[(&str, &str)]| preset.iter().flat_map(|(_, v)| vks_of(v)).collect::<Vec<_>>().len();
+        assert_eq!(all(azerty_preset()), all(CLASSIC_PRESET));
+        assert!(written_for_english_keys(&preset_entries(Profile::Classic)));
+        assert!(!written_for_english_keys(&parse_ini_text("move_up = Z\n")));
+    }
+
+    #[test]
+    fn the_map_key_keeps_its_side_until_it_is_let_go() {
+        use Holder::*;
+        assert_eq!(holder(Nobody, true, true, false), Title);
+        // The map is open now, the key still down.
+        assert_eq!(holder(Title, true, false, true), Title);
+        assert_eq!(holder(Title, false, false, true), Nobody);
+        // Pressed on the map, down still once it closed: neither the map again nor the pause menu.
+        assert_eq!(holder(Nobody, true, false, true), Map);
+        assert_eq!(holder(Map, true, true, false), Map);
+        // No map to be had: the pad's button.
+        assert_eq!(holder(Nobody, true, false, false), Pad);
+        assert_eq!(holder(Pad, true, true, false), Pad);
+    }
+
+    #[test]
+    fn the_map_and_the_camera_have_a_key_each() {
+        let classic = build_bindings(&preset_entries(Profile::Classic)).pc;
+        assert_eq!((&classic.map[..], &classic.view[..]), (&[b'M'][..], &[b'V'][..]));
+        let split = |file: &str| {
+            let (mut text, mut entries) = (file.to_owned(), parse_ini_text(file));
+            load_profile(&mut text, &mut entries);
+            assert_eq!(parse_ini_text(&text), entries);
+            let pc = build_bindings(&entries).pc;
+            (pc.map, pc.view)
+        };
+        // As 1.5.1 wrote them, in a layout of the player's own too.
+        assert_eq!(split("profile = custom\nview = V, M\nmap = none\njump = J\n"), (vec![b'M'], vec![b'V']));
+        // A choice of the player's stays.
+        assert_eq!(split("profile = custom\nview = V, M\nmap = K\n"), (vec![b'K'], vec![b'V', b'M']));
+        assert_eq!(split("profile = custom\nview = C\nmap = none\n"), (vec![], vec![b'C']));
+        let mut old = preset_entries(Profile::Classic);
+        old.insert("view".to_owned(), "V, M".to_owned());
+        old.insert("map".to_owned(), "none".to_owned());
+        assert_eq!(load_profile(&mut String::new(), &mut old), Profile::Classic);
+    }
+
+    #[test]
+    fn a_digit_is_a_weapon_or_the_pads_cross_never_both() {
+        let cfg = build_bindings(&preset_entries(Profile::Classic));
+        let foot = PcScene { foot: true, weapons: true, ..Default::default() };
+        let one = pc_held(&cfg, &[ks(b'1')], 0, foot, 0);
+        assert_eq!((one.weapons, &one.taken[..]), (1, &[b'1'][..]));
+        // Still down once the weapon keys no longer act: not the cross either.
+        let menu = PcScene::default();
+        assert_eq!(pc_held(&cfg, &[ks(b'1')], 0, menu, 1).taken, [b'1']);
+        assert_eq!(pc_held(&cfg, &[ks(b'1')], 0, menu, 0), PcHeld { taken: vec![b'1'], ..Default::default() });
+        // Without the new keys in the file, the digits stay the cross.
+        assert_eq!(pc_held(&default_bindings(), &[ks(b'1')], 0, foot, 0), PcHeld::default());
+        assert_eq!(pc_held(&cfg, &[ks(b'5'), ks(b'6')], 0, foot, 0).weapons, 0b11_0000);
+    }
+
+    #[test]
+    fn a_classic_file_from_before_gets_the_new_keys_and_a_custom_one_does_not() {
+        let mut entries = preset_entries(Profile::Classic);
+        entries.retain(|k, _| !k.starts_with("weapon_") || k == "weapon_wheel");
+        for k in ["quick_throw", "switch_shoulder", "dive", "vehicle_aim"] {
+            entries.remove(k);
+        }
+        let mut text = String::new();
+        let mut custom = entries.clone();
+        assert_eq!(load_profile(&mut text, &mut entries), Profile::Classic);
+        assert_eq!(entries.get("weapon_3").map(String::as_str), Some("3"));
+        assert_eq!(parse_ini_text(&text).get("vehicle_aim").map(String::as_str), Some("MOUSE2"));
+        custom.insert("jump".to_owned(), "J".to_owned());
+        assert_eq!(load_profile(&mut text, &mut custom), Profile::Custom);
+        let own = PcBinds { map: vec![b'M'], view: vec![b'V'], ..Default::default() };
+        assert_eq!(build_bindings(&custom).pc, own);
+    }
+
     /// W / S drive only with keyboard_driving on (#2278); their help says so.
     #[test]
     fn the_gas_and_brake_rows_name_the_keyboard_driving_toggle() {
@@ -4330,6 +4856,7 @@ mod tests {
             left_drag_vks: Vec::new(),
             right_drag_vks: Vec::new(),
             flight: FlightBinds::default(),
+            pc: PcBinds { map: vec![b'M'], view: vec![b'V'], ..Default::default() },
         }
     }
 

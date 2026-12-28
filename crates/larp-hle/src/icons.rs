@@ -8,7 +8,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use larp_game::prompts::Style;
-use larp_gpu::overlay::{self, IconsAsk};
+use larp_gpu::overlay::{self, IconsAsk, KeysInvite};
 
 use crate::modules::gameinput::{self, mouse::ControlsMode};
 use crate::profiles::picker::Key;
@@ -52,6 +52,8 @@ impl Icons {
 static CHOSEN: AtomicU8 = AtomicU8::new(0);
 /// The question is still to be asked in this run.
 static WANTED: AtomicBool = AtomicBool::new(false);
+/// The keyboard was chosen: the player is told where its keys are changed.
+static INVITING: AtomicBool = AtomicBool::new(false);
 
 fn chosen() -> Option<Icons> {
     ALL.get(usize::from(CHOSEN.load(Ordering::Relaxed)).checked_sub(1)?).copied()
@@ -105,7 +107,7 @@ fn asks(chosen: Option<Icons>, alone: bool) -> bool {
 
 /// Whether the question is still to be asked, or is being.
 pub(crate) fn wanted() -> bool {
-    WANTED.load(Ordering::Acquire)
+    WANTED.load(Ordering::Acquire) || INVITING.load(Ordering::Acquire)
 }
 
 const TICK: Duration = Duration::from_millis(33);
@@ -162,28 +164,40 @@ pub(crate) fn ask(still: impl Fn() -> bool) {
                 overlay::hide();
             }
         } else {
+            let inviting = INVITING.load(Ordering::Acquire);
             let marked = MARKED.load(Ordering::Relaxed);
-            if last != Some(marked) {
-                overlay::show_icons(IconsAsk {
-                    title: text("icons.ask.title").to_owned(),
-                    names: ["icons.ask.keys", "icons.ask.xbox", "icons.ask.playstation"].map(|k| text(k).to_owned()),
-                    note: note.clone(),
-                    marked,
-                });
-                last = Some(marked);
+            if last != Some((inviting, marked)) {
+                if inviting {
+                    overlay::show_keys_invite(KeysInvite {
+                        title: text("icons.keys.title").to_owned(),
+                        text: text("icons.keys.text").to_owned(),
+                        button: text("icons.keys.done").to_owned(),
+                    });
+                } else {
+                    overlay::show_icons(IconsAsk {
+                        title: text("icons.ask.title").to_owned(),
+                        names: ["icons.ask.keys", "icons.ask.xbox", "icons.ask.playstation"].map(|k| text(k).to_owned()),
+                        note: note.clone(),
+                        marked,
+                    });
+                }
+                last = Some((inviting, marked));
             }
             if overlay::icons_painted() {
                 if !asking() {
                     tracing::info!("button icons: asked on the title screen");
                 }
                 show_up(true);
+                waiting = None;
             } else if waiting.get_or_insert_with(Instant::now).elapsed() > DRAWN_WITHIN {
                 tracing::warn!("button icons: the question cannot be drawn; the title goes on without it");
                 WANTED.store(false, Ordering::Release);
+                INVITING.store(false, Ordering::Release);
             }
         }
         std::thread::sleep(TICK);
     }
+    INVITING.store(false, Ordering::Release);
     show_up(false);
     overlay::icons_gone();
     if last.is_some() && !crate::settings::is_open() {
@@ -211,6 +225,13 @@ pub(crate) fn input(down: u32) {
     if new == 0 {
         return;
     }
+    if INVITING.load(Ordering::Acquire) {
+        let closes = [Key::Confirm, Key::Enter, Key::Cancel].iter().any(|&k| new & (1 << k as u32) != 0);
+        if closes && !too_soon() {
+            INVITING.store(false, Ordering::Release);
+        }
+        return;
+    }
     let (marked, answered) = press(MARKED.load(Ordering::Relaxed), new);
     MARKED.store(marked, Ordering::Relaxed);
     if answered && !too_soon() {
@@ -220,7 +241,7 @@ pub(crate) fn input(down: u32) {
 
 /// The mouse came to `at` (0 to 1 of the window).
 pub(crate) fn mouse_moved(at: (f32, f32)) {
-    if let Some(card) = overlay::icons_hit(at) {
+    if let Some(card) = overlay::icons_hit(at).filter(|_| !INVITING.load(Ordering::Acquire)) {
         MARKED.store(card, Ordering::Relaxed);
     }
 }
@@ -228,12 +249,20 @@ pub(crate) fn mouse_moved(at: (f32, f32)) {
 /// The left button went down at `at`.
 pub(crate) fn mouse_pressed(at: (f32, f32)) {
     if let Some(card) = overlay::icons_hit(at).filter(|_| !too_soon()) {
-        answer(card);
+        if !INVITING.swap(false, Ordering::AcqRel) {
+            answer(card);
+        }
     }
 }
 
 fn answer(card: usize) {
     let icons = ALL[card];
+    if icons == Icons::Keys && gameinput::mouse::mnk_enabled() {
+        // (Until the invitation is drawn, the question's places are no longer the mouse's.)
+        overlay::icons_gone();
+        *SINCE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+        INVITING.store(true, Ordering::Release);
+    }
     choose(icons);
     let kept = crate::settings::keep_icons(icons);
     tracing::info!(icons = icons.name(), kept, "button icons: chosen by the player");

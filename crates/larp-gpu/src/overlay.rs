@@ -227,11 +227,16 @@ pub fn show_profiles(row: ProfileRow) {
     show_painted(painted::profile_row(row));
 }
 
-pub use painted::icons::{IconsAsk, gone as icons_gone, hit as icons_hit, painted as icons_painted};
+pub use painted::icons::{IconsAsk, KeysInvite, gone as icons_gone, hit as icons_hit, painted as icons_painted};
 
 /// Asks which button icons to show, in the middle from the next present on ([`hide`] takes it away).
 pub fn show_icons(ask: IconsAsk) {
     show_painted(painted::icons_ask(ask));
+}
+
+/// Tells the player where the keys are changed, in the question's place.
+pub fn show_keys_invite(invite: KeysInvite) {
+    show_painted(painted::keys_invite(invite));
 }
 
 /// Shows no panel in the middle from the next present on.

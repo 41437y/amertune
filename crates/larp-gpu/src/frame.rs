@@ -291,6 +291,12 @@ pub(crate) extern "system" fn wait(
         last(kind).fetch_max(tick, Ordering::Relaxed);
         S_OK
     };
+    // The wait the title blocks for before its present (the flip): on AMD cards one that comes too soon
+    // for an even pace is held (`evenpace`).
+    if !origin && hr == S_OK && limit >= interval {
+        let held = crate::evenpace::before_present(interval, limit.saturating_sub(wait), wait_precise);
+        crate::framewaits::slept(held.as_micros() as u64);
+    }
     #[cfg(feature = "diagnostics")]
     {
         use crate::copystat::{C, add};

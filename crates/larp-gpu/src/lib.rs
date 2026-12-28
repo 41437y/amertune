@@ -19,6 +19,7 @@ mod submitzones;
 mod submitahead;
 mod drivercache;
 pub mod framewaits;
+mod evenpace;
 #[cfg(feature = "aftermath")]
 mod aftermath;
 mod allocators;

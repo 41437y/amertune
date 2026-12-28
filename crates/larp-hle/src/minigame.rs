@@ -6,8 +6,9 @@
 //!
 //! Ported from Tequila (`crates/tequila-input/src/native_actions.rs`,
 //! GPL-3.0-or-later, recompdev and Xmarc): the title's per-frame input update
-//! is hooked, and its control tables are read under their own lock. Tequila's
-//! new bindings are not here: nothing is written to the title's tables.
+//! is hooked, and its control tables are read under their own lock. The hook
+//! also gives their turn to the title's own keyboard and mouse actions
+//! (`crate::pcactions`); nothing is written to the title's tables here.
 //!
 //! Any doubt (another build, a table not as expected, no news from the title)
 //! says [`Stick::Camera`], and the mouse stays on the camera.
@@ -41,13 +42,13 @@ const CHECKS: [(usize, &[u8]); 8] = [
 
 const SYSTEM_LOCK: usize = 0x0ab7_7b98;
 /// The controls: how many (`u32`), then where (`u64`, 4 bytes further).
-const CONTROLS_COUNT: usize = 0x0ab7_7bd4;
-const CONTROL_SIZE: usize = 0x160;
+pub(crate) const CONTROLS_COUNT: usize = 0x0ab7_7bd4;
+pub(crate) const CONTROL_SIZE: usize = 0x160;
 const CONTROL_HASH: u64 = 0x128;
-const CONTROL_FLAGS: u64 = 0x158;
-const CONTROL_ENABLED: u8 = 0x02;
+pub(crate) const CONTROL_FLAGS: u64 = 0x158;
+pub(crate) const CONTROL_ENABLED: u8 = 0x02;
 /// The controls each source moves: a hash table in groups of 16.
-const SOURCES: usize = 0x0ab7_7e80;
+pub(crate) const SOURCES: usize = 0x0ab7_7e80;
 
 const RIGHT_X: u32 = 0x3012;
 const RIGHT_Y: u32 = 0x3013;
@@ -151,7 +152,7 @@ const CAMERA_LOOK_RIGHT_STICK_HASHES: &[u32] = &[
 /// Logical action slots.
 
 /// The title's hash of a control's name (Jenkins one-at-a-time, lower case).
-const fn joaat(name: &str) -> u32 {
+pub(crate) const fn joaat(name: &str) -> u32 {
     let bytes = name.as_bytes();
     let mut h: u32 = 0;
     let mut i = 0;
@@ -235,10 +236,16 @@ pub unsafe fn install(blake3_hex: &str, base: usize) {
             return;
         }
     }
+    // SAFETY: the caller's promise, for the known build.
+    unsafe { crate::menumouse::install(base) };
     BASE.store(base, Ordering::Release);
     // SAFETY: the caller's promise; `hook_entry` checks the prologue again.
     match unsafe { callhook::hook_entry(base + INPUT_UPDATE, &INPUT_UPDATE_PROLOGUE, input_update) } {
-        Ok(()) => tracing::info!("minigames: the mouse moves the right stick by itself when the title gives them that stick"),
+        Ok(()) => {
+            // SAFETY: the known build's image, as above; the title does not run yet.
+            unsafe { crate::pcactions::prepare(base) };
+            tracing::info!("minigames: the mouse moves the right stick by itself when the title gives them that stick");
+        }
         Err(e) => {
             BASE.store(0, Ordering::Release);
             tracing::warn!(error = %e, "minigames: hook not placed: the mouse needs the right_stick_mouse key (Alt) there");
@@ -271,7 +278,9 @@ unsafe extern "C" fn input_update(_regs: *mut Regs) {
             let unlock: extern "C" fn(usize) = std::mem::transmute(base + UNLOCK_FN);
             lock(base + SYSTEM_LOCK);
             let read = read_stick(base);
+            crate::pcactions::locked(base);
             unlock(base + SYSTEM_LOCK);
+            crate::pcactions::unlocked(base);
             read
         };
         LAST_US.store(now_us(), Ordering::Release);
@@ -281,7 +290,7 @@ unsafe extern "C" fn input_update(_regs: *mut Regs) {
     });
 }
 
-fn ptr_ok(at: u64) -> bool {
+pub(crate) fn ptr_ok(at: u64) -> bool {
     at >= 0x1_0000 && (at >> 47) == 0 && (at & 3) == 0
 }
 
@@ -314,7 +323,7 @@ unsafe fn read_stick(base: usize) -> (Stick, u32) {
     }
 }
 
-unsafe fn control_hash(controls: u64, i: usize) -> u32 {
+pub(crate) unsafe fn control_hash(controls: u64, i: usize) -> u32 {
     // SAFETY: the caller's table has more than `i` controls.
     unsafe { ((controls + (i * CONTROL_SIZE) as u64 + CONTROL_HASH) as *const u32).read_unaligned() }
 }

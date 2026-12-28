@@ -181,17 +181,50 @@ fn should_use_builtin_unlocker(has_dll: bool, explicit_dll: bool, arch: larp_hle
 /// The unlocker's own settings file, beside the exe.
 const UNLOCKER_SETTINGS: &str = "RTX40MFG-UI.ini";
 
-/// Keeps the unlocker's panel closed until the player asks for it (amertune). At its first start
-/// in a folder it opens by itself over the save profiles and keeps the keyboard, so Enter does
-/// nothing; it writes here that it did. Said before it looks, only where it has no settings
-/// yet: a file that is there is never touched. True when the file was made.
+/// Keeps the unlocker's panel closed until the player asks for it (amertune), by Insert: its own
+/// key is Backspace unless told otherwise, which is the menus' "back" on a keyboard. At its first
+/// start in a folder it opens by itself over the save profiles and keeps the keyboard, so Enter does
+/// nothing; it writes here that it did. Said before it looks. In a file that is there only the key is
+/// added, where none was ever chosen. True when the file was made or changed.
 fn unlocker_greeted(dir: &Path) -> std::io::Result<bool> {
     use std::io::Write;
-    match std::fs::OpenOptions::new().write(true).create_new(true).open(dir.join(UNLOCKER_SETTINGS)) {
-        Ok(mut file) => file.write_all(b"[Overlay]\r\nFirstLaunchMenuShown=1\r\n").map(|()| true),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+    let path = dir.join(UNLOCKER_SETTINGS);
+    match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+        Ok(mut file) => file.write_all(b"[Overlay]\r\nToggleKey=45\r\nFirstLaunchMenuShown=1\r\n").map(|()| true),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => match with_panel_key(&std::fs::read(&path)?) {
+            Some(text) => std::fs::write(&path, text).map(|()| true),
+            None => Ok(false),
+        },
         Err(e) => Err(e),
     }
+}
+
+/// The unlocker's settings with Insert as its panel's key; none where a key is there, or the file
+/// isn't one byte a letter.
+fn with_panel_key(had: &[u8]) -> Option<Vec<u8>> {
+    let named = |line: &[u8], name: &str| line.trim_ascii().to_ascii_lowercase().starts_with(name.as_bytes());
+    if had.contains(&0) || had.split(|&c| c == b'\n').any(|line| named(line, "togglekey")) {
+        return None;
+    }
+    let mut new = Vec::with_capacity(had.len() + 32);
+    let mut given = false;
+    for line in had.split_inclusive(|&c| c == b'\n') {
+        new.extend_from_slice(line);
+        if !given && named(line, "[overlay]") {
+            if !line.ends_with(b"\n") {
+                new.extend_from_slice(b"\r\n");
+            }
+            new.extend_from_slice(b"ToggleKey=45\r\n");
+            given = true;
+        }
+    }
+    if !given {
+        if !new.is_empty() && !new.ends_with(b"\n") {
+            new.extend_from_slice(b"\r\n");
+        }
+        new.extend_from_slice(b"[Overlay]\r\nToggleKey=45\r\n");
+    }
+    Some(new)
 }
 
 /// Loads MFG Unlocker before D3D12 / Streamline initialization when
@@ -241,9 +274,9 @@ pub fn load_mfg() {
         }
         tracing::info!(
             path = %proxy.display(),
-            "MFG Unlocker active via winmm.dll proxy already loaded beside larp.exe (Backspace opens its menu)"
+            "MFG Unlocker active via winmm.dll proxy already loaded beside larp.exe (Insert or Backspace opens its menu)"
         );
-        eprintln!("MFG Unlocker active ({}). Backspace opens its menu.", proxy.display());
+        eprintln!("MFG Unlocker active ({}). Insert or Backspace opens its menu.", proxy.display());
         warn_ampere_external_unlocker_dlss();
         return;
     }
@@ -257,9 +290,9 @@ pub fn load_mfg() {
     }
     if let Some(dir) = std::env::current_exe().ok().as_deref().and_then(Path::parent) {
         match unlocker_greeted(dir) {
-            Ok(true) => tracing::info!("MFG Unlocker: its panel stays closed at this first start (Backspace opens it)"),
+            Ok(true) => tracing::info!("MFG Unlocker: its panel opens with Insert (written in its settings)"),
             Ok(false) => {}
-            Err(e) => tracing::warn!(error = %e, "MFG Unlocker: its panel may open by itself and keep the keyboard (Backspace closes it)"),
+            Err(e) => tracing::warn!(error = %e, "MFG Unlocker: its panel may open by itself and keep the keyboard (Insert or Backspace closes it)"),
         }
     }
     match load_library(&dll) {
@@ -274,8 +307,8 @@ pub fn load_mfg() {
                     "frame generation: Streamline backend picked for MFG Unlocker (LARP_FG_BACKEND is not set)"
                 );
             }
-            tracing::info!(path = %dll.display(), "MFG Unlocker loaded (Backspace opens its menu)");
-            eprintln!("MFG Unlocker loaded ({}). Backspace opens its menu.", dll.display());
+            tracing::info!(path = %dll.display(), "MFG Unlocker loaded (Insert opens its menu unless its settings name another key)");
+            eprintln!("MFG Unlocker loaded ({}). Insert opens its menu, unless its settings name another key.", dll.display());
             warn_ampere_external_unlocker_dlss();
         }
         Err(code) => {
@@ -570,16 +603,25 @@ mod load_folders_tests {
     }
 
     #[test]
-    fn the_unlockers_settings_are_made_only_where_there_are_none() {
+    fn the_unlockers_panel_opens_with_insert_unless_a_key_was_chosen() {
         let dir = std::env::temp_dir().join(format!("larp-unlocker-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join(UNLOCKER_SETTINGS);
         assert!(unlocker_greeted(&dir).unwrap());
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "[Overlay]\r\nFirstLaunchMenuShown=1\r\n");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "[Overlay]\r\nToggleKey=45\r\nFirstLaunchMenuShown=1\r\n");
         let own = "[Overlay]\r\nToggleKey=135\r\nFirstLaunchMenuShown=0\r\n";
         std::fs::write(&file, own).unwrap();
         assert!(!unlocker_greeted(&dir).unwrap());
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), own, "the player's own is never touched");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), own, "the player's own key stays");
+        for (had, new) in [
+            ("[Overlay]\r\nFirstLaunchMenuShown=1\r\n[Mfg]\r\nX=4\r\n", "[Overlay]\r\nToggleKey=45\r\nFirstLaunchMenuShown=1\r\n[Mfg]\r\nX=4\r\n"),
+            ("[Mfg]\nX=4", "[Mfg]\nX=4\r\n[Overlay]\r\nToggleKey=45\r\n"),
+            ("", "[Overlay]\r\nToggleKey=45\r\n"),
+        ] {
+            assert_eq!(with_panel_key(had.as_bytes()).unwrap(), new.as_bytes());
+            assert!(with_panel_key(new.as_bytes()).is_none());
+        }
+        assert!(with_panel_key(b"\xff\xfe[\0O\0").is_none());
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(unlocker_greeted(&dir).is_err(), "no folder: said, not fatal");
     }

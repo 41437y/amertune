@@ -4,6 +4,25 @@
 
 # Français
 
+## 1.5.2
+
+- **Clavier et souris plus complets, dans les deux modes** :
+  - la souris sélectionne et valide dans tous les menus du jeu : pause, partie, réglages, carte ;
+  - les touches 1 à 6 sortent directement une arme : mains nues, mêlée, armes de poing, outils, armes longues, puis les autres et les projectiles ;
+  - la carte (M) et le changement de vue (V) ont chacun leur touche ;
+  - sur un clavier AZERTY, les touches par défaut sont en ZQSD. Des touches déjà personnalisées ne changent pas ;
+  - une touche déjà prise est échangée entre les deux actions, au lieu de servir deux fois ;
+  - en mode classique, au choix « clavier et souris » du premier lancement, le jeu indique où changer ses touches.
+- **Images plus régulières sur les cartes AMD, en mode classique.** Mesuré sur une RX 7800 XT : l'écart de temps entre deux images passe de 3,5 à 0,9 ms, pour un nombre d'images par seconde presque inchangé. Activé d'office sur AMD seulement.
+- **Benchmark : le mode natif peut aussi être testé.** Le test de performance et le conseiller proposent le mode classique ou natif, et un nouveau test « Classique vs natif » compare les deux.
+- **Le panneau de MFG Unlocker s'ouvre avec Inser**, et non plus avec Retour arrière, qui sert à revenir dans les menus. Une touche déjà choisie est conservée.
+- **La touche F7 ne change plus la vue.** La première personne reste accessible par le bouton de caméra et le menu F10.
+- **La page « Partie » du menu pause affiche la version d'Amertune.**
+- **Mode natif plus régulier avec MFG Unlocker.** Sur le PC d'essai (RTX 3060, x3) : environ 7 % d'images en plus, et un rythme nettement plus régulier.
+- **Mode natif un peu plus rapide avec les shaders de Tequila 0.8.1.** Environ 3 à 4 % d'images en plus sur le même PC, sans différence visible sur les images comparées.
+
+**Mise à jour : décompresser par-dessus l'installation existante, dans le même dossier.** Les sauvegardes et les réglages sont conservés, et le mode classique ne recompile pas ses shaders depuis la 1.5.1. En mode natif, ouvrir ensuite le launcher une fois et cliquer sur « Mettre à jour » : une courte préparation est nécessaire. Si la première préparation n'était pas terminée, elle reprend où elle s'était arrêtée. Ne pas déplacer ni renommer le dossier : le mode natif devrait refaire toute sa préparation, parfois plus d'une demi-heure.
+
 ## 1.5.1
 
 - **La visée précise en première personne vient dès une nouvelle partie**, sans relancer le jeu.
@@ -146,6 +165,25 @@ Mise à jour : décompresser par-dessus l'installation existante, les sauvegarde
 
 
 # English
+
+## 1.5.2
+
+- **More complete keyboard and mouse controls, in both modes**:
+  - the mouse selects and confirms in every game menu: pause, game, settings, map;
+  - keys 1 to 6 draw a weapon directly: bare hands, melee, handguns, tools, long guns, then others and throwables;
+  - the map (M) and the view change (V) each have their own key;
+  - on an AZERTY keyboard, the default keys are ZQSD. Keys already customised do not change;
+  - a key already in use is swapped between the two actions instead of doing both;
+  - in classic mode, when "keyboard and mouse" is chosen on the first start, the game shows where to change its keys.
+- **Steadier frames on AMD cards, in classic mode.** Measured on an RX 7800 XT: the time difference between two frames drops from 3.5 to 0.9 ms, with almost the same frame rate. On by default, on AMD only.
+- **Benchmark: native mode can be tested too.** The performance test and the advisor offer classic or native mode, and a new "Classic vs native" test compares the two.
+- **The MFG Unlocker panel opens with Insert**, no longer with Backspace, which goes back in the menus. A key already chosen is kept.
+- **F7 no longer changes the view.** First person is still available from the camera button and the F10 menu.
+- **The "Game" page of the pause menu shows Amertune's version.**
+- **Steadier native mode with MFG Unlocker.** On the test PC (RTX 3060, x3): about 7% more frames, and a much more even pace.
+- **Slightly faster native mode with the shaders from Tequila 0.8.1.** About 3 to 4% more frames on the same PC, with no visible difference in the pictures compared.
+
+**Updating: extract over the existing install, in the same folder.** Saves and settings are kept, and classic mode does not recompile its shaders from 1.5.1. For native mode, then open the launcher once and click "Update": a short preparation is needed. If the first preparation was not finished, it resumes where it stopped. Do not move or rename the folder: native mode would have to redo its whole preparation, sometimes more than half an hour.
 
 ## 1.5.1
 

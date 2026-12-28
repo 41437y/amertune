@@ -2253,7 +2253,13 @@ namespace Amertune
                 NeonMessage.Show(this, L.T("Ferme le jeu avant de lancer le benchmark.", "Close the game before starting the benchmark."), "Amertune", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
-            if (!HasWarmCache())
+            BenchmarkPlan plan;
+            using (BenchmarkSetup d = new BenchmarkSetup(Resolutions, _cfg.Resolution, NativeText(), !SceneLoaded(), _cfg.Console, NativeChosen, _hasNative, NativeAbsent()))
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                plan = d.Plan;
+            }
+            if (plan.UsesClassic && !HasWarmCache())
             {
                 DialogResult r = NeonMessage.Show(this,
                     L.T("Les shaders ne sont pas prêts : la mesure serait faussée.\n\nOui = les compiler, puis ouvrir le benchmark (conseillé)\nNon = continuer : le jeu les termine avant de commencer la mesure, ce qui peut être long\nAnnuler = retour",
@@ -2261,12 +2267,6 @@ namespace Amertune
                     "Amertune", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
                 if (r == DialogResult.Yes) CompileShaders(false, true);
                 if (r != DialogResult.No) return;
-            }
-            BenchmarkPlan plan;
-            using (BenchmarkSetup d = new BenchmarkSetup(Resolutions, _cfg.Resolution, NativeText(), !SceneLoaded()))
-            {
-                if (d.ShowDialog(this) != DialogResult.OK) return;
-                plan = d.Plan;
             }
             SetBusy(true, L.T("Vérification de la carte graphique…", "Checking the graphics card…"));
             Thread t = new Thread(() =>
@@ -2290,6 +2290,14 @@ namespace Amertune
             t.Start();
         }
 
+        /// Pourquoi le natif ne peut pas être mesuré maintenant ; vide s'il est prêt.
+        private string NativeAbsent()
+        {
+            if (_hasNative && _setup == null && _native != null && _native.Ready) return "";
+            if (_native != null && _native.State == NativeState.Refused) return L.T("Pas disponible sur ce PC.", "Not available on this PC.");
+            return L.T("À préparer d'abord dans le lanceur.", "To be prepared in the launcher first.");
+        }
+
         private void RunBenchmark(BenchmarkPlan plan)
         {
             // (Prepare lit les réglages avant de rendre la main : les fichiers de toutes les étapes.)
@@ -2299,13 +2307,13 @@ namespace Amertune
                 {
                     Dictionary<string, string> env = null;
                     List<string> args = null;
-                    With(step, () => BuildCommand(exe, game, Generator(), out env, out args));
+                    With(step, () => { if (step.Native) Native.Measured(_root, game, _cfg, out env, out args); else BuildCommand(exe, game, Generator(), out env, out args); });
                     // Le passage de l'intro change le menu : le benchmark part toujours du même.
                     int skip = args.IndexOf("--");
                     if (skip >= 0) args.RemoveRange(skip, args.Count - skip);
                     return new KeyValuePair<Dictionary<string, string>, List<string>>(env, args);
                 });
-                b.Prepare = !SceneLoaded();
+                b.Prepare = plan.UsesClassic && !SceneLoaded();
                 b.Prepared += SaveSceneMark;
                 b.Progress += text => { _lblStatus.Text = text; };
                 b.Ended += error => BenchmarkEnded(b, error);
@@ -2363,6 +2371,7 @@ namespace Amertune
         {
             run.Step.Into(_cfg);
             _cfg.Resolution = b.Plan.Choice;
+            if (_hasNative) _cfg.Mode = run.Step.Native ? "native" : "classic";
             _cfg.Save(_cfgPath);
             _loading = true;
             LoadIntoUi();
@@ -2982,6 +2991,8 @@ namespace Amertune
     {
         /// Une valeur absente laisse celle du lanceur.
         public string Name, Key, Console, Upscaler, Scale, FrameGen;
+        /// Mesurée dans le mode natif, sinon en classique.
+        public bool Native;
 
         public void Into(Config c)
         {
@@ -3006,18 +3017,36 @@ namespace Amertune
         public Func<List<BenchmarkRun>, BenchmarkStep> Next;
         /// Le passage dont les réglages sont conseillés ; null : ce test ne conseille rien.
         public Func<List<BenchmarkRun>, BenchmarkRun> Advice;
+        /// Au moins un passage est en classique : ses shaders doivent être prêts.
+        public bool UsesClassic = true;
 
         /// Un passage par version de la console, le reste comme dans le lanceur.
-        public static BenchmarkPlan Performance()
+        public static BenchmarkPlan Performance(bool native)
         {
-            BenchmarkStep[] steps =
+            return Fixed(native ? L.T("Test de performance du natif", "Native performance test") : L.T("Test de performance", "Performance test"), !native, new[]
             {
-                new BenchmarkStep { Name = "Series S", Key = "series-s", Console = "series-s" },
-                new BenchmarkStep { Name = "Series X", Key = "series-x", Console = "series-x" }
-            };
+                new BenchmarkStep { Name = "Series S", Key = Key(native, "series-s"), Console = "series-s", Native = native },
+                new BenchmarkStep { Name = "Series X", Key = Key(native, "series-x"), Console = "series-x", Native = native }
+            });
+        }
+
+        /// Un passage par mode de jeu, avec les réglages du lanceur.
+        public static BenchmarkPlan Modes(string console)
+        {
+            return Fixed(L.T("Classique vs natif", "Classic vs native"), true, new[]
+            {
+                new BenchmarkStep { Name = L.T("Classique", "Classic"), Key = Key(false, console), Console = console },
+                new BenchmarkStep { Name = L.T("Natif", "Native"), Key = Key(true, console), Console = console, Native = true }
+            });
+        }
+
+        private static string Key(bool native, string key) { return native ? "natif-" + key : key; }
+
+        private static BenchmarkPlan Fixed(string title, bool classic, BenchmarkStep[] steps)
+        {
             return new BenchmarkPlan
             {
-                Title = L.T("Test de performance", "Performance test"), Most = steps.Length,
+                Title = title, Most = steps.Length, UsesClassic = classic,
                 Next = kept => kept.Count < steps.Length ? steps[kept.Count] : null
             };
         }
@@ -3040,13 +3069,18 @@ namespace Amertune
         /// - sinon : natif s'il tient (ultra qualité sinon), frame gen x2 puis x3.
         /// S'arrête dès que le but est atteint : à qualité égale, x2 vaut mieux que x3.
         /// Conseille la plus belle image parmi les réglages qui atteignent le but, sinon le plus proche.
-        public static BenchmarkPlan Advisor(string upscaler)
+        public static BenchmarkPlan Advisor(string upscaler, bool native)
         {
+            Func<BenchmarkStep, BenchmarkStep> of = step =>
+            {
+                if (step != null && native) { step.Native = true; step.Key = Key(true, step.Key); }
+                return step;
+            };
             return new BenchmarkPlan
             {
-                Title = L.T("Conseiller en performances", "Performance advisor"), Most = 5,
+                Title = native ? L.T("Conseiller en performances du natif", "Native performance advisor") : L.T("Conseiller en performances", "Performance advisor"), Most = 5, UsesClassic = !native,
                 Needs = Preset(upscaler, "0.77", "3x"),
-                Next = kept => { BenchmarkRun best; return Walk(upscaler, kept, out best); },
+                Next = kept => { BenchmarkRun best; return of(Walk(upscaler, kept, out best)); },
                 Advice = kept => { BenchmarkRun best; return Walk(upscaler, kept, out best) == null ? best : null; }
             };
         }
@@ -3174,6 +3208,9 @@ namespace Amertune
 
         public readonly BenchmarkPlan Plan;
         private readonly string _root, _dir, _data, _results, _exe;
+        private string Exe { get { return _step.Native ? Native.Program(_root) : _exe; } }
+        /// Ce dont les derniers shaders sont prêts : une version de la console, dans un mode.
+        private string Loaded { get { return (_step.Native ? "natif-" : "") + _step.Console; } }
         private readonly Func<BenchmarkStep, KeyValuePair<Dictionary<string, string>, List<string>>> _build;
         private Dictionary<string, string> _env;
         private List<string> _args;
@@ -3226,6 +3263,7 @@ namespace Amertune
             _env["LARP_CONTROLS"] = "pad";
             // Le détail dynamique ramène toujours vers les mêmes images par seconde : il cacherait les écarts.
             _env.Remove("LARP_DYN_LOD");
+            if (step.Native) _env["LARP_LOG_FILE"] = Path.Combine(_root, @"logs\benchmark-natif-jeu.log"); // celui de la partie reste
         }
 
         /// Un joueur a pris le test pour le jeu, et joué dans sa partie.
@@ -3299,11 +3337,11 @@ namespace Amertune
             ProcessStartInfo psi = new ProcessStartInfo
             {
                 FileName = "cmd.exe",
-                Arguments = string.Format("/c \"\"{0}\" {1} > \"{2}\" 2>&1\"", _exe, string.Join(" ", _args), log),
+                Arguments = string.Format("/c \"\"{0}\" {1} > \"{2}\" 2>&1\"", Exe, string.Join(" ", _args), log),
                 WorkingDirectory = _root, UseShellExecute = false, CreateNoWindow = true
             };
             foreach (string k in psi.EnvironmentVariables.Keys.Cast<string>().ToArray())
-                if (k.StartsWith("LARP_", StringComparison.OrdinalIgnoreCase) || k.Equals("MIMALLOC_PURGE_DELAY", StringComparison.OrdinalIgnoreCase)) psi.EnvironmentVariables.Remove(k);
+                if (k.StartsWith("LARP_", StringComparison.OrdinalIgnoreCase) || k.StartsWith("TEQUILA_", StringComparison.OrdinalIgnoreCase) || k.Equals("MIMALLOC_PURGE_DELAY", StringComparison.OrdinalIgnoreCase)) psi.EnvironmentVariables.Remove(k);
             foreach (var kv in _env) psi.EnvironmentVariables[kv.Key] = kv.Value;
             if (_preparing) { psi.EnvironmentVariables["LARP_BENCH_RESULTS"] = Preparing; psi.EnvironmentVariables["LARP_BENCH_LABEL"] = "preparation"; }
             // Le jeu se met devant lui-même : Windows ne le permet que si le lanceur l'autorise.
@@ -3348,7 +3386,7 @@ namespace Amertune
                     // (Interrompue, elle a tout de même chargé la partie ; la prochaine fois la refera.)
                     if (!r.Interrupted && Prepared != null) Prepared();
                     _preparing = false;
-                    _loaded.Add(_step.Console);
+                    _loaded.Add(Loaded);
                     Launch();
                     return;
                 }
@@ -3364,7 +3402,7 @@ namespace Amertune
                 }
                 // Le premier chargement de cette version de la console : ses derniers shaders sont
                 // prêts maintenant. Ce n'est pas un passage raté.
-                else if (r.Shaders && _loaded.Add(_step.Console))
+                else if (r.Shaders && _loaded.Add(Loaded))
                     _note = L.T("Derniers shaders prêts, la mesure recommence. ", "Last shaders ready, measuring again. ");
                 else
                 {
@@ -3494,7 +3532,8 @@ namespace Amertune
         public BenchmarkPlan Plan;
         private const int Wide = 480;
 
-        public BenchmarkSetup(string[] resolutions, string current, string native, bool prepare)
+        /// `inNative` : le mode du lanceur ; `hasNative` : cette installation l'a ; `absent` : pourquoi il ne se mesure pas.
+        public BenchmarkSetup(string[] resolutions, string current, string native, bool prepare, string console, bool inNative, bool hasNative, string absent)
         {
             AsDialog("Benchmark");
             Grid t = new Grid(1) { Padding = Theme.Pad(20, 18, 20, 16) };
@@ -3506,28 +3545,35 @@ namespace Amertune
             card.Controls.Add(res, 0, 1);
             t.Controls.Add(card);
 
+            const int gap = 8, box = (Wide - 28 - gap) / 2;
+            string why = absent.Length > 0 ? absent : null;
+            ModeBox[] modes =
+            {
+                new ModeBox(L.T("Classique", "Classic"), box) { Note = L.T("Le mode habituel.", "The usual mode.") },
+                new ModeBox(L.T("Natif", "Native"), box) { Note = why ?? L.T("Le mode expérimental.", "The experimental mode."), Enabled = why == null }
+            };
+            modes[inNative && why == null ? 1 : 0].Checked = true;
+            if (hasNative)
+            {
+                Card mode = new Card(L.T("Mode de jeu des deux tests", "Game mode of both tests"), 1);
+                Grid boxes = new Grid(2) { Margin = Theme.Pad(0, 4, 0, 6) };
+                int tall = modes.Max(m => m.Wanted());
+                for (int i = 0; i < modes.Length; i++)
+                {
+                    modes[i].Height = tall;
+                    modes[i].Margin = Theme.Pad(0, 0, i == 0 ? gap : 0, 0);
+                    boxes.Controls.Add(modes[i], i, 0);
+                }
+                mode.Controls.Add(boxes, 0, 1);
+                t.Controls.Add(mode);
+            }
+
             Label not = Theme.Text(Benchmark.NotTheGame);
             not.ForeColor = Theme.Warn;
             not.MaximumSize = new Size(Theme.S(Wide), 0);
             not.Margin = Theme.Pad(0, 0, 0, 12);
             t.Controls.Add(not);
 
-            Button test = Big(t, L.T("TEST DE PERFORMANCE", "PERFORMANCE TEST"), L.T("2 passes", "2 runs"));
-            Note(t, L.T("Mesure les versions Series S et Series X, environ 7 minutes.", "Measures the Series S and Series X versions, about 7 minutes."));
-            Button advice = Big(t, L.T("CONSEILLER EN PERFORMANCES", "PERFORMANCE ADVISOR"), L.T("5 passes max", "5 runs at most"));
-            string upscaler = Gpu.IsNvidia ? "dlss" : "fsr";
-            Note(t, string.Format(L.T("Cherche la plus belle image pour 60 images par seconde fluides avec {0} et la frame gen, en Series S. 20 minutes au plus.",
-                "Finds the best picture for a smooth 60 frames per second with {0} and frame gen, in Series S. 20 minutes at most."), upscaler.ToUpperInvariant()));
-
-            Label rest = Note(t, L.T("Les autres réglages sont ceux du lanceur. Le jeu se lance et se ferme tout seul. Manette, clavier et souris y sont bloqués pendant le test ; Alt+F4 l'arrête. Tes sauvegardes ne sont pas utilisées.",
-                "The other settings are the launcher's. The game starts and closes by itself. Controller, keyboard and mouse are locked in it during the test; Alt+F4 stops it. Your saves are not used."));
-            rest.Margin = Theme.Pad(0, 4, 0, 12);
-            if (prepare)
-                Note(t, L.T("Cette fois, une passe de préparation des shaders s'ajoute avant la mesure : environ 4 minutes.", "This time, one run to prepare the shaders comes before measuring: about 4 minutes.")).ForeColor = Theme.Warn;
-
-            Button cancel = new NeonButton(L.T("Annuler", "Cancel"), Look.Outline) { DialogResult = DialogResult.Cancel, Anchor = AnchorStyles.Right, Margin = Padding.Empty };
-            t.Controls.Add(cancel);
-            CancelButton = cancel;
             Action<BenchmarkPlan> choose = plan =>
             {
                 Rectangle b = Screen.PrimaryScreen.Bounds;
@@ -3536,8 +3582,40 @@ namespace Amertune
                 Plan = plan;
                 DialogResult = DialogResult.OK;
             };
-            test.Click += (s, e) => choose(BenchmarkPlan.Performance());
-            advice.Click += (s, e) => choose(BenchmarkPlan.Advisor(upscaler));
+
+            Button test = Big(t, L.T("TEST DE PERFORMANCE", "PERFORMANCE TEST"), L.T("2 passes", "2 runs"));
+            Note(t, L.T("Mesure les versions Series S et Series X, environ 7 minutes.", "Measures the Series S and Series X versions, about 7 minutes."));
+            Button advice = Big(t, L.T("CONSEILLER EN PERFORMANCES", "PERFORMANCE ADVISOR"), L.T("5 passes max", "5 runs at most"));
+            string upscaler = Gpu.IsNvidia ? "dlss" : "fsr";
+            Note(t, string.Format(L.T("Cherche la plus belle image pour 60 images par seconde fluides avec {0} et la frame gen, en Series S. 20 minutes au plus.",
+                "Finds the best picture for a smooth 60 frames per second with {0} and frame gen, in Series S. 20 minutes at most."), upscaler.ToUpperInvariant()));
+            if (hasNative)
+            {
+                Button both = Big(t, L.T("CLASSIQUE VS NATIF", "CLASSIC VS NATIVE"), L.T("2 passes", "2 runs"));
+                both.Enabled = why == null;
+                Note(t, why != null ? L.T("Compare les deux modes de jeu. Natif : ", "Compares the two game modes. Native: ") + why.Substring(0, 1).ToLowerInvariant() + why.Substring(1)
+                    : string.Format(L.T("Mesure {0} en classique puis en natif, avec les mêmes réglages, et donne l'écart. Environ 7 minutes.", "Measures {0} in classic then in native, with the same settings, and tells the gap. About 7 minutes."), console == "series-x" ? "Series X" : "Series S"));
+                both.Click += (s, e) => choose(BenchmarkPlan.Modes(console));
+            }
+
+            Label rest = Note(t, L.T("Les autres réglages sont ceux du lanceur. Le jeu se lance et se ferme tout seul. Manette, clavier et souris y sont bloqués pendant le test ; Alt+F4 l'arrête. Tes sauvegardes ne sont pas utilisées.",
+                "The other settings are the launcher's. The game starts and closes by itself. Controller, keyboard and mouse are locked in it during the test; Alt+F4 stops it. Your saves are not used."));
+            rest.Margin = Theme.Pad(0, 4, 0, 12);
+            Label first = null;
+            if (prepare)
+                (first = Note(t, L.T("Cette fois, une passe de préparation des shaders s'ajoute avant la mesure : environ 4 minutes.", "This time, one run to prepare the shaders comes before measuring: about 4 minutes."))).ForeColor = Theme.Warn;
+            foreach (ModeBox m in modes)
+            {
+                ModeBox mine = m;
+                m.Click += (s, e) => { foreach (ModeBox other in modes) other.Checked = other == mine; if (first != null) first.Visible = mine != modes[1]; };
+            }
+            if (first != null) first.Visible = !modes[1].Checked;
+
+            Button cancel = new NeonButton(L.T("Annuler", "Cancel"), Look.Outline) { DialogResult = DialogResult.Cancel, Anchor = AnchorStyles.Right, Margin = Padding.Empty };
+            t.Controls.Add(cancel);
+            CancelButton = cancel;
+            test.Click += (s, e) => choose(BenchmarkPlan.Performance(modes[1].Checked));
+            advice.Click += (s, e) => choose(BenchmarkPlan.Advisor(upscaler, modes[1].Checked));
         }
 
         /// Un grand bouton : le nom du test à gauche, son nombre de passes à droite.

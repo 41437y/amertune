@@ -22,6 +22,14 @@ pub struct IconsAsk {
     pub marked: usize,
 }
 
+/// What follows the choice of the keyboard's icons: where its keys are changed, and one button.
+#[derive(Clone, PartialEq, Eq)]
+pub struct KeysInvite {
+    pub title: String,
+    pub text: String,
+    pub button: String,
+}
+
 /// Sizes in reference units (`small::scale`).
 const PAD: f32 = 34.0;
 const CARD_W: f32 = 264.0;
@@ -189,6 +197,43 @@ pub(super) fn paint(ask: &IconsAsk, width: u32, height: u32) -> Canvas {
     c
 }
 
+/// The invitation to change the keys, for an output `width` x `height`; its button is card 0.
+pub(super) fn paint_invite(invite: &KeysInvite, width: u32, height: u32) -> Canvas {
+    const SAMPLE_AT: f32 = CARDS_AT + BADGE;
+    const TEXT_AT: f32 = SAMPLE_AT + BADGE + 22.0;
+    const TEXT: f32 = 17.0;
+    const TEXT_LINE: f32 = 27.0;
+    const BUTTON_W: f32 = 220.0;
+    const BUTTON_H: f32 = 48.0;
+    let k = scale(height).min(width as f32 * 0.96 / WIDE);
+    let mut trial = Canvas::new(1, 1);
+    trial.k = k;
+    let text = lines(&invite.text, INSIDE * 0.92 * k, |t| trial.text(0.0, 0.0, TEXT * k, 400, SOFT, 0.0, Align::Left, t));
+    let button_at = TEXT_AT + text.len() as f32 * TEXT_LINE + 18.0;
+    let tall = button_at + BUTTON_H + PAD;
+    let mut c = Canvas::new((WIDE * k).ceil() as u32, (tall * k).ceil() as u32);
+    c.k = k;
+    let middle = c.w as f32 * 0.5;
+    plate(&mut c, (1.0, 1.0, WIDE * k - 1.0, tall * k - 1.0), 18.0 * k, 0.92, |_| [18.0, 14.0, 24.0]);
+    centred_in(&mut c, middle, PAD * k, TITLE * k, 400, WHITE, 1.0, &invite.title, INSIDE * k);
+    sample(&mut c, 0, middle, SAMPLE_AT * k);
+    for (i, line) in text.iter().enumerate() {
+        centred_in(&mut c, middle, (TEXT_AT + i as f32 * TEXT_LINE) * k, TEXT * k, 400, SOFT, 1.0, line, INSIDE * k);
+    }
+    let (x0, y0) = (middle - BUTTON_W * 0.5 * k, button_at * k);
+    let (x1, y1) = (x0 + BUTTON_W * k, y0 + BUTTON_H * k);
+    let line = 3.0 * k;
+    plate(&mut c, (x0, y0, x1, y1), 14.0 * k, 1.0, border);
+    plate(&mut c, (x0 + line, y0 + line, x1 - line, y1 - line), 11.0 * k, 1.0, |_| [40.0, 32.0, 52.0]);
+    centred_in(&mut c, middle, y0 + 13.0 * k, NAME * k, 400, WHITE, 1.0, &invite.button, (BUTTON_W - 24.0) * k);
+    let (left, top) = ((width.saturating_sub(c.w) / 2) as f32, (height.saturating_sub(c.h) / 2) as f32);
+    let (w, h) = (width as f32, height as f32);
+    let mut drawn = [[0.0; 4]; CARDS];
+    drawn[0] = [(left + x0) / w, (top + y0) / h, (left + x1) / w, (top + y1) / h];
+    *places() = Some(drawn);
+    c
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,14 +241,24 @@ mod tests {
     /// The places painted are the program's one: one test at a time.
     static ONE: Mutex<()> = Mutex::new(());
 
-    /// The question with the texts of `tag`'s catalogue file, as the title's window shows it.
-    fn ask(tag: &str, marked: usize) -> IconsAsk {
+    fn texts(tag: &str) -> impl Fn(&str) -> String {
         let file = format!("{}/../../locales/{tag}.json", env!("CARGO_MANIFEST_DIR"));
         let file = std::fs::read_to_string(file).unwrap();
-        let text = |key: &str| {
+        let tag = tag.to_owned();
+        move |key| {
             let line = file.lines().find(|l| l.contains(&format!("\"{key}\":"))).unwrap_or_else(|| panic!("{tag}: {key}"));
-            line.split_once(": \"").unwrap().1.rsplit_once('"').unwrap().0.to_owned()
-        };
+            line.split_once(": \"").unwrap().1.rsplit_once('"').unwrap().0.replace("\\\"", "\"")
+        }
+    }
+
+    fn invite(tag: &str) -> KeysInvite {
+        let text = texts(tag);
+        KeysInvite { title: text("icons.keys.title"), text: text("icons.keys.text"), button: text("icons.keys.done") }
+    }
+
+    /// The question with the texts of `tag`'s catalogue file, as the title's window shows it.
+    fn ask(tag: &str, marked: usize) -> IconsAsk {
+        let text = texts(tag);
         IconsAsk {
             title: text("icons.ask.title"),
             names: ["icons.ask.keys", "icons.ask.xbox", "icons.ask.playstation"].map(&text),
@@ -221,6 +276,9 @@ mod tests {
             for (w, h) in [(1280, 720), (1920, 1080), (3440, 1440), (1024, 1366)] {
                 let c = paint(&ask(tag, 0), w, h);
                 assert!(c.w <= w && c.h <= h, "{tag} {w}x{h}: {}x{}", c.w, c.h);
+                let c = paint_invite(&invite(tag), w, h);
+                assert!(c.w <= w && c.h <= h, "{tag} {w}x{h}, keys: {}x{}", c.w, c.h);
+                assert_eq!(hit((0.5, 0.5)), None, "the button is under the text");
             }
         }
     }
@@ -244,6 +302,10 @@ mod tests {
         assert_eq!(at(PAD + 5.0, PAD), None, "the title");
         gone();
         assert_eq!(hit((0.5, 0.5)), None);
+        paint_invite(&invite("en"), w, h);
+        let found: Vec<_> = (0..100).filter_map(|y| hit((0.5, y as f32 / 100.0))).collect();
+        assert!(!found.is_empty() && found.iter().all(|&card| card == 0), "one button");
+        gone();
     }
 
     #[test]
@@ -262,8 +324,8 @@ mod tests {
         let Ok(to) = std::env::var("LARP_ICONS_PREVIEW") else { return };
         let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
         let (w, h) = (1920usize, 1080usize);
-        for tag in TAGS {
-            let c = paint(&ask(tag, 0), w as u32, h as u32);
+        for (tag, keys) in TAGS.into_iter().flat_map(|t| [(t, false), (t, true)]) {
+            let c = if keys { paint_invite(&invite(tag), w as u32, h as u32) } else { paint(&ask(tag, 0), w as u32, h as u32) };
             let mut px = vec![96u8; w * h * 3];
             let (left, top) = ((w - c.w as usize) / 2, (h - c.h as usize) / 2);
             for y in 0..c.h as usize {
@@ -276,7 +338,7 @@ mod tests {
                     }
                 }
             }
-            std::fs::write(format!("{to}-{tag}.rgb"), &px).unwrap();
+            std::fs::write(format!("{to}-{tag}{}.rgb", if keys { "-touches" } else { "" }), &px).unwrap();
         }
     }
 }

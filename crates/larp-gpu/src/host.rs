@@ -4098,6 +4098,7 @@ fn create() -> windows::core::Result<Host> {
             .map(|d| d.VendorId)
             .unwrap_or(0);
         let nvidia = vendor_id == 0x10de;
+        crate::evenpace::card(vendor_id);
         let needs_committed_guard = matches!(vendor_id, 0x1002 | 0x8086);
         larp_shader::emit::set_host_nvidia(nvidia);
         larp_shader::emit::set_host_committed_guard(needs_committed_guard);

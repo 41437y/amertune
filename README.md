@@ -49,7 +49,7 @@ amertune is built for modest PCs: more frames per second, fewer stutters and the
 - **Un raccourci de jeu sur mesure** : chaque élément de Windows qui prend des ressources (navigateurs, autres launchers, Xbox Game Bar, OneDrive, Windows Update…) peut être coupé pendant la partie, au choix, puis tout revient à la fermeture du jeu. De quoi libérer de la mémoire et du processeur sur les configurations modestes.
 - Installation et compilation des shaders en quelques clics, mises à jour proposées automatiquement, et bouton **VÉRIFIER MON PC** pour contrôler la configuration.
 - Les fichiers DLSS, FSR, Streamline et MFG Unlocker sont téléchargés au premier lancement : aucun n'est fourni dans l'archive.
-- Quand MFG Unlocker est actif (surtout sur RTX 20 et 30), la touche Retour arrière ouvre et ferme son panneau en jeu. Tant qu'il est ouvert, le clavier ne commande plus le jeu.
+- Quand MFG Unlocker est actif (surtout sur RTX 20 et 30), la touche Inser ouvre et ferme son panneau en jeu (Retour arrière avant la 1.5.2 ; une touche choisie dans son panneau reste la vôtre). Tant qu'il est ouvert, le clavier ne commande plus le jeu.
 
 ## Configuration requise
 
@@ -203,7 +203,7 @@ GNU GPL v3 ou ultérieure, comme AMER et larp. Le code source est ce dépôt ; c
 - **A tailored game shortcut**: every part of Windows that takes resources (browsers, other launchers, Xbox Game Bar, OneDrive, Windows Update…) can be turned off for the session, one by one, and everything comes back when the game closes. It frees memory and CPU on modest PCs.
 - Setup and shader compilation in a few clicks, automatic update prompts, and a **CHECK MY PC** button to check the setup.
 - DLSS, FSR, Streamline and MFG Unlocker files are downloaded on first launch: none ships in the archive.
-- When MFG Unlocker is active (mostly on RTX 20 and 30), Backspace opens and closes its panel in game. While it is open, the keyboard does not control the game.
+- When MFG Unlocker is active (mostly on RTX 20 and 30), Insert opens and closes its panel in game (Backspace before 1.5.2; a key chosen in its panel stays yours). While it is open, the keyboard does not control the game.
 
 ## Requirements
 

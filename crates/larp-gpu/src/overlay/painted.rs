@@ -272,6 +272,15 @@ pub(super) fn icons_ask(ask: icons::IconsAsk) -> super::Painter {
     })
 }
 
+/// A painter for the overlay giving the invitation to change the keys.
+pub(super) fn keys_invite(invite: icons::KeysInvite) -> super::Painter {
+    Arc::new(move |w, h| {
+        OUTPUT.store((u64::from(w) << 32) | u64::from(h), Ordering::Relaxed);
+        let c = icons::paint_invite(&invite, w, h);
+        Some((c.w, c.h, straight(&c.px)))
+    })
+}
+
 /// A painter for the overlay giving `strip`, if it was painted for that output.
 fn shows(strip: Strip) -> super::Painter {
     let painted_for = output();

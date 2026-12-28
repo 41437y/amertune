@@ -47,6 +47,8 @@ In addition to Tequila's own development (**recompdev**, **Xmarc**), Tequila bui
 - **ps5-mvfg**, the frame generator written for the PS5 version of the game: amertune's own frame generation (`render/mvfg.rs`, `shaders/mvfg.hlsl`), by way of amertune's classic version (GPL-3.0-or-later).
 - **VODKA** by VGLALALA: the three fields of view of the first person (`engine/view_angle.rs`).
 - **Spotify Radio Bridge** by Geovannisz (`Geovannisz/Spotify-Radio-Bridge`, GPL-3.0): the idea of the player's own music on the game's radio and the research on its table of stations (`radio.rs`).
+- **Tequila** v0.8.1 (GPL-3.0-or-later): 68 lighter programs in the place of the game's (`render/lighter.rs`, `shaders/native_overrides`, their HLSL in its `source`), with their choice by card and bindings from its `render/pack.rs`.
+- **truekeys** v0.6.3 by FiveNine (`github.com/FiveNine/truekeys`, GPL-3.0), weapon research and first version by Night6767: the weapon keys 1 to 6 (`tequila-input/src/weaponkeys.rs`), by way of amertune's classic version.
 - **larp-more-better** v0.7.0 (GPL-3.0-or-later): the achievements' notice and the counter of the frames shown, as amertune's classic version has them (`panels/toast.rs`, `panels/counter.rs`).
 - **Achievement sound** (`native/assets/sounds/achievement.wav`): made for amertune with Morphic, GPL-3.0.
 - **amertune** (classic version): the five profiles with their title screen, the dated save copies and the lock both versions share, the player's music station, leaving from the pause menu, the pause while in another window, the warning of low memory, the Discord status, the thinned streets, and the benchmark.

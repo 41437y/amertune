@@ -41,6 +41,9 @@ pub mod population;
 pub mod profiles;
 mod host;
 pub mod minigame;
+mod menumouse;
+mod pcactions;
+mod weaponkeys;
 pub mod mousehook;
 pub mod modules;
 pub mod icons;
@@ -56,6 +59,7 @@ pub mod spatial_fallback;
 pub mod away;
 pub mod memwatch;
 pub mod vehicle;
+pub mod version_text;
 
 pub use host::HostPolicy;
 pub use registry::{HleExport, HleModule, registry};

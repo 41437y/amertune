@@ -20,7 +20,7 @@
     Ecrit amertune-v<Version>-Win64.zip et SHA256SUMS.txt dans -OutDir.
 
 .EXAMPLE
-    .\tools\make-release.ps1 -AmerDir D:\assemblage -NativeDir D:\livraison-native -Version 1.5.1
+    .\tools\make-release.ps1 -AmerDir D:\assemblage -NativeDir D:\livraison-native -Version 1.5.2
 #>
 [CmdletBinding()]
 param(
@@ -37,6 +37,9 @@ $name = "amertune-v$Version-Win64"
 $stage = Join-Path $OutDir $name
 $zip = Join-Path $OutDir "$name.zip"
 
+# Le jeu affiche ce numero a la place du sien (menu pause, page Partie).
+$shown = Join-Path $repo "crates\larp-hle\src\version_text.rs"
+if (-not (Select-String -LiteralPath $shown -SimpleMatch "pub const VERSION: &str = `"$Version`";" -Quiet)) { throw "$shown ne porte pas la version $Version : corrige-le et reconstruis les exe." }
 if (Test-Path -LiteralPath $stage) { throw "Le dossier $stage existe deja : renomme-le ou choisis une autre version." }
 if (Test-Path -LiteralPath $zip) { throw "L'archive $zip existe deja : renomme-la ou choisis une autre version." }
 

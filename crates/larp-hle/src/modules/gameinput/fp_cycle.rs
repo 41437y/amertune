@@ -7,10 +7,9 @@
 //! third camera switches the first-person view on instead (it is kept from
 //! the title, which would go back to its first camera), and the next one
 //! switches it off and is given to the title, which then goes to its first
-//! camera. The switch goes through the menu, as F7's does, so the menu's
-//! option follows. Switching the first-person view off otherwise (F7, the
-//! menu) starts the count again: on the title's first camera, F7 twice puts
-//! a count that went out of step right.
+//! camera. The switch goes through the menu, so the menu's
+//! option follows. Switching the first-person view off otherwise (the
+//! menu) starts the count again.
 //!
 //! Not with the view button held with Start or the shoulders (the settings
 //! menu's chords), out of play, or with the menu open.
@@ -45,7 +44,7 @@ pub(super) fn filter(pad: &mut PadState) {
     let in_play = crate::vehicle::in_play_known();
     let slot = &AT[usize::from(in_play && !crate::vehicle::on_foot_in_play())];
     if WAS_ON.swap(on, Ordering::Relaxed) && !on {
-        // Off (by us, the title then on its first camera; or by F7).
+        // Off (by us, the title then on its first camera; or by the menu).
         slot.store(0, Ordering::Relaxed);
     }
     let view = pad.buttons & VIEW != 0;

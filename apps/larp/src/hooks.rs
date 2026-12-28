@@ -2806,7 +2806,7 @@ extern "C" fn first_person_select() {
 
 /// Detours the title's camera selector in the image at `base`, if it is a
 /// build we have it for: the `first_person` option (the settings file, the
-/// menu's row, F7) then switches the title's first-person view. Call
+/// menu's row) then switches the title's first-person view. Call
 /// before the title runs.
 pub fn first_person(blake3_hex: &str, base: usize) {
     let Some(p) = larp_game::hooks::hooks(blake3_hex).and_then(|h| h.first_person.as_ref()) else {
@@ -2822,7 +2822,7 @@ pub fn first_person(blake3_hex: &str, base: usize) {
         larp_loader::detour(base + f.rva, f.entry, f.rip_relative, first_person_select as *const () as usize, &FIRST_PERSON_SELECT)
     } {
         Ok(()) => {
-            tracing::debug!("hook: the camera selector at title+{:#x} (first-person view, F7 or the menu)", f.rva);
+            tracing::debug!("hook: the camera selector at title+{:#x} (first-person view)", f.rva);
             // SAFETY: same idle, hash-identified image as the selector above.
             unsafe { crate::first_person_fov::install(blake3_hex, base) };
         }

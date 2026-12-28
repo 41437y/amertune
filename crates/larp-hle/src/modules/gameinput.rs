@@ -478,12 +478,11 @@ fn record_keys(mut keys: Vec<KeyState>) -> Vec<KeyState> {
 /// a single poll.
 fn menu_poll_state(pads: &[Option<PadState>; PADS], keys: &[KeyState]) -> (u32, u32, Vec<u8>) {
     use crate::settings as menu;
-    // Virtual keys: F10, F7, the arrows, Enter, Escape, Tab, Page Up, Page Down,
+    // Virtual keys: F10, the arrows, Enter, Escape, Tab, Page Up, Page Down,
     // Q and E (the tabs of the new look), Space and F (back to the default:
     // the row, the tab).
-    const KEYS: [(u8, u32); 15] = [
+    const KEYS: [(u8, u32); 14] = [
         (0x79, menu::TOGGLE),
-        (0x76, menu::FIRST_PERSON),
         (0x26, menu::UP),
         (0x28, menu::DOWN),
         (0x25, menu::LEFT),
@@ -532,7 +531,7 @@ fn menu_poll_state(pads: &[Option<PadState>; PADS], keys: &[KeyState]) -> (u32, 
             }
         }
     }
-    // The camera cycle's switch of the first-person view, as F7 would.
+    // The camera cycle's switch of the first-person view.
     if fp_cycle::take_switch() {
         held |= menu::FIRST_PERSON;
     }
@@ -1096,6 +1095,10 @@ impl State {
             mouse::discard_motion();
         }
         let mut typed = if mapped { fallback(&keys) } else { PadState::default() };
+        // A pad in use leaves the menus to the mouse too.
+        if !mapped && !blocked && !larp_gpu::bench::locks_input() && mouse::mnk_enabled() {
+            typed.buttons |= mouse::menu_buttons();
+        }
         // A double click on a save profile starts play: the title's own button for it.
         if !blocked && crate::profiles::screen::starting() {
             typed.buttons |= A;
