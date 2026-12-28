@@ -233,7 +233,7 @@ static BUILD_ID: &str = concat!("TEQUILA-BUILD-ID:", env!("TEQUILA_BUILD_ID"), "
 #[derive(Parser)]
 #[command(
     name = "amertune-native",
-    version,
+    version = env!("TEQUILA_BUILD_ID"),
     about = "amertune native, built on Tequila, VODKA and larp (see ATTRIBUTION-NATIF.md)"
 )]
 struct Cli {
@@ -462,7 +462,7 @@ fn main() -> Result<()> {
     std::hint::black_box("VODKA-CPU:x86-64-v3;");
     // Logs the whole marker so link-time optimisation cannot drop its text.
     tracing::info!(
-        version = env!("CARGO_PKG_VERSION"),
+        tequila = env!("CARGO_PKG_VERSION"),
         build = std::hint::black_box(BUILD_ID),
         "amertune native build"
     );

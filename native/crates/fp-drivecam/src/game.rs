@@ -424,6 +424,8 @@ unsafe fn player_vehicle(base: usize, include_aircraft: bool) -> Option<(u64, u3
 pub struct PlayerSeat {
     pub in_vehicle: bool,
     pub changing: bool,
+    /// amertune: the vehicle, 0 for none.
+    pub vehicle: u64,
 }
 
 pub unsafe fn player_seat(base: usize) -> Option<PlayerSeat> {
@@ -436,7 +438,8 @@ pub unsafe fn player_seat(base: usize) -> Option<PlayerSeat> {
         let changing = ped_comp(base, handle, PED_COMP_VEHICLE)
             .and_then(|comp| read::<u32>(comp + 0x10))
             .is_some_and(|flags| flags & PED_CHANGING_SEAT_BIT != 0);
-        Some(PlayerSeat { in_vehicle: vehicle_ped_is_in(base, handle).is_some(), changing })
+        let vehicle = vehicle_ped_is_in(base, handle);
+        Some(PlayerSeat { in_vehicle: vehicle.is_some(), changing, vehicle: vehicle.unwrap_or(0) })
     }
 }
 

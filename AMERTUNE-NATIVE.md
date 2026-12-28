@@ -21,6 +21,7 @@ The main changes against v0.7.1 (all of them: `git diff 2dc2158`):
 | Five profiles with their title screen, saves and a lock shared with amertune's classic version | `player/` | The same saves in both versions |
 | Vehicle camera (fp-drivecam by reqlay, MIT), first person in the camera button's cycle, precise aim, three fields of view | `crates/fp-drivecam`, `engine/`, `tequila-input/src/precise_aim.rs` | As amertune's classic version |
 | The player's music station, achievements' notice and sound, Discord status, counters, leaving from the pause menu, the pause in another window, the memory warning | `radio/`, `panels/`, `discord.rs`, `pause_exit.rs`, `away.rs`, `memwatch.rs` | As amertune's classic version |
+| The player's station goes on in a vehicle left with its radio on, fainter with the distance (`LARP_RADIO_TRACE=1` logs it) | `radio/left.rs`, `radio/music.rs`, `crates/fp-drivecam` | As amertune's classic version |
 | amertune's own frame generator and the FSR vehicle mask | `render/mvfg.rs`, `shaders/mvfg.hlsl` | As amertune's classic version |
 | The benchmark | `bench/` | |
 | amertune's name, icon and looks, texts in 12 languages; Tequila's logo and the Unbounded fonts taken out of the overlay | `crates/larp-gpu/src/overlay`, `locales/` | |

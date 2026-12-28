@@ -10,7 +10,7 @@
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use windows::Win32::Media::Audio::{
@@ -43,25 +43,32 @@ const AHEAD: usize = RATE as usize;
 /// The title's updates this old mean it is not running them (a loading screen).
 const STALE_MS: u64 = 400;
 
-/// How loud the title has our station (an `f32`, 0: not heard), and when it said so.
-static GAIN: AtomicU32 = AtomicU32::new(0);
+/// How loud the title has our station on the left and on the right (two `f32`, 0: not heard), and
+/// when it said so.
+static GAIN: AtomicU64 = AtomicU64::new(0);
 static SAID: AtomicU64 = AtomicU64::new(0);
 
-fn now_ms() -> u64 {
+pub(super) fn now_ms() -> u64 {
     static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
     START.get_or_init(Instant::now).elapsed().as_millis() as u64 + 1
 }
 
-/// From the title's audio update: how loud our station is to be now.
-pub(super) fn heard(gain: f32) {
-    GAIN.store(if gain.is_finite() { gain.clamp(0.0, 1.0) } else { 0.0 }.to_bits(), Ordering::Relaxed);
+/// From the title's audio update: how loud our station is to be now, on each side.
+pub(super) fn heard(gain: [f32; 2]) {
+    let [l, r] = gain.map(|g| u64::from(if g.is_finite() { g.clamp(0.0, 1.0) } else { 0.0 }.to_bits()));
+    GAIN.store(l | r << 32, Ordering::Relaxed);
     SAID.store(now_ms(), Ordering::Release);
 }
 
-fn wanted_gain(paused: impl FnOnce() -> bool) -> f32 {
+fn wanted_gain(paused: impl FnOnce() -> bool) -> [f32; 2] {
     let said = SAID.load(Ordering::Acquire);
-    let gain = f32::from_bits(GAIN.load(Ordering::Relaxed));
-    if gain <= 0.0 || now_ms().saturating_sub(said) > STALE_MS || paused() { 0.0 } else { gain }
+    let both = GAIN.load(Ordering::Relaxed);
+    let gain = [both as u32, (both >> 32) as u32].map(f32::from_bits);
+    if !is_heard(gain) || now_ms().saturating_sub(said) > STALE_MS || paused() { [0.0; 2] } else { gain }
+}
+
+fn is_heard(gain: [f32; 2]) -> bool {
+    gain.iter().any(|&g| g > 0.0)
 }
 
 fn is_song(path: &Path) -> bool {
@@ -297,22 +304,25 @@ impl Drop for Output {
     }
 }
 
-/// The level, that moves to the one wanted without a click.
+/// The level of each side, that moves to the one wanted without a click.
 struct Volume {
-    now: f32,
-    to: f32,
+    now: [f32; 2],
+    to: [f32; 2],
 }
 
 impl Volume {
     fn apply(&mut self, frame: Frame) -> Frame {
         let step = 1.0 / (RAMP * RATE as f32);
-        self.now += (self.to - self.now).clamp(-step, step);
-        // (Squared: closer to how loud it is heard.)
-        frame.map(|s| (f32::from(s) * self.now * self.now) as i16)
+        std::array::from_fn(|i| {
+            let now = &mut self.now[i];
+            *now += (self.to[i] - *now).clamp(-step, step);
+            // (Squared: closer to how loud it is heard.)
+            (f32::from(frame[i]) * *now * *now) as i16
+        })
     }
 
     fn silent(&self) -> bool {
-        self.now <= 0.0 && self.to <= 0.0
+        !is_heard(self.now) && !is_heard(self.to)
     }
 }
 
@@ -357,7 +367,7 @@ fn play(songs: &[PathBuf], paused: fn() -> bool) {
         return;
     }
     // Only once the station is chosen.
-    while wanted_gain(paused) <= 0.0 {
+    while !is_heard(wanted_gain(paused)) {
         std::thread::sleep(Duration::from_millis(100));
     }
     let Some(decoder) = Decoder::load() else {
@@ -368,13 +378,13 @@ fn play(songs: &[PathBuf], paused: fn() -> bool) {
     let seed = SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
     let (mut order, mut bad) = (Order::new(seed), Vec::new());
     let (mut song, mut frames) = (None::<(usize, Song)>, VecDeque::new());
-    let mut volume = Volume { now: 0.0, to: 0.0 };
+    let mut volume = Volume { now: [0.0; 2], to: [0.0; 2] };
     let mut output = None::<Output>;
     let mut retry = Instant::now();
     loop {
         volume.to = wanted_gain(paused);
-        if volume.to > 0.0 && output.is_none() && Instant::now() >= retry {
-            volume.now = 0.0;
+        if is_heard(volume.to) && output.is_none() && Instant::now() >= retry {
+            volume.now = [0.0; 2];
             match Output::open() {
                 Ok(o) => {
                     output = Some(o);
@@ -430,7 +440,7 @@ fn play(songs: &[PathBuf], paused: fn() -> bool) {
                 break;
             }
         }
-        volume.to *= level.sqrt();
+        volume.to = volume.to.map(|v| v * level.sqrt());
         if let Err(e) = out.fill(&mut frames, &mut volume) {
             // The output went away (headphones unplugged): the next is the new default one.
             tracing::info!(error = %e, "radio: the output changed");
@@ -484,23 +494,23 @@ mod tests {
 
     #[test]
     fn it_is_silent_unless_heard_now_and_not_paused() {
-        heard(0.0);
-        assert_eq!(wanted_gain(|| false), 0.0);
-        heard(0.5);
-        assert_eq!(wanted_gain(|| false), 0.5);
-        assert_eq!(wanted_gain(|| true), 0.0);
-        heard(f32::NAN);
-        assert_eq!(wanted_gain(|| false), 0.0);
-        heard(7.0);
-        assert_eq!(wanted_gain(|| false), 1.0);
+        heard([0.0; 2]);
+        assert_eq!(wanted_gain(|| false), [0.0; 2]);
+        heard([0.5, 0.0]);
+        assert_eq!(wanted_gain(|| false), [0.5, 0.0], "each side its own");
+        assert_eq!(wanted_gain(|| true), [0.0; 2]);
+        heard([f32::NAN; 2]);
+        assert_eq!(wanted_gain(|| false), [0.0; 2]);
+        heard([0.25, 7.0]);
+        assert_eq!(wanted_gain(|| false), [0.25, 1.0]);
         SAID.store(1, Ordering::Release);
         std::thread::sleep(Duration::from_millis(STALE_MS + 50));
-        assert_eq!(wanted_gain(|| false), 0.0, "the title stopped its updates");
+        assert_eq!(wanted_gain(|| false), [0.0; 2], "the title stopped its updates");
     }
 
     #[test]
     fn the_level_moves_without_a_jump() {
-        let mut v = Volume { now: 0.0, to: 1.0 };
+        let mut v = Volume { now: [0.0; 2], to: [1.0; 2] };
         let mut last = 0;
         for _ in 0..RATE {
             let [l, r] = v.apply([20_000, -20_000]);
@@ -508,7 +518,10 @@ mod tests {
             last = l;
         }
         assert_eq!(last, 20_000);
-        v.to = 0.0;
+        v.to = [0.5, 1.0];
+        (0..RATE).for_each(|_| _ = v.apply([1, 1]));
+        assert_eq!(v.apply([20_000, 20_000]), [5000, 20_000]);
+        v.to = [0.0; 2];
         (0..RATE).for_each(|_| _ = v.apply([1, 1]));
         assert!(v.silent());
         assert_eq!((level(None), level(Some("70")), level(Some("900")), level(Some("x"))), (LEVEL, 0.7, 1.0, LEVEL));
